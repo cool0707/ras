@@ -162,12 +162,12 @@ fn read_rule(r: &ConditionalFormattingRule, x14: bool, css: Css) -> CondRule {
     let mut values: Vec<String> = r
         .formula_collection()
         .iter()
-        .map(|f| f.address_str().trim().to_string())
+        .map(|f| f.text().trim().to_string())
         .collect();
     if values.is_empty()
         && let Some(f) = r.formula()
     {
-        let s = f.address_str();
+        let s = f.text();
         if !s.trim().is_empty() {
             values.push(s.trim().to_string());
         }

@@ -697,7 +697,7 @@ impl Book {
     /// `open_bytes`, or (`volatile` false) `open_saved`.
     pub fn open_bytes_as(data: &[u8], volatile: bool) -> Result<Book> {
         let file =
-            umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data), true).map_err(|e| {
+            umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data)).map_err(|e| {
                 ras_i18n::trf!(
                     "ブックを開けません（{e}）",
                     "Cannot open the workbook ({e})"
@@ -712,7 +712,6 @@ impl Book {
 
     fn from_file(mut file: umya_spreadsheet::Workbook, volatile: bool) -> Book {
         let date1904 = file.date1904();
-        file.read_sheet_collection();
         // A workbook without a VBA project has no code names in its file (umya-spreadsheet writes
         // them with macros only): they are what Excel gives the sheets, Sheet1, Sheet2, ...
         if file
@@ -788,7 +787,7 @@ impl Book {
                 {
                     // A column filled down is one tree, not one for each row.
                     shapes.share(&mut formula, at);
-                    f.set_parsed(Some(Arc::new(formula)));
+                    f.set_parsed(Some(grid::kept(Arc::new(formula))));
                     formulas.push((si, at, kind));
                 }
             }
@@ -1168,7 +1167,8 @@ impl Book {
                 "The sheet name \"{name}\" cannot be used ({e})"
             )
         })?;
-        self.rewrite_formulas(|e| gridcraft_formula::adjust::rename_sheet(e, &old, name));
+        // (The file rewrote its formulas and its names.)
+        self.formulas_rewritten();
         // (Its file has its objects under its old name.)
         self.objects_moved(si);
         Ok(())
@@ -1308,14 +1308,8 @@ impl Book {
             )
             .into());
         }
-        let order: Vec<String> = self
-            .file
-            .sheet_collection()
-            .iter()
-            .map(|ws| ws.name().to_string())
-            .collect();
-        let name = order[si].clone();
-        let mut names = self.defined().to_vec();
+        // (The file rewrites its formulas and its names: what referred to the sheet is `#REF!`,
+        // and the names of the sheet go with it.)
         self.file.remove_sheet(si).map_err(|e| {
             ras_i18n::trf!(
                 "シートを削除できません（{e}）",
@@ -1323,17 +1317,8 @@ impl Book {
             )
         })?;
         self.sheets.remove(si);
-        for n in &mut names {
-            n.scope = match n.scope {
-                Some(s) if s == si => None,
-                Some(s) if s > si => Some(s - 1),
-                s => s,
-            };
-        }
-        names.retain(|n| n.scope.is_some() || !n.formula.is_empty());
-        self.set_defined(names);
         self.reshaped_all();
-        self.rewrite_formulas(|e| gridcraft_formula::adjust::delete_sheet(e, &name, &order));
+        self.formulas_rewritten();
         Ok(())
     }
 
@@ -1434,9 +1419,13 @@ impl Book {
         Ok(())
     }
 
-    /// Rewrites every formula and name (a sheet was renamed or deleted).
-    fn rewrite_formulas(&mut self, f: impl Fn(Expr) -> Expr) {
-        self.rewrite_formulas_in(|_, e| f(e));
+    /// The file rewrote its formulas and its names (a sheet was renamed or deleted, rows or
+    /// columns were inserted or removed): what is read from them is read again.
+    pub(super) fn formulas_rewritten(&mut self) {
+        self.share_again();
+        self.renamed();
+        self.names = Names::default();
+        self.rebuild_all();
     }
 
     /// Rewrites every formula and name, `f` given the sheet the formula is on (a name: the
@@ -1524,27 +1513,16 @@ impl Book {
     /// `PageSetup.PrintArea` of sheet `si`: the absolute addresses of the print area without the
     /// sheet (`$A$1:$F$20`, areas joined by `,`), "" when none is set.
     pub fn print_area(&self, si: usize) -> String {
-        let is_area = |d: &umya_spreadsheet::DefinedName, local: bool| {
+        let is_area = |d: &umya_spreadsheet::DefinedName| {
             d.name().eq_ignore_ascii_case(PRINT_AREA)
-                && (local || (d.has_local_sheet_id() && d.local_sheet_id() as usize == si))
+                && d.has_local_sheet_id()
+                && d.local_sheet_id() as usize == si
         };
-        let found = self
-            .file
-            .defined_names()
-            .iter()
-            .find(|d| is_area(d, false))
-            .or_else(|| {
-                self.file
-                    .sheet(si)
-                    .ok()?
-                    .defined_names()
-                    .iter()
-                    .find(|d| is_area(d, true))
-            });
+        let found = self.file.defined_names().iter().find(|d| is_area(d));
         let Some(d) = found else {
             return String::new();
         };
-        d.address()
+        d.text()
             .split(',')
             .filter_map(|a| {
                 let a = a.trim();
@@ -1576,16 +1554,12 @@ impl Book {
                 && d.local_sheet_id() as usize == si
         };
         self.file.defined_names_mut().retain(|d| !local(d));
-        if let Ok(ws) = self.file.sheet_mut(si) {
-            ws.defined_names_mut()
-                .retain(|d| !d.name().eq_ignore_ascii_case(PRINT_AREA));
-        }
         if areas.is_empty() {
             return Ok(());
         }
         let mut d = umya_spreadsheet::DefinedName::default();
         d.set_name(PRINT_AREA);
-        d.set_address(
+        d.set_text(
             areas
                 .iter()
                 .map(|r| format!("'{sheet}'!{}", absolute_a1(r)))
@@ -2611,7 +2585,7 @@ impl Book {
                         f.set_dynamic_array(true);
                     }
                 }
-                f.set_parsed(Some(parsed));
+                f.set_parsed(Some(grid::kept(parsed)));
                 c.cell_value_mut().set_formula_obj(f);
             }
             for (at, v) in spilled {
@@ -2869,7 +2843,7 @@ pub mod view;
 mod window;
 
 pub use columns::{FieldFormat, TextColumns};
-pub(crate) use edit::{adjusted, moved};
+pub(crate) use edit::moved;
 pub use ext_links::LinkTo;
 pub use gridcraft_model::FilterCriterion;
 pub use inspect::{

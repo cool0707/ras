@@ -427,24 +427,17 @@ impl Book {
     /// `PageSetup.PrintTitleRows` / `PrintTitleColumns` of sheet `si`: the first and last of the
     /// rows, and of the columns, repeated on every page (from 0).
     pub fn print_titles(&self, si: usize) -> (TitleLines, TitleLines) {
-        let is_titles = |d: &umya_spreadsheet::DefinedName, local: bool| {
+        let is_titles = |d: &umya_spreadsheet::DefinedName| {
             d.name().eq_ignore_ascii_case(PRINT_TITLES)
-                && (local || (d.has_local_sheet_id() && d.local_sheet_id() as usize == si))
+                && d.has_local_sheet_id()
+                && d.local_sheet_id() as usize == si
         };
         let found = self
             .file
             .defined_names()
             .iter()
-            .find(|d| is_titles(d, false))
-            .or_else(|| {
-                self.file
-                    .sheet(si)
-                    .ok()?
-                    .defined_names()
-                    .iter()
-                    .find(|d| is_titles(d, true))
-            });
-        found.map(|d| titles_of(&d.address())).unwrap_or_default()
+            .find(|d| is_titles(d));
+        found.map(|d| titles_of(&d.text())).unwrap_or_default()
     }
 
     pub(super) fn set_print_titles(
@@ -459,15 +452,11 @@ impl Book {
                 && d.local_sheet_id() as usize == si
         };
         self.file.defined_names_mut().retain(|d| !local(d));
-        if let Ok(ws) = self.file.sheet_mut(si) {
-            ws.defined_names_mut()
-                .retain(|d| !d.name().eq_ignore_ascii_case(PRINT_TITLES));
-        }
         let sheet = self.sheet_name(si).unwrap_or_default().to_string();
         if let Some(text) = titles_text(&sheet, rows, cols) {
             let mut d = umya_spreadsheet::DefinedName::default();
             d.set_name(PRINT_TITLES);
-            d.set_address(text);
+            d.set_text(text);
             d.set_local_sheet_id(si as u32);
             self.file.defined_names_mut().push(d);
         }

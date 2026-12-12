@@ -360,14 +360,14 @@ impl Book {
                 let mut formulas: Vec<String> = rule
                     .formula_collection()
                     .iter()
-                    .map(|f| f.address_str())
+                    .map(|f| f.text().to_string())
                     .filter(|s| !s.is_empty())
                     .collect();
                 if formulas.is_empty() {
                     if let Some(f) = rule.formula() {
-                        let s = f.address_str();
+                        let s = f.text();
                         if !s.is_empty() {
-                            formulas.push(s);
+                            formulas.push(s.to_string());
                         }
                     }
                 }

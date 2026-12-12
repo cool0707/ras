@@ -239,13 +239,17 @@ fn link_sheet_needs_quotes(sheet: &str) -> bool {
             .any(|c| !(c.is_alphanumeric() || c == '_' || c == '.'))
 }
 
-/// A formula as the file holds it with the sheets it refers to called what `to` gives (None
-/// when it does not change).
-fn file_resheet(text: &str, to: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    let e = gridcraft_formula::parse(&fmla::from_file(text)).ok()?;
-    let before = e.clone();
-    let e = resheet(e, to);
-    (e != before).then(|| unquote_links(&fmla::text_to_file(&gridcraft_formula::print(&e))))
+/// The formulas of the names `names` rewritten by `f`.
+fn rewrite_names(
+    names: &mut [umya_spreadsheet::DefinedName],
+    f: &mut umya_spreadsheet::helper::formula::FormulaFn<'_>,
+) {
+    use umya_spreadsheet::helper::formula;
+    for d in names {
+        if let Some(new) = formula::parse_name(d.text()).and_then(|e| f(None, &e)) {
+            d.set_text(formula::print(&new));
+        }
+    }
 }
 
 /// The two sides of a formula compared: the same once written by the engine.
@@ -668,9 +672,8 @@ impl Book {
 
         // The sheets as the file has them, their references to themselves and to each other
         // made the copies', those to the other sheets the link's.
-        let mut src = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data), true)
+        let src = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data))
             .map_err(open_err)?;
-        src.read_sheet_collection();
         let mut sheets = Vec::new();
         for (j, &si) in sis.iter().enumerate() {
             let mut ws = src
@@ -678,7 +681,8 @@ impl Book {
                 .get(si)
                 .cloned()
                 .ok_or_else(|| "sheet".to_string())?;
-            let kept: Vec<umya_spreadsheet::DefinedName> = src
+            // Excel's own names of the sheet (its print area, its print titles) go with it.
+            let mut own: Vec<umya_spreadsheet::DefinedName> = src
                 .defined_names()
                 .iter()
                 .filter(|d| {
@@ -686,17 +690,6 @@ impl Book {
                 })
                 .cloned()
                 .collect();
-            ws.defined_names_mut()
-                .retain(|d| builtin(d.name()) && d.has_local_sheet_id());
-            for d in kept {
-                if !ws
-                    .defined_names()
-                    .iter()
-                    .any(|x| x.name().eq_ignore_ascii_case(d.name()))
-                {
-                    ws.defined_names_mut().push(d);
-                }
-            }
             // Input rules and conditional formats that refer to the other sheets are left behind.
             if let Some(v) = ws.data_validations_mut() {
                 v.data_validation_list_mut().retain(|d| {
@@ -711,11 +704,11 @@ impl Book {
                 v.data_validation_list_mut().retain(|d| {
                     let f1 = d
                         .formula1()
-                        .map(|f| f.value().formula())
+                        .map(|f| f.value().text())
                         .unwrap_or_default();
                     let f2 = d
                         .formula2()
-                        .map(|f| f.value().formula())
+                        .map(|f| f.value().text())
                         .unwrap_or_default();
                     !file_formula_elsewhere(&f1, &members) && !file_formula_elsewhere(&f2, &members)
                 });
@@ -730,7 +723,7 @@ impl Book {
                         cf.conditional_collection_mut().retain(|r| {
                             !r.formula_collection()
                                 .iter()
-                                .any(|f| file_formula_elsewhere(&f.address_str(), &members))
+                                .any(|f| file_formula_elsewhere(&f.text(), &members))
                         });
                         (!cf.conditional_collection().is_empty()).then_some(cf)
                     })
@@ -740,27 +733,37 @@ impl Book {
             ws.set_conditional_formatting_collection(cf);
             let cf = keep_rules(ws.conditional_formatting_2010_collection());
             ws.set_conditional_formatting_2010_collection(cf);
-            ws.rewrite_formulas(&mut |_, text| file_resheet(text, &to));
+            let mut moved = |_: Option<&str>, e: &Expr| {
+                let new = resheet(e.clone(), &to);
+                (new != *e).then_some(new)
+            };
+            ws.rewrite_formulas(&mut moved);
+            rewrite_names(&mut own, &mut moved);
             if news[j] != olds[j] {
+                // (Renamed in a workbook of its own: its formulas and its names follow.)
                 let mut tmp = umya_spreadsheet::new_file_empty_worksheet();
                 tmp.add_sheet(ws).map_err(|e| e.to_string())?;
+                for d in &mut own {
+                    d.set_local_sheet_id(0);
+                }
+                tmp.set_defined_names(own);
                 tmp.set_sheet_name(0, news[j].clone())
                     .map_err(|e| e.to_string())?;
                 ws = tmp.sheet_collection()[0].clone();
+                own = tmp.defined_names().to_vec();
             }
             for v in ws.sheet_views_mut().sheet_view_list_mut() {
                 v.set_tab_selected(false);
             }
-            sheets.push(ws);
+            sheets.push((ws, own));
         }
 
         // This workbook, as its file has it.
         let manual = self.manual;
         let folder = self.links.folder().map(str::to_string);
         let bytes = self.to_bytes()?;
-        let mut dst = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(&bytes[..]), true)
+        let mut dst = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(&bytes[..]))
             .map_err(open_err)?;
-        dst.read_sheet_collection();
         if alone {
             dst.set_theme(src.theme().clone());
             // The sheet the new workbook was made with goes (after the copies are in).
@@ -785,7 +788,7 @@ impl Book {
                 .collect()
         };
         let mut renamed_tables: Vec<(String, String)> = Vec::new();
-        for ws in &mut sheets {
+        for (ws, _) in &mut sheets {
             for table in ws.tables_mut() {
                 let base = if table.display_name().is_empty() {
                     table.name().to_string()
@@ -806,15 +809,15 @@ impl Book {
                 renamed_tables.push((base, new));
             }
         }
-        for (j, mut ws) in sheets.into_iter().enumerate() {
+        for (j, (mut ws, mut own)) in sheets.into_iter().enumerate() {
             if !renamed_tables.is_empty() {
-                ws.rewrite_formulas(&mut |_, text| {
-                    let mut e = gridcraft_formula::parse(&fmla::from_file(text)).ok()?;
-                    let before = e.clone();
-                    rename_tables(&mut e, &renamed_tables);
-                    (e != before)
-                        .then(|| unquote_links(&fmla::text_to_file(&gridcraft_formula::print(&e))))
-                });
+                let mut renamed = |_: Option<&str>, e: &Expr| {
+                    let mut new = e.clone();
+                    rename_tables(&mut new, &renamed_tables);
+                    (new != *e).then_some(new)
+                };
+                ws.rewrite_formulas(&mut renamed);
+                rewrite_names(&mut own, &mut renamed);
             }
             let code = {
                 let used: HashSet<String> = dst
@@ -830,7 +833,7 @@ impl Book {
             };
             ws.set_code_name(code);
             let place = at + j;
-            for d in ws.defined_names_mut() {
+            for d in &mut own {
                 d.set_local_sheet_id(place as u32);
             }
             // In its place; the names local to the sheets after it follow them.
@@ -840,9 +843,7 @@ impl Book {
                 }
             };
             dst.defined_names_mut().iter_mut().for_each(shift);
-            for s in dst.sheet_collection_mut() {
-                s.defined_names_mut().iter_mut().for_each(shift);
-            }
+            dst.defined_names_mut().extend(own);
             dst.add_sheet(ws).map_err(|e| e.to_string())?;
             let last = dst.sheet_collection().len() - 1;
             dst.sheet_collection_mut()[place..=last].rotate_right(1);
@@ -857,7 +858,7 @@ impl Book {
                 Some(k) => Some(news[k].as_str()),
                 None => match dst.defined_name(&n.name, None) {
                     // It has it as it is.
-                    Some(d) if same_formula(&fmla::from_file(&d.address()), &n.formula) => continue,
+                    Some(d) if same_formula(&fmla::from_file(&d.text()), &n.formula) => continue,
                     // It has another: the copies' own (the first one's).
                     Some(_) => Some(news[0].as_str()),
                     None => None,

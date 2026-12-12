@@ -140,26 +140,17 @@ fn shape_of(file: &Workbook, si: usize) -> Shape {
             }
             gm::AutoFilter { range: r, criteria }
         });
-    // The tables are numbered through the workbook.
-    let before: usize = file
-        .sheet_collection()
-        .iter()
-        .take(si)
-        .map(|ws| ws.tables().iter().filter(|t| t.is_ok()).count())
-        .sum();
     let tables = ws
         .tables()
         .iter()
         .filter(|t| t.is_ok())
-        .enumerate()
-        .map(|(i, t)| {
+        .map(|t| {
             let (a, z) = t.area();
             let r = RangeRef::new(
                 CellRef::new(a.row_num() - 1, a.col_num() - 1),
                 CellRef::new(z.row_num() - 1, z.col_num() - 1),
             );
             gm::Table {
-                id: (before + i + 1) as u32,
                 name: (if t.display_name().is_empty() {
                     t.name()
                 } else {
@@ -174,19 +165,8 @@ fn shape_of(file: &Workbook, si: usize) -> Shape {
                     .iter()
                     .map(|c| gm::TableColumn {
                         name: c.name().to_string(),
-                        totals: Default::default(),
-                        totals_label: None,
-                        formula: None,
-                        unique_name: None,
-                        xml: None,
                     })
                     .collect(),
-                style: String::new(),
-                banded_rows: false,
-                banded_cols: false,
-                first_col: false,
-                last_col: false,
-                filter_button: true,
                 filter: if t
                     .auto_filter()
                     .filter_columns()
@@ -197,8 +177,6 @@ fn shape_of(file: &Workbook, si: usize) -> Shape {
                 } else {
                     Vec::new()
                 },
-                table_type: None,
-                connection_id: None,
             }
         })
         .collect();
@@ -218,20 +196,15 @@ pub(super) fn builtin_name(name: &str) -> bool {
 fn names_of(file: &Workbook) -> Vec<gm::DefinedName> {
     let sheets = file.sheet_collection();
     let mut seen: HashSet<(String, Option<usize>)> = HashSet::new();
-    let global = file.defined_names().iter().map(|d| {
+    let list = file.defined_names().iter().map(|d| {
         let scope = d
             .has_local_sheet_id()
             .then(|| d.local_sheet_id() as usize)
             .filter(|s| *s < sheets.len());
         (scope, d)
     });
-    let local = sheets.iter().enumerate().flat_map(|(i, ws)| {
-        ws.defined_names()
-            .iter()
-            .map(move |d| (d.has_local_sheet_id().then_some(i), d))
-    });
     let mut names = Vec::new();
-    for (scope, d) in global.chain(local) {
+    for (scope, d) in list {
         let name = d.name();
         if name.is_empty() || builtin_name(name) || !seen.insert((name.to_lowercase(), scope)) {
             continue;
@@ -239,7 +212,7 @@ fn names_of(file: &Workbook) -> Vec<gm::DefinedName> {
         names.push(gm::DefinedName {
             name: name.to_string(),
             scope,
-            formula: fmla::from_file(&d.address()),
+            formula: fmla::from_file(&d.text()),
             comment: String::new(),
             hidden: d.hidden(),
         });
@@ -369,11 +342,7 @@ impl Book {
     /// Makes `names` the names of the workbook (Excel's own stay as they are).
     pub(super) fn set_defined(&mut self, names: Vec<gm::DefinedName>) {
         let sheets = self.file.sheet_count();
-        // umya keeps the names of the file in two places; they all go into the workbook's
-        // list, but Excel's own, which stay where they are.
-        for ws in self.file.sheet_collection_mut() {
-            ws.defined_names_mut().retain(|d| builtin_name(d.name()));
-        }
+        // (Excel's own stay where they are.)
         let mut list: Vec<umya_spreadsheet::DefinedName> = self
             .file
             .defined_names()
@@ -384,7 +353,7 @@ impl Book {
         for n in names {
             let mut d = umya_spreadsheet::DefinedName::default();
             d.set_name(n.name);
-            d.set_address(fmla::text_to_file(&n.formula));
+            d.set_text(fmla::text_to_file(&n.formula));
             d.set_hidden(n.hidden);
             if let Some(s) = n.scope.filter(|s| *s < sheets) {
                 d.set_local_sheet_id(s as u32);

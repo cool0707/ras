@@ -94,18 +94,45 @@ fn kept_by_file(e: CellError) -> bool {
     )
 }
 
+/// The formula the engine calculates, as the file keeps it with the formula of a cell. What
+/// rewrites the formulas of the file (rows and columns inserted and removed, a sheet renamed or
+/// deleted) rewrites it with the text.
+pub(super) struct Parsed(pub Arc<gm::Formula>);
+
+impl umya_spreadsheet::helper::formula::ParsedFormula for Parsed {
+    fn expr(&self) -> Option<Arc<gridcraft_formula::Expr>> {
+        self.0.expr_arc()
+    }
+
+    fn rewritten(
+        &self,
+        expr: Arc<gridcraft_formula::Expr>,
+    ) -> Arc<dyn umya_spreadsheet::helper::formula::ParsedFormula> {
+        // (An array formula's area moves with its cells: `Book::restructure`.)
+        Arc::new(Parsed(Arc::new(gm::Formula {
+            text: gridcraft_formula::print(&expr),
+            expr: Some(expr),
+            shift: gridcraft_formula::Shift::NONE,
+            array: self.0.array,
+            dynamic: self.0.dynamic,
+        })))
+    }
+}
+
+/// What the file keeps for the formula `f`.
+pub(super) fn kept(f: Arc<gm::Formula>) -> Arc<dyn umya_spreadsheet::helper::formula::ParsedFormula> {
+    Arc::new(Parsed(f))
+}
+
 /// The formula the engine calculates in a cell of the file.
 #[inline]
 pub(super) fn parsed(c: &Cell) -> Option<&gm::Formula> {
-    c.formula_obj()?.parsed::<gm::Formula>()
+    c.formula_obj()?.parsed::<Parsed>().map(|p| &*p.0)
 }
 
 /// The same, to keep.
 pub(super) fn parsed_arc(c: &Cell) -> Option<Arc<gm::Formula>> {
-    c.formula_obj()?
-        .parsed_any()?
-        .downcast::<gm::Formula>()
-        .ok()
+    c.formula_obj()?.parsed::<Parsed>().map(|p| p.0.clone())
 }
 
 /// What a cell of the file holds, for the engine. `special`: the error kept beside it.
@@ -144,7 +171,6 @@ fn seen<R>(c: &Cell, special: Option<CellError>, f: impl FnOnce(CellView<'_>) ->
     Some(f(CellView {
         value: &value,
         formula: formula.map(|f| f as &dyn FormulaData),
-        python: false,
     }))
 }
 
@@ -203,7 +229,7 @@ pub(super) fn file_formula(f: &Arc<gm::Formula>) -> CellFormula {
         out.set_formula_type(CellFormulaValues::Array);
         out.set_reference(area.a1());
     }
-    out.set_parsed(Some(f.clone() as Arc<dyn std::any::Any + Send + Sync>));
+    out.set_parsed(Some(kept(f.clone())));
     out
 }
 
@@ -231,7 +257,7 @@ impl<'a> GridRef<'a> {
     fn cells(&self, si: usize) -> Option<&'a umya_spreadsheet::structs::Cells> {
         Some(
             self.file
-                .sheet_collection_no_check()
+                .sheet_collection()
                 .get(si)?
                 .cell_collection(),
         )
@@ -360,7 +386,7 @@ impl<'a> GridRef<'a> {
 impl<'a> GridRef<'a> {
     /// The format of a cell: its own, else its row's, else its column's.
     fn style(&self, si: usize, c: CellRef) -> Option<&'a umya_spreadsheet::Style> {
-        let ws = self.file.sheet_collection_no_check().get(si)?;
+        let ws = self.file.sheet_collection().get(si)?;
         if let Some(cell) = ws.cell_collection().get(coord(c)) {
             return Some(cell.style());
         }
@@ -383,7 +409,7 @@ macro_rules! outline {
             self.view().about().sheet_index(name)
         }
         fn sheet_name(&self, sheet: usize) -> Option<Cow<'_, str>> {
-            let ws = self.view().file.sheet_collection_no_check().get(sheet)?;
+            let ws = self.view().file.sheet_collection().get(sheet)?;
             Some(Cow::Borrowed(ws.name()))
         }
         #[inline]
@@ -438,7 +464,7 @@ macro_rules! outline {
             self.view().about().row_filtered(sheet, row)
         }
         fn column_width(&self, sheet: usize, col: u32) -> f64 {
-            let Some(ws) = self.view().file.sheet_collection_no_check().get(sheet) else {
+            let Some(ws) = self.view().file.sheet_collection().get(sheet) else {
                 return 8.43;
             };
             let standard = || {
@@ -454,7 +480,7 @@ macro_rules! outline {
         fn sheet_protected(&self, sheet: usize) -> bool {
             self.view()
                 .file
-                .sheet_collection_no_check()
+                .sheet_collection()
                 .get(sheet)
                 .is_some_and(|ws| ws.sheet_protection().is_some_and(|p| p.sheet()))
         }
@@ -715,7 +741,7 @@ impl Book {
         r: RangeRef,
         mut f: impl FnMut(CellRef, &Value, Option<&gm::Formula>),
     ) {
-        let Some(ws) = self.file.sheet_collection_no_check().get(si) else {
+        let Some(ws) = self.file.sheet_collection().get(si) else {
             return;
         };
         ws.cell_collection().visit_block(
@@ -738,7 +764,7 @@ impl Book {
     /// The stored cells of `r`, row by row.
     pub(super) fn stored_in(&self, si: usize, r: RangeRef) -> Vec<(CellRef, gm::Cell)> {
         let mut out = Vec::new();
-        let Some(ws) = self.file.sheet_collection_no_check().get(si) else {
+        let Some(ws) = self.file.sheet_collection().get(si) else {
             return out;
         };
         ws.cell_collection().visit_block(
@@ -853,6 +879,25 @@ impl Book {
             .and_then(|ws| ws.existing_cell_mut(coord(at)))
         {
             c.cell_value_mut().set_formula_obj(file_formula(&f));
+        }
+    }
+
+    /// The formulas the file rewrote (each has a tree of its own then) share the trees of their
+    /// shapes again.
+    pub(super) fn share_again(&mut self) {
+        for ws in self.file.sheet_collection_mut() {
+            for c in ws.cells_mut() {
+                let Some(mut f) = parsed_arc(c).filter(|f| f.shift.is_none() && f.expr.is_some())
+                else {
+                    continue;
+                };
+                share(&mut self.shapes, &mut f, at_of(c));
+                if !f.shift.is_none()
+                    && let Some(formula) = c.cell_value_mut().formula_obj_mut()
+                {
+                    formula.set_parsed(Some(kept(f)));
+                }
+            }
         }
     }
 

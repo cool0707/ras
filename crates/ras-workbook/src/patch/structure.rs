@@ -11,8 +11,17 @@ use gridcraft_formula::adjust::{Axis, Edit};
 use super::scan::{self, Edits, El};
 use super::{Pack, Result, WORKBOOK};
 use crate::book::snapshot::Snapshot;
-use crate::book::{adjusted, moved};
+use crate::book::moved;
 use ras_ovba::package::{self, content_types};
+
+/// A formula of the file with the references to `sheet` moved by `edit`; None when none moves.
+fn adjusted(host: Option<&str>, text: &str, sheet: &str, edit: &Edit) -> Option<String> {
+    use umya_spreadsheet::helper::formula;
+    let e = formula::parse_name(text)?;
+    // A host no sheet has: references without a sheet are left alone.
+    let new = gridcraft_formula::adjust::adjust_if_changed(&e, host.unwrap_or("\u{0}"), sheet, edit)?;
+    Some(formula::print(&new))
+}
 
 /// The cells of a sheet that an edit moves.
 struct Shift<'a> {

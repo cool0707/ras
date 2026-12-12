@@ -136,11 +136,6 @@ impl Book {
         let before = self.defined().to_vec();
         self.file
             .set_defined_names(fresh.file.defined_names().to_vec());
-        for si in 0..self.sheet_count() {
-            if let (Ok(new), Ok(ws)) = (fresh.file.sheet(si), self.file.sheet_mut(si)) {
-                ws.set_defined_names(new.defined_names().to_vec());
-            }
-        }
         let same = before.len() == fresh.defined().len()
             && before
                 .iter()

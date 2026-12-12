@@ -68,7 +68,7 @@ impl Book {
     /// The drawings, the controls and the notes of the sheets `sheets` taken from the workbook
     /// file `bytes` (the sheets of the same names).
     fn drawings_from(&mut self, bytes: &[u8], sheets: &[usize]) -> Result<()> {
-        let other = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes), true)
+        let other = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes))
             .map_err(|e| {
                 ras_i18n::trf!(
                     "ブックを読めません（{e}）",
@@ -1156,7 +1156,7 @@ mod tests {
             })
             .collect();
         let book =
-            umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes), true).unwrap();
+            umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).unwrap();
         let value = book.sheet(0).unwrap().value(cell);
         (out, value)
     }

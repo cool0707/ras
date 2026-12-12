@@ -95,7 +95,7 @@ fn a_book_written_again_drops_no_more_than_umya_spreadsheet_does() {
         "links/src2.xlsx",
     ] {
         let file = std::fs::read(format!("{data}/{name}")).unwrap();
-        let umya = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(&file), true).unwrap();
+        let umya = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(&file)).unwrap();
         let mut by_umya = Vec::new();
         umya_spreadsheet::writer::xlsx::write_writer(&umya, Cursor::new(&mut by_umya)).unwrap();
         let by_book = Book::open_bytes(&file).unwrap().to_bytes().unwrap();

@@ -311,7 +311,7 @@ fn dynamic_array_formulas_of_the_file_stay_so() {
     let mut b = Book::open_bytes(&bytes).unwrap();
     put(&mut b, "C3", num(1.0));
     let bytes = b.to_bytes().unwrap();
-    let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true).unwrap();
+    let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes)).unwrap();
     let f = file
         .sheet(0)
         .unwrap()
