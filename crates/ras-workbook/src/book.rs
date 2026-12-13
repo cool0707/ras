@@ -1272,7 +1272,8 @@ impl Book {
             };
             areas.push(r);
         }
-        let sheet = self.sheet_name(si).unwrap_or_default().replace('\'', "''");
+        // (Quoted only when it has to be, as Excel writes it.)
+        let sheet = gridcraft_core::quote_sheet(self.sheet_name(si).unwrap_or_default());
         let local = |d: &umya_spreadsheet::DefinedName| {
             d.name().eq_ignore_ascii_case(PRINT_AREA)
                 && d.has_local_sheet_id()
@@ -1287,7 +1288,7 @@ impl Book {
         d.set_text(
             areas
                 .iter()
-                .map(|r| format!("'{sheet}'!{}", absolute_a1(r)))
+                .map(|r| format!("{sheet}!{}", absolute_a1(r)))
                 .collect::<Vec<_>>()
                 .join(","),
         );

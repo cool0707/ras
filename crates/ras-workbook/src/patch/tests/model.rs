@@ -51,6 +51,57 @@ const CASES: &[&str] = &[
     r##"{"op":"validate","range":"A2"}"##,
 ];
 
+/// The edits of the sheets of each case, made both ways.
+const SHEET_CASES: &[&str] = &[
+    r##"{"op":"tabColor","color":"#FF0000"}"##,
+    r##"[{"op":"tabColor","color":"#00FF00"},{"op":"tabColor"}]"##,
+    r##"{"op":"sheetVisible","visible":false}"##,
+    r##"{"op":"moveSheet","before":null}"##,
+    r##"{"op":"moveSheet","sheet":"Summary","before":"Data"}"##,
+    r##"{"op":"printArea","range":"A1:C5,E1:F2"}"##,
+    r##"[{"op":"printArea","range":"A1:C5"},{"op":"printArea","off":true}]"##,
+];
+
+#[test]
+fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
+    for case in SHEET_CASES {
+        let ops = ops(case);
+        assert!(ops.iter().all(on_model), "{case}");
+        let by_file = Book::open_bytes(&apply(BOOK, &ops).unwrap()).unwrap();
+        let by_model = Book::open_bytes(&apply_on_model(BOOK, &ops).unwrap()).unwrap();
+        let state = |b: &Book| -> Vec<_> {
+            (0..b.sheet_count())
+                .map(|si| {
+                    (
+                        b.sheet_name(si).map(str::to_string),
+                        b.visible(si),
+                        b.tab_color(si),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(state(&by_file), state(&by_model), "{case}");
+        let names = |b: &Book| {
+            let mut n: Vec<String> = b
+                .workbook()
+                .defined_names()
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{} {:?} {}",
+                        d.name(),
+                        d.has_local_sheet_id().then(|| d.local_sheet_id()),
+                        d.text()
+                    )
+                })
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&by_file), names(&by_model), "{case}");
+    }
+}
+
 /// What the workbook file `bytes` holds, read back, and its default format.
 fn read(
     bytes: &[u8],
