@@ -122,7 +122,10 @@ pub(super) fn set_names(file: &mut Workbook, names: Vec<gm::DefinedName>) {
         d.remove_local_sheet_id();
         d.set_name(n.name);
         d.set_text(fmla::text_to_file(&n.formula));
-        d.set_hidden(n.hidden);
+        // (`hidden` only where it changes: Excel writes no `hidden="0"`.)
+        if d.hidden() != n.hidden {
+            d.set_hidden(n.hidden);
+        }
         if let Some(s) = n.scope.filter(|s| *s < sheets) {
             d.set_local_sheet_id(s as u32);
         }
