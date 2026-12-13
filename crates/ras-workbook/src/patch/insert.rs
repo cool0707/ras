@@ -1173,7 +1173,7 @@ pub(super) fn table_resize(
     let bytes = if plan.ops.is_empty() {
         bytes.to_vec()
     } else {
-        super::apply(bytes, &plan.ops)?
+        super::apply_file(bytes, &plan.ops)?
     };
     plan.finish(&bytes, sheet, range)
 }

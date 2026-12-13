@@ -2893,7 +2893,7 @@ pub fn apply_reading(bytes: &[u8], ops: &[Op], read: Kept) -> Result<(Vec<u8>, O
 pub fn apply_keeping_book(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, Option<Kept>)> {
     let was = KEEP_VERIFIED.with(|k| k.replace(true));
     GROUPS.with(|g| g.set(0));
-    let out = apply(bytes, ops);
+    let out = apply_file(bytes, ops);
     KEEP_VERIFIED.with(|k| k.set(was));
     let kept = VERIFIED.with(|v| v.borrow_mut().take());
     let out = out?;
@@ -2909,9 +2909,21 @@ pub fn apply_keeping_book(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, Option<K
     Ok((out, kept))
 }
 
-/// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order. The default fonts of
-/// the controls and notes it adds are those of the workbook's language ([`japanese_book`]).
+/// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order: on the workbook's
+/// model, written by it ([`apply_on_model`]), when the model makes them all ([`on_model`]);
+/// else still on the file ([`apply_file`]).
 pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
+    if !ops.is_empty() && ops.iter().all(on_model) {
+        return apply_on_model(bytes, ops);
+    }
+    apply_file(bytes, ops)
+}
+
+/// [`apply`] made on the file, part by part. The editor ([`live`]) still makes its edits so
+/// (its undo is the parts changed), until they are commands on the workbook it keeps open
+/// (RAS ROADMAP #77). The default fonts of the controls and notes it adds are those of the
+/// workbook's language ([`japanese_book`]).
+pub fn apply_file(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let japanese = japanese_book(bytes);
     let before = JAPANESE_BOOK.with(|j| j.replace(japanese));
     let out = apply_ops(bytes, ops);
@@ -2925,7 +2937,7 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
 /// the workbook of the file made as well.
 pub fn apply_parts(bytes: &[u8], ops: &[Op], book: &Book) -> Result<Vec<u8>> {
     let sheets: Vec<&str> = ops.iter().filter_map(Op::parts_sheet).collect();
-    drawing::with_sizes(book, &sheets, || apply(bytes, ops))
+    drawing::with_sizes(book, &sheets, || apply_file(bytes, ops))
 }
 
 /// [`apply_parts`] of edits that may put a chart ([`Op::puts_object`]): the cells of its data
@@ -3154,7 +3166,7 @@ fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 let bytes = if ops.is_empty() {
                     bytes
                 } else {
-                    apply(&bytes, &ops)?
+                    apply_file(&bytes, &ops)?
                 };
                 insert::table(&bytes, sheet, range, name.as_deref())?
             }
@@ -3326,7 +3338,7 @@ pub(crate) fn linked_set(out: Vec<u8>, set: Op) -> Result<Vec<u8>> {
         }
         None => false,
     });
-    if kept { Ok(out) } else { apply(&out, &[set]) }
+    if kept { Ok(out) } else { apply_file(&out, &[set]) }
 }
 
 /// [`apply_objects`] of edits of controls, without the cells they are linked to being written

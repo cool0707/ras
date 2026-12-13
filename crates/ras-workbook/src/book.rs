@@ -804,6 +804,17 @@ impl Book {
         &self.file
     }
 
+    /// The drawing of sheet `si` (what the formulas do not read).
+    pub(crate) fn drawing_mut(
+        &mut self,
+        si: usize,
+    ) -> Option<&mut umya_spreadsheet::structs::drawing::spreadsheet::WorksheetDrawing> {
+        self.file
+            .sheet_mut(si)
+            .ok()
+            .map(umya_spreadsheet::Worksheet::worksheet_drawing_mut)
+    }
+
     pub fn sheet_index(&self, name: &str) -> Option<usize> {
         self.about().sheet_index(name)
     }
@@ -870,8 +881,28 @@ impl Book {
             )
             .into());
         }
+        let hidden = !matches!(state, S::Visible);
         if let Ok(ws) = self.file.sheet_mut(si) {
             ws.set_state(state);
+        }
+        if hidden {
+            // The active sheet (and the first tab shown) when it was this one: the next visible
+            // sheet, else the last before it.
+            let others: Vec<usize> = (0..self.sheet_count())
+                .filter(|i| *i != si && self.visible(*i) == -1)
+                .collect();
+            let next = others
+                .iter()
+                .copied()
+                .find(|i| *i > si)
+                .unwrap_or(others[others.len() - 1]) as u32;
+            let view = self.file.workbook_view_mut();
+            if view.active_tab() as usize == si {
+                view.set_active_tab(next);
+            }
+            if view.first_sheet() as usize == si && si > 0 {
+                view.set_first_sheet(next);
+            }
         }
         Ok(())
     }
@@ -1125,7 +1156,7 @@ impl Book {
             sheets[to..=from].rotate_right(1);
             self.sheets[to..=from].rotate_right(1);
         }
-        self.renumber_sheet_names(|i| {
+        let new_of = |i: usize| {
             if i == from {
                 to
             } else if from < to && i > from && i <= to {
@@ -1135,7 +1166,13 @@ impl Book {
             } else {
                 i
             }
-        });
+        };
+        self.renumber_sheet_names(new_of);
+        // The active sheet and the first tab shown move with their sheets.
+        let view = self.file.workbook_view_mut();
+        let (active, first) = (view.active_tab() as usize, view.first_sheet() as usize);
+        view.set_active_tab(new_of(active) as u32);
+        view.set_first_sheet(new_of(first) as u32);
         self.names = Names::default();
         self.rebuild_all();
         Ok(())

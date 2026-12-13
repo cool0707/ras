@@ -194,17 +194,36 @@ impl Book {
             if let Some(n) = change.paper {
                 setup.set_paper_size(n);
             }
-            if let Some(n) = change.scale {
-                setup.set_scale(n);
+            // (Excel's defaults, 100% and 1 page, are not written.)
+            match change.scale {
+                Some(100) => {
+                    setup.remove_scale();
+                }
+                Some(n) => {
+                    setup.set_scale(n);
+                }
+                None => {}
             }
             if let Some(fit) = change.fit {
                 setup.set_fit_to_page(fit);
             }
-            if let Some(n) = change.fit_wide {
-                setup.set_fit_to_width(n);
+            match change.fit_wide {
+                Some(1) => {
+                    setup.remove_fit_to_width();
+                }
+                Some(n) => {
+                    setup.set_fit_to_width(n);
+                }
+                None => {}
             }
-            if let Some(n) = change.fit_tall {
-                setup.set_fit_to_height(n);
+            match change.fit_tall {
+                Some(1) => {
+                    setup.remove_fit_to_height();
+                }
+                Some(n) => {
+                    setup.set_fit_to_height(n);
+                }
+                None => {}
             }
             if let Some(across) = change.across {
                 setup.set_page_order(if across {

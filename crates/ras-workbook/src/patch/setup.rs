@@ -227,8 +227,14 @@ fn capital(s: &str) -> String {
 }
 
 /// The sections as one text (`&L…&C…&R…`).
+/// (The empty sections left out, as Excel writes them.)
 pub fn join_parts(parts: &[String; 3]) -> String {
-    let list: Vec<(usize, String)> = parts.iter().cloned().enumerate().collect();
+    let list: Vec<(usize, String)> = parts
+        .iter()
+        .cloned()
+        .enumerate()
+        .filter(|(_, t)| !t.is_empty())
+        .collect();
     join_sections(&list)
 }
 

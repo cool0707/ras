@@ -128,11 +128,13 @@ fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
             v.set_type(k);
         }
     }
+    // ("次の値の間" is the default: Excel writes no `operator` for it.)
     if rule.compares() {
-        v.set_operator(
-            DataValidationOperatorValues::from_str(rule.op())
-                .unwrap_or(DataValidationOperatorValues::Between),
-        );
+        if let Ok(op) = DataValidationOperatorValues::from_str(rule.op()) {
+            if !matches!(op, DataValidationOperatorValues::Between) {
+                v.set_operator(op);
+            }
+        }
     }
     if let Ok(s) = DataValidationErrorStyleValues::from_str(&rule.error_style) {
         v.set_error_style(s);
@@ -154,10 +156,19 @@ fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
     }
     v.set_show_input_message(rule.show_input);
     v.set_show_error_message(rule.show_error);
-    v.set_prompt_title(ras_ovba::xml::encode_xstring(&rule.prompt_title));
-    v.set_prompt(ras_ovba::xml::encode_xstring(&rule.prompt));
-    v.set_error_title(ras_ovba::xml::encode_xstring(&rule.error_title));
-    v.set_error_message(ras_ovba::xml::encode_xstring(&rule.error));
+    // (The texts it has: Excel writes no empty ones.)
+    if !rule.prompt_title.is_empty() {
+        v.set_prompt_title(ras_ovba::xml::encode_xstring(&rule.prompt_title));
+    }
+    if !rule.prompt.is_empty() {
+        v.set_prompt(ras_ovba::xml::encode_xstring(&rule.prompt));
+    }
+    if !rule.error_title.is_empty() {
+        v.set_error_title(ras_ovba::xml::encode_xstring(&rule.error_title));
+    }
+    if !rule.error.is_empty() {
+        v.set_error_message(ras_ovba::xml::encode_xstring(&rule.error));
+    }
     v.set_sequence_of_references(refs(on));
     v
 }

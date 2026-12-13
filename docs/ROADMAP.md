@@ -30,8 +30,8 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 75 | P2 | 書き出しを spreadsheet-core に揃え、編集の経路を 1 本にする | `ras book edit`・シートプレビュー・RAS on web を、spreadsheet-core のブックに編集をして spreadsheet-core で書き出す形にし、`patch`（XML の文字列の書き換え）を消す。RAS on web のマクロを有効にした後の編集（シートの設定・上限を超える範囲）、シートの追加・削除・移動・名前の変更、名前の定義、外部リンク、フィルター オプション、行・列・セルの挿入と削除も、ファイルを書いて読み直さずに開いたままのブックで行う形になる（項目の 69・72 はここに含めた）。残り: (1) 報告書などの実際のブックでも、spreadsheet-core の `tests/round_trip_drops.rs` と同じテストをする（公開できる Excel 保存のブックが要る）。(2) セル・行と列・シートの設定、描画のオブジェクトとコントロールの編集を spreadsheet-core で書き出す |
-| 77 | P2 | 編集をコマンドにする | コマンドの型（`ras book edit` の `Op` をもとに、ID と確定した値だけを持つもの）と、適用して逆のコマンドを返す spreadsheet-core の API。消えるもの（削除した行のセル・範囲・図形など）は逆のコマンドに持たせる（spreadsheet-core の `Worksheet::areas`・`restore_areas`）。元に戻す・やり直しを逆のコマンドで行い、RAS on web の元に戻すでの読み直し（60 万セルで 7 秒）を無くす。コマンドの列を記録して再生するテストの仕組みも作る |
+| 75 | P2 | 書き出しを spreadsheet-core に揃え、編集の経路を 1 本にする | `ras book edit`・シートプレビュー・RAS on web を、spreadsheet-core のブックに編集をして spreadsheet-core で書き出す形にし、`patch`（XML の文字列の書き換え）を消す。RAS on web のマクロを有効にした後の編集（シートの設定・上限を超える範囲）、シートの追加・削除・移動・名前の変更、名前の定義、外部リンク、フィルター オプション、行・列・セルの挿入と削除も、ファイルを書いて読み直さずに開いたままのブックで行う形になる（項目の 69・72 はここに含めた）。`patch::apply` は、spreadsheet-core のブックで行える編集（`patch::on_model`）だけのときはそれで行って書き出す（2026-12-13）。残り: (1) 報告書などの実際のブックでも、spreadsheet-core の `tests/round_trip_drops.rs` と同じテストをする（公開できる Excel 保存のブックが要る）。(2) シートの追加・削除・名前の変更（`ras-ovba`）、グラフ・図形・コントロール・ActiveX の `Op` を spreadsheet-core で行う。(3) エディタ（`patch/live.rs`）は 77 までファイルの経路（`patch::apply_file`）のまま。77 の後にファイルの経路を消す |
+| 77 | P2 | 編集をコマンドにする | コマンドの型（`ras book edit` の `Op` をもとに、ID と確定した値だけを持つもの）と、適用して逆のコマンドを返す spreadsheet-core の API。消えるもの（削除した行のセル・範囲・図形など）は逆のコマンドに持たせる（spreadsheet-core に、シートの範囲を取り出して戻す API を作る）。元に戻す・やり直しを逆のコマンドで行い、RAS on web の元に戻すでの読み直し（60 万セルで 7 秒）と、エディタ（`patch/live.rs`）の部品ごとの差分による元に戻す（`PartsUndo`）を無くす（75 で `patch` を消すときの元に戻すはこの形にする）。コマンドの列を記録して再生するテストの仕組みも作る |
 | 79 | P3 | 範囲を演算子に渡す動く範囲を写さない | `SUMPRODUCT(($A$2:A2=A2)*1)` のような数式は、今も数式ごとに範囲を配列に写す。縮むのは半分までなので、遅いブックが出てから行う |
 
 ## RAS on web

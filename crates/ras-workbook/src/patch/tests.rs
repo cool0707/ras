@@ -182,6 +182,29 @@ fn part(bytes: &[u8], name: &str) -> Xml {
     Xml(part_text(bytes, name))
 }
 
+/// The XML of a sheet without the formats of its cells (`s="..."`).
+fn without_formats(sheet: &str) -> String {
+    let mut out = String::with_capacity(sheet.len());
+    let mut rest = sheet;
+    while let Some(at) = rest.find(" s=\"") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 4..];
+        rest = &after[after.find('"').map_or(0, |i| i + 1)..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The format (`s`) of the cell `a1` in the XML of a sheet ("0" without one).
+fn format_of_cell<'a>(sheet: &'a str, a1: &str) -> &'a str {
+    let at = sheet.find(&format!("<c r=\"{a1}\"")).expect(a1);
+    let tag = &sheet[at..at + sheet[at..].find('>').unwrap()];
+    tag.find(" s=\"").map_or("0", |i| {
+        let v = &tag[i + 4..];
+        &v[..v.find('"').unwrap()]
+    })
+}
+
 /// [`part`], empty where the file has no such part.
 fn part_if(bytes: &[u8], name: &str) -> Xml {
     if parts(&normalized(bytes)).contains_key(name) {
@@ -670,11 +693,16 @@ fn what_the_file_cannot_follow_is_refused() {
     assert!(part(&out, "xl/tables/table1.xml").contains(r#"ref="B2:D6""#));
     let out = table(r#"{"op":"insert","range":"A:A"}"#).unwrap();
     assert!(part(&out, "xl/tables/table1.xml").contains(r#"ref="C2:E5""#));
-    assert!(
-        table(r#"{"op":"insert","range":"C:C"}"#)
-            .unwrap_err()
-            .contains("テーブル")
+    // A column inserted in a table: a column of the table, named as Excel names it.
+    let out = table(r#"{"op":"insert","range":"C:C"}"#).unwrap();
+    let doc = part(&out, "xl/tables/table1.xml");
+    assert!(doc.contains(r#"ref="B2:E5""#), "{doc}");
+    assert!(doc.contains(r#"<tableColumn id="2" name="列1"/>"#), "{doc}");
+    assert_eq!(
+        cells(&out, "Tbl", "B2:E2", Read::Value),
+        [["a", "列1", "b", "c"]]
     );
+    // The row of its headings deleted alone: the names of the columns would not be there.
     assert!(
         table(r#"{"op":"delete","range":"2:2"}"#)
             .unwrap_err()
@@ -750,15 +778,20 @@ fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
     );
     assert_eq!(changed(BOOK, &out), ["xl/styles.xml", SHEET1]);
     let sheet = part(&out, SHEET1);
-    // Only the format of the cells changes: their shared strings and formulas are as written.
-    assert!(sheet.contains(r#"<c r="A2" t="s" s="4"><v>4</v></c><c r="B2" s="5"><v>120</v></c><c r="C2" s="6"><v>3</v></c>"#), "{sheet}");
+    // Only the format of the cells changes: their shared strings and formulas are as written
+    // (the formats added are numbered as the model numbers them).
+    let plain = without_formats(&sheet);
+    assert!(plain.contains(r#"<c r="A2" t="s"><v>4</v></c><c r="B2"><v>120</v></c><c r="C2"><v>3</v></c>"#), "{sheet}");
+    assert!(plain.contains(r#"<c r="E2"><f>MyUdf(D2)</f><v>42</v></c>"#), "{sheet}");
+    let column = format_of_cell(&sheet, "E2");
     assert!(
-        sheet.contains(r#"<c r="E2" s="7"><f>MyUdf(D2)</f><v>42</v></c>"#),
+        ![format_of_cell(&sheet, "A2"), format_of_cell(&sheet, "B2"), format_of_cell(&sheet, "C2"), "0"]
+            .contains(&column),
         "{sheet}"
     );
     // A whole column: its format in `<cols>`, without a width of its own.
     assert!(
-        sheet.contains(r#"<col min="5" max="5" width="9.140625" style="7"/>"#),
+        sheet.contains(&format!(r#"<col min="5" max="5" width="9.140625" style="{column}"/>"#)),
         "{sheet}"
     );
     let styles = part(&out, "xl/styles.xml");
@@ -800,8 +833,9 @@ fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
         sheet.contains(r#"<c r="A2" t="s"><v>4</v></c><c r="B2"><v>120</v></c>"#),
         "{sheet}"
     );
+    // (A4 italic: the format of column E.)
     assert!(
-        sheet.contains(r#"<c r="A4" t="s" s="7"><v>6</v></c>"#),
+        sheet.contains(&format!(r#"<c r="A4" t="s" s="{column}"><v>6</v></c>"#)),
         "{sheet}"
     );
     assert!(part(&again, "xl/styles.xml").contains(r#"<cellXfs count="8">"#));
@@ -1159,12 +1193,25 @@ fn a_macro_is_assigned_to_a_button_and_a_chart() {
     let out = edit(
         r#"[{"op":"macro","shape":1025,"macro":"Sheet1.runIt"},{"op":"macro","object":"Chart 1","macro":"Sheet1.chartClick"}]"#,
     );
+    // (The button, which the file had in the drawing of its notes alone, is written as Excel
+    // 2010 writes it: in the sheet's controls too, with the part of its properties.)
     assert_eq!(
         changed(BOOK, &out),
-        ["xl/drawings/drawing1.xml", "xl/drawings/vmlDrawing1.vml"]
+        [
+            "[Content_Types].xml",
+            "xl/ctrlProps/ctrlProp1.xml",
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/vmlDrawing1.vml",
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            "xl/worksheets/sheet1.xml"
+        ]
     );
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
     assert!(vml.contains("<x:FmlaMacro>[0]!Sheet1.runIt</x:FmlaMacro>"));
+    assert!(
+        part(&out, "xl/worksheets/sheet1.xml")
+            .contains(r#"<control shapeId="1025" r:id="rId1" name="Button 1"><controlPr defaultSize="0" print="0" autoFill="0" autoPict="0" macro="[0]!Sheet1.runIt">"#)
+    );
     assert!(!vml.contains("say_hello"));
     assert!(
         part(&out, "xl/drawings/drawing1.xml")
@@ -1207,10 +1254,14 @@ fn panes_frozen_and_no_longer() {
     assert_eq!(doc.matches("<pane ").count(), 1);
     assert!(doc.contains("<pane ySplit=\"3\" topLeftCell=\"A4\" activePane=\"bottomLeft\" state=\"frozen\"/><selection pane=\"bottomLeft\" activeCell=\"A4\" sqref=\"A4\"/></sheetView>"));
     assert_eq!(view(&rows)["sheets"][0]["frozen"], json!([3, 0]));
-    // No longer frozen: the pane and its selections go.
+    // No longer frozen: the pane and the selections of the other panes go; the active cell
+    // stays, as Excel keeps it.
     let off = apply(&rows, &ops(r#"{"op":"freeze","off":true}"#)).unwrap();
     let doc = part(&off, "xl/worksheets/sheet1.xml");
-    assert!(!doc.contains("<pane") && !doc.contains("<selection"));
+    assert!(
+        doc.contains(r#"<sheetView tabSelected="1" workbookViewId="0"><selection activeCell="A4" sqref="A4"/></sheetView>"#),
+        "{doc}"
+    );
     assert_eq!(view(&off)["sheets"][0]["frozen"], Json::Null);
     // The cells are those they were; A1 is no pane; a range is refused.
     assert_eq!(cell(&out, "Data", "D6", Read::Formula), "=SUM(D2:D5)");
@@ -6443,7 +6494,7 @@ fn the_structure_of_the_workbook_protected() {
     assert_eq!(book_protection(&light(&off)), None);
     // Without a password: any takes it off. A workbook not protected stays as it is.
     let plain = apply(BOOK, &ops(r#"{"op":"protectWorkbook"}"#)).unwrap();
-    assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#));
+    assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#), "{}", workbook(&plain));
     assert_eq!(
         book_protection(&light(&plain)),
         Some(json!({ "structure": true, "password": false }))
@@ -6986,7 +7037,15 @@ fn the_rest_of_the_page_setup_is_written_as_excel_writes_it() {
         "{vml}"
     );
     assert!(part(&pic, "[Content_Types].xml").contains("Extension=\"vml\""));
-    assert!(parts(&pic).keys().any(|k| k.starts_with("xl/media/image")));
+    // (The picture a part of its own, which the drawing of the pictures names.)
+    let rels = part_text(&pic, "xl/drawings/_rels/vmlDrawing2.vml.rels");
+    assert!(
+        parts(&normalized(&pic))
+            .keys()
+            .filter_map(|k| k.strip_prefix("xl/media/"))
+            .any(|k| rels.contains(&format!("media/{k}\""))),
+        "{rels}"
+    );
     // Read back, kept when the workbook is saved, and changed there.
     let mut book = Book::open_bytes(&pic).unwrap();
     let p = book.page_setup(0).unwrap();

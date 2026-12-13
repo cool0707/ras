@@ -82,8 +82,9 @@ impl Book {
         author: &str,
     ) -> Result<bool> {
         let (font, japanese) = (self.metrics(), self.japanese_notes());
+        let block = self.file.new_vml_block();
         let ws = sheet_mut(self, si)?;
-        Ok(ws.put_note((at.col + 1, at.row + 1), text, author, font, japanese))
+        Ok(ws.put_note((at.col + 1, at.row + 1), text, author, font, japanese, block))
     }
 
     /// Whether the notes are in the note font of Japanese Excel (ＭＳ Ｐゴシック 9pt; else Tahoma
@@ -117,6 +118,7 @@ impl Book {
         threaded: bool,
     ) -> Result<()> {
         let (font, japanese) = (self.metrics(), self.japanese_notes());
+        let block = self.file.new_vml_block();
         let ws = sheet_mut(self, si)?;
         let a1 = at.a1();
         if !threaded
@@ -129,7 +131,7 @@ impl Book {
                 "{a1} has a threaded comment (edited with comment; it cannot take a note)"
             ));
         }
-        ws.put_note((at.col + 1, at.row + 1), text, author, font, japanese);
+        ws.put_note((at.col + 1, at.row + 1), text, author, font, japanese, block);
         Ok(())
     }
 

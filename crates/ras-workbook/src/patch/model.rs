@@ -123,6 +123,54 @@ fn name(book: &mut Book, change: &NameChange) -> Result<()> {
 pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
     let (mut written, mut moved) = (Vec::new(), None);
     for op in ops {
+        // (Rows and columns inserted and deleted move the objects themselves.)
+        let lines = matches!(op, Op::Insert { .. } | Op::Delete { .. } | Op::Table { .. });
+        let placed = if lines { Vec::new() } else { placed_by_sizes(book) };
+        edit_one(book, op, &mut written, &mut moved)?;
+        place_again(book, placed);
+    }
+    Ok(())
+}
+
+/// The sheets whose drawings have objects that do not size with the cells (`editAs` absolute
+/// or oneCell), with the sizes of their rows and columns: where they go again when the sizes
+/// change ([`place_again`]).
+fn placed_by_sizes(book: &Book) -> Vec<(usize, crate::book::view::Sizes)> {
+    use umya_spreadsheet::structs::drawing::spreadsheet::{DrawingAnchor, EditAsValues};
+    (0..book.sheet_count())
+        .filter(|&si| {
+            book.workbook().sheet(si).is_ok_and(|ws| {
+                ws.worksheet_drawing().anchors().any(|a| {
+                    matches!(a, DrawingAnchor::Two(t)
+                        if !matches!(t.edit_as(), EditAsValues::TwoCell))
+                })
+            })
+        })
+        .filter_map(|si| Some((si, book.sizes(si)?)))
+        .collect()
+}
+
+/// The objects of [`placed_by_sizes`] placed again as Excel places them when the rows and
+/// columns of their sheets changed their sizes.
+fn place_again(book: &mut Book, placed: Vec<(usize, crate::book::view::Sizes)>) {
+    for (si, was) in placed {
+        let Some(now) = book.sizes(si).filter(|now| *now != was) else {
+            continue;
+        };
+        if let Some(d) = book.drawing_mut(si) {
+            d.keep_placed(&was.to_drawing(), &now.to_drawing());
+        }
+    }
+}
+
+/// [`edit_book`] of one edit.
+fn edit_one(
+    book: &mut Book,
+    op: &Op,
+    written: &mut Vec<(usize, RangeRef)>,
+    moved: &mut Option<(usize, gridcraft_formula::adjust::Edit)>,
+) -> Result<()> {
+    {
         if !on_model(op) {
             return Err(ras_i18n::tr!(
                 "この編集はブックのモデルでは行えません",
@@ -136,7 +184,7 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             if let Some(message) = book.refused(si, &rules, *range) {
                 return Err(message);
             }
-            continue;
+            return Ok(());
         }
         match op {
             Op::Name { change } => name(book, change)?,
@@ -348,7 +396,7 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                 let si = sheet_index(book, sheet)?;
                 // (The rows of a list an advanced filter filtered in place show again.)
                 let list = book.advanced_list(si).filter(|l| l.height() > 1);
-                run(book, op, &mut written, &mut moved)?;
+                run(book, op, written, moved)?;
                 if let Some(list) = list {
                     let shown = Op::Hide {
                         sheet: sheet.clone(),
@@ -359,7 +407,7 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                         columns: false,
                         hidden: false,
                     };
-                    run(book, &shown, &mut written, &mut moved)?;
+                    run(book, &shown, written, moved)?;
                 }
                 book.set_filter_mode(si, false);
             }
@@ -372,7 +420,7 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             } => {
                 let si = sheet_index(book, sheet)?;
                 let list = super::advanced_list_of(book, si, *list);
-                run(book, op, &mut written, &mut moved)?;
+                run(book, op, written, moved)?;
                 // The names Excel gives the list, the criteria and where the rows went; the
                 // sheet filtered in place is in filter mode.
                 book.put_own_name(si, FILTER_DATABASE, Some((si, vec![list])), true);
@@ -424,9 +472,9 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                     range: *range,
                     set,
                 };
-                run(book, &op, &mut written, &mut moved)?;
+                run(book, &op, written, moved)?;
             }
-            op => run(book, op, &mut written, &mut moved)?,
+            op => run(book, op, written, moved)?,
         }
     }
     Ok(())
@@ -547,9 +595,21 @@ fn split(book: &mut Book, si: usize, at: Option<CellRef>) -> Result<()> {
 
 /// The workbook file `bytes` with the edits `ops` (each [`on_model`]) made on its model, and
 /// written by it (with the values the file has: what the edits do not change is not
-/// calculated again).
+/// calculated again). Edits that change nothing give `bytes` themselves (what the model
+/// writes of the file as it is, on another thread meanwhile, is what the edited one is
+/// compared with): a file is not written again for them.
 pub fn apply_on_model(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
-    let mut book = Book::open_bytes_as(bytes, false)?;
-    edit_book(&mut book, ops)?;
-    book.to_bytes()
+    std::thread::scope(|scope| {
+        let unedited = scope.spawn(|| Book::open_bytes_as(bytes, false)?.to_bytes());
+        let mut book = Book::open_bytes_as(bytes, false)?;
+        edit_book(&mut book, ops)?;
+        let out = book.to_bytes()?;
+        if out == bytes {
+            return Ok(bytes.to_vec());
+        }
+        match unedited.join() {
+            Ok(Ok(same)) if same == out => Ok(bytes.to_vec()),
+            _ => Ok(out),
+        }
+    })
 }

@@ -1107,7 +1107,7 @@ pub fn edit_meta(
     let out = match ops {
         // (Where the window is split is worked out on the workbook.)
         [Op::Split { sheet, at }] => panes::split_on(base, sheet, *at, book)?,
-        _ => drawing::with_sizes(book, &sheets, || apply(base, ops))?,
+        _ => drawing::with_sizes(book, &sheets, || apply_file(base, ops))?,
     };
     let Some(undo) = PartsUndo::of(base, &out, Vec::new(), Some(meta))? else {
         return Ok(None);
