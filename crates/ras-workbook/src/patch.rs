@@ -4700,7 +4700,7 @@ fn cells(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
 
 /// The list of an advanced filter: a single cell stands for the data around it; it ends with
 /// the cells used.
-fn advanced_list_of(book: &mut Book, si: usize, list: RangeRef) -> RangeRef {
+pub(super) fn advanced_list_of(book: &mut Book, si: usize, list: RangeRef) -> RangeRef {
     let list = if list.is_single() {
         book.current_region(si, list.start)
     } else {

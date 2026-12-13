@@ -11,7 +11,7 @@ use gridcraft_model as gm;
 use umya_spreadsheet::Style;
 
 use super::paste::{Paste, PasteOp, PasteWhat};
-use super::{Book, Names, Result, coord};
+use super::{Book, FILTER_DATABASE, Result, coord};
 
 /// One key of a sort.
 #[derive(Clone, Debug, PartialEq)]
@@ -664,53 +664,9 @@ impl Book {
             }),
         );
         if was != r {
-            self.put_filter_name(si, r);
+            self.put_own_name(si, FILTER_DATABASE, r.map(|r| (si, vec![r])), true);
         }
         Ok(())
-    }
-
-    /// Makes the name Excel keeps for the range of the sheet's filter (`_xlnm._FilterDatabase`,
-    /// hidden) refer to `r`, or takes it away (None).
-    fn put_filter_name(&mut self, si: usize, r: Option<RangeRef>) {
-        const FILTER: &str = "_xlnm._FilterDatabase";
-        let Some(sheet) = self.sheet_name(si).map(str::to_string) else {
-            return;
-        };
-        let at = self.name_index(FILTER, Some(si));
-        match (at, r) {
-            (Some(i), None) => {
-                self.file.defined_names_mut().remove(i);
-                self.names = Names::default();
-                self.rebuild_values();
-            }
-            (None, None) => {}
-            (at, Some(r)) => {
-                let text = format!(
-                    "{}!${}${}:${}${}",
-                    gridcraft_core::addr::quote_sheet(&sheet),
-                    gridcraft_core::addr::col_to_letters(r.start.col),
-                    r.start.row + 1,
-                    gridcraft_core::addr::col_to_letters(r.end.col),
-                    r.end.row + 1
-                );
-                let names = self.file.defined_names_mut();
-                match at {
-                    Some(i) => {
-                        names[i].set_text(text);
-                    }
-                    None => {
-                        let mut d = umya_spreadsheet::DefinedName::default();
-                        d.set_name(FILTER);
-                        d.set_local_sheet_id(si as u32);
-                        d.set_hidden(true);
-                        d.set_text(text);
-                        names.push(d);
-                    }
-                }
-                self.names = Names::default();
-                self.rebuild_values();
-            }
-        }
     }
 
     /// Filters by a column of the filter (`offset` from its first column), or no longer (None),

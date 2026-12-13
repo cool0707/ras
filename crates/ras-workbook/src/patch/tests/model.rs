@@ -68,6 +68,13 @@ const CASES: &[&str] = &[
     r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:B3"}]"##,
     r##"[{"op":"table","range":"A1:D4","name":"T"},{"op":"tableResize","table":"t","range":"A1:D5"}]"##,
     r##"[{"op":"table","range":"F2:G4","header":false},{"op":"tableResize","table":"テーブル1","range":"F2:H6"}]"##,
+    r##"[{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"G1:G2"}]"##,
+    r##"[{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1","criteria":"G1:G2","copyTo":"Summary!D1"}]"##,
+    r##"[{"op":"filter","off":true},{"op":"values","sheet":"Summary","at":"D1","rows":[["数量"],["<5"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"Summary!D1:D2","unique":true}]"##,
+    r##"[{"op":"filter","off":true},{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"G1:G2"},{"op":"showAll"}]"##,
+    r##"[{"op":"filterBy","column":"A","values":["みかん"]},{"op":"showAll"}]"##,
+    r##"{"op":"outline","summaryBelow":false}"##,
+    r##"[{"op":"outline","summaryBelow":false,"summaryRight":false},{"op":"outline","summaryRight":true}]"##,
 ];
 
 /// The edits of the sheets of each case, made both ways.
@@ -133,6 +140,13 @@ const SHEET_CASES: &[&str] = &[
     r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:B3"}]"##,
     r##"[{"op":"table","range":"A1:D4","name":"T"},{"op":"tableResize","table":"t","range":"A1:D5"}]"##,
     r##"[{"op":"table","range":"F2:G4","header":false},{"op":"tableResize","table":"テーブル1","range":"F2:H6"}]"##,
+    r##"[{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"G1:G2"}]"##,
+    r##"[{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1","criteria":"G1:G2","copyTo":"Summary!D1"}]"##,
+    r##"[{"op":"filter","off":true},{"op":"values","sheet":"Summary","at":"D1","rows":[["数量"],["<5"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"Summary!D1:D2","unique":true}]"##,
+    r##"[{"op":"filter","off":true},{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"G1:G2"},{"op":"showAll"}]"##,
+    r##"[{"op":"filterBy","column":"A","values":["みかん"]},{"op":"showAll"}]"##,
+    r##"{"op":"outline","summaryBelow":false}"##,
+    r##"[{"op":"outline","summaryBelow":false,"summaryRight":false},{"op":"outline","summaryRight":true}]"##,
 ];
 
 #[test]
@@ -166,6 +180,8 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
                         notes(b, si),
                         links(b, si),
                         b.tables_of(si).unwrap(),
+                        b.workbook().sheet(si).unwrap().filter_mode(),
+                        b.outline_summary(si),
                     )
                 })
                 .collect()

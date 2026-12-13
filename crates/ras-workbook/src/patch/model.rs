@@ -3,19 +3,20 @@
 //! stand-in makes itself (`run`), as `ras book edit` makes them. What the stand-in does not
 //! make itself is still made on the file (`apply`).
 
-use gridcraft_core::CellRef;
+use gridcraft_core::{CellRef, RangeRef};
 
 use super::names::{self, NameChange};
 use super::tabs::Protect;
 use super::{
-    BookProtect, BreakChange, Op, OutlineChange, Result, ViewMode, colour, run, sheet_index,
+    BookProtect, BreakChange, MAX_COLS, Op, OutlineChange, Result, ViewMode, colour, run,
+    sheet_index,
 };
-use crate::book::{Book, Val};
+use crate::book::{Book, FILTER_DATABASE, Val};
 
 /// Whether the edit `op` is made on the model ([`edit_book`]).
 pub fn on_model(op: &Op) -> bool {
     match op {
-        Op::Outline { change, .. } => !matches!(change, OutlineChange::Summary { .. }),
+        Op::Outline { .. } => true,
         // (A cell style is added to the styles of the file.)
         Op::Format { set, .. } => !set.iter().any(|(k, _)| k == "style"),
         // (Not a table's filter, nor one by a color: the file is given a format for it.)
@@ -56,6 +57,8 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::Link { .. }
                         | Op::Table { .. }
                         | Op::TableResize { .. }
+                        | Op::AdvancedFilter { .. }
+                        | Op::ShowAll { .. }
                 )
         }
     }
@@ -272,6 +275,68 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                 }
                 if let Some(on) = change.headings {
                     book.set_window(si, "headings", &[Val::Bool(on)])?;
+                }
+            }
+            Op::Outline {
+                sheet,
+                change: OutlineChange::Summary { below, right },
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.set_outline_summary(si, *below, *right)?;
+            }
+            Op::ShowAll { sheet } => {
+                let si = sheet_index(book, sheet)?;
+                // (The rows of a list an advanced filter filtered in place show again.)
+                let list = book.advanced_list(si).filter(|l| l.height() > 1);
+                run(book, op, &mut written, &mut moved)?;
+                if let Some(list) = list {
+                    let shown = Op::Hide {
+                        sheet: sheet.clone(),
+                        range: RangeRef::new(
+                            CellRef::new(list.start.row + 1, 0),
+                            CellRef::new(list.end.row, MAX_COLS - 1),
+                        ),
+                        columns: false,
+                        hidden: false,
+                    };
+                    run(book, &shown, &mut written, &mut moved)?;
+                }
+                book.set_filter_mode(si, false);
+            }
+            Op::AdvancedFilter {
+                sheet,
+                list,
+                criteria,
+                copy_to,
+                ..
+            } => {
+                let si = sheet_index(book, sheet)?;
+                let list = super::advanced_list_of(book, si, *list);
+                run(book, op, &mut written, &mut moved)?;
+                // The names Excel gives the list, the criteria and where the rows went; the
+                // sheet filtered in place is in filter mode.
+                book.put_own_name(si, FILTER_DATABASE, Some((si, vec![list])), true);
+                if let Some((on, r)) = criteria {
+                    let on = sheet_index(book, on)?;
+                    book.put_own_name(si, "_xlnm.Criteria", Some((on, vec![*r])), false);
+                }
+                match copy_to {
+                    Some((on, to)) => {
+                        let first = if to.is_single() {
+                            RangeRef::new(
+                                to.start,
+                                CellRef::new(
+                                    to.start.row,
+                                    (to.start.col + list.width() - 1).min(MAX_COLS - 1),
+                                ),
+                            )
+                        } else {
+                            RangeRef::new(to.start, CellRef::new(to.start.row, to.end.col))
+                        };
+                        let on = sheet_index(book, on)?;
+                        book.put_own_name(on, "_xlnm.Extract", Some((on, vec![first])), false);
+                    }
+                    None => book.set_filter_mode(si, true),
                 }
             }
             op => run(book, op, &mut written, &mut moved)?,

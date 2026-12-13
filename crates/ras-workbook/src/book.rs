@@ -1394,6 +1394,86 @@ impl Book {
             .collect()
     }
 
+    /// Makes the sheet's own name `name` (`_xlnm._FilterDatabase`, `_xlnm.Criteria`,
+    /// `_xlnm.Extract`) refer to the areas `to` of a sheet, or takes it away (None). `hidden`: a
+    /// new one is hidden (as Excel hides `_FilterDatabase`).
+    pub(crate) fn put_own_name(
+        &mut self,
+        si: usize,
+        name: &str,
+        to: Option<(usize, Vec<RangeRef>)>,
+        hidden: bool,
+    ) {
+        let text = to.map(|(on, areas)| {
+            let sheet = gridcraft_core::quote_sheet(self.sheet_name(on).unwrap_or_default());
+            areas
+                .iter()
+                .map(|r| {
+                    let a = |c: CellRef| {
+                        format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1)
+                    };
+                    if r.is_single() {
+                        format!("{sheet}!{}", a(r.start))
+                    } else {
+                        format!("{sheet}!{}:{}", a(r.start), a(r.end))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        });
+        let at = self.name_index(name, Some(si));
+        let names = self.file.defined_names_mut();
+        match (at, text) {
+            (None, None) => return,
+            (Some(i), None) => {
+                names.remove(i);
+            }
+            (Some(i), Some(text)) => {
+                if names[i].text() == text {
+                    return;
+                }
+                names[i].set_text(text);
+            }
+            (None, Some(text)) => {
+                let mut d = umya_spreadsheet::DefinedName::default();
+                d.set_name(name);
+                d.set_local_sheet_id(si as u32);
+                if hidden {
+                    d.set_hidden(true);
+                }
+                d.set_text(text);
+                names.push(d);
+            }
+        }
+        self.names = Names::default();
+        self.rebuild_values();
+    }
+
+    /// What the sheet's own name `name` refers to, as the file writes it.
+    pub(crate) fn own_name(&self, si: usize, name: &str) -> Option<&str> {
+        self.name_index(name, Some(si))
+            .map(|i| self.file.defined_names()[i].text())
+    }
+
+    /// The list an advanced filter filters in place on sheet `si` (the sheet in filter mode,
+    /// its `_FilterDatabase` without an AutoFilter), for "クリア".
+    pub(crate) fn advanced_list(&self, si: usize) -> Option<RangeRef> {
+        let ws = self.file.sheet(si).ok()?;
+        if !ws.filter_mode() || ws.auto_filter().is_some() {
+            return None;
+        }
+        let text = self.own_name(si, FILTER_DATABASE)?;
+        let area = text.rsplit_once('!').map_or(text, |(_, r)| r);
+        RangeRef::parse(&area.replace('$', ""))
+    }
+
+    /// Puts sheet `si` in filter mode (`sheetPr filterMode`) or takes it out.
+    pub(crate) fn set_filter_mode(&mut self, si: usize, on: bool) {
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            ws.set_filter_mode(on);
+        }
+    }
+
     /// The table of sheet `si` named `name` (case ignored) changed by `edit`; the formulas are
     /// worked out again (they may use its range). None when there is no such table.
     pub(crate) fn edit_table<T>(
@@ -2620,6 +2700,10 @@ fn has_date_part(code: &str) -> bool {
 
 /// The name Excel keeps the print area of a sheet in.
 const PRINT_AREA: &str = "_xlnm.Print_Area";
+
+/// The name Excel keeps the list of a sheet's filter in (its AutoFilter's, or the list an
+/// advanced filter filters in place).
+pub(crate) const FILTER_DATABASE: &str = "_xlnm._FilterDatabase";
 
 /// `$A$1:$B$2`, `$A$1`, `$1:$3`, `$A:$C`.
 fn absolute_a1(r: &RangeRef) -> String {
