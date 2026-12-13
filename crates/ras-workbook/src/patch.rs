@@ -1,53 +1,39 @@
 //! Edits of a workbook file made as Excel makes them — cells typed into, cleared, copied and
-//! moved, cells, rows and columns inserted and deleted — and written back into the file
-//! (`ras book edit`, the grid of the editor).
+//! moved, cells, rows and columns inserted and deleted, what the sheets have besides their cells,
+//! the objects drawn over them — for `ras book edit`, the grid of the editor and RAS on web.
 //!
-//! The edit itself is the stand-in's ([`Book`]): it knows what moves, which formulas follow and
-//! what they come to. Saving the stand-in's workbook would lose what it does not hold (the
-//! controls of the sheets, the signature of the VBA project, ...), so the file is not written
-//! from it. Two snapshots of its cells — the workbook as read, and after the edit — tell which
-//! cells changed, and only those are written again into the parts of the file; every other
-//! byte of the package stays what it was.
+//! An edit ([`Op`]) is read from the JSON the page or the command line gives ([`parse_ops`]) and
+//! made on the workbook's model ([`Book`], [`edit_book`]): it knows what moves, which formulas
+//! follow and what they come to. A file is edited by reading it, making the edits and writing it
+//! ([`apply`]); the editor keeps the workbook open and writes it only when its file is needed
+//! ([`live`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ops::Range;
+use std::collections::HashSet;
 
 use gridcraft_core::{CellRef, RangeRef};
 use gridcraft_formula::adjust::{Axis, Edit};
-use ras_ovba::package::{self, Package};
 use serde_json::Value as Json;
 
-use crate::book::live::Changes;
-use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
 use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, SortOn, Val};
 
 mod chart;
-mod comments;
 mod conditional;
 pub(crate) mod controls;
 mod drawing;
-mod headers;
 mod insert;
 pub mod live;
-mod macros;
-mod metadata;
+mod model;
 mod names;
 mod objects;
 mod outline;
 mod page;
-mod panes;
-mod scan;
 mod setup;
-mod structure;
-mod styles;
 mod tabs;
 #[cfg(test)]
 mod tests;
 mod validation;
 
-#[cfg(test)]
-pub(crate) use comments::threads_of;
-pub(crate) use conditional::rules_of as conditional_rules;
+pub(crate) use conditional::{COND_SIDES, check_managed, formula_of, operand};
 
 /// The media type of a picture (`image/png` when it is not known).
 pub(crate) fn picture_mime(data: &[u8]) -> &'static str {
@@ -63,18 +49,14 @@ pub(crate) use chart::chart_json;
 pub use chart::{Categories, Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle, SeriesName};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use drawing::shape_base;
-pub(crate) use headers::page_extras;
-pub(crate) use names::names_of;
+pub use model::{apply_on_model, edit_book};
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
-#[cfg(test)]
-pub(crate) use objects::resolve as find_object;
 pub(crate) use objects::{Candidate, Found as FoundObject, resolve_in as find_object_in};
 pub use outline::OutlineChange;
 pub(crate) use outline::summary_with_table;
 pub(crate) use page::advanced_sheets;
 pub use page::{BreakChange, ViewChange, ViewMode};
-use scan::Edits;
 pub use setup::{
     COMMENTS, ERRORS, HeaderPicture, PICTURE_PLACES, PageExtra, PictureChange, SetupChange,
     TitleLines, join_parts, picture_key,
@@ -84,6 +66,7 @@ pub(crate) use setup::{
     titles_text,
 };
 pub use tabs::BookProtect;
+pub use umya_spreadsheet::{ObjectId, ShapeId};
 
 /// The icon sets of conditional formats, as the file names them (`XlIconSet` 1 to 20).
 pub const ICON_SETS: [&str; 20] = [
@@ -109,10 +92,10 @@ pub const ICON_SETS: [&str; 20] = [
     "5Boxes",
 ];
 pub(crate) use tabs::{
-    book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
+    ALLOWS, book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
+    wrong_sheet_password,
 };
 pub use validation::Validation;
-pub(crate) use validation::rules_of as validation_rules;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -260,7 +243,7 @@ pub enum Op {
     Macro {
         sheet: String,
         object: String,
-        shape: Option<u32>,
+        shape: Option<ShapeId>,
         name: String,
     },
     /// The rows above `at` and the columns to its left frozen ("ウィンドウ枠の固定"); None (or
@@ -305,7 +288,7 @@ pub enum Op {
         /// Its name and id (None: as Excel names and numbers a new one; the id where the
         /// drawing has it already too).
         name: Option<String>,
-        id: Option<u32>,
+        id: Option<ObjectId>,
     },
     /// A picture (PNG, JPEG, GIF, BMP) put on the sheet (挿入 > 画像), named and numbered as
     /// `shape`'s.
@@ -314,7 +297,7 @@ pub enum Op {
         place: Place,
         data: Vec<u8>,
         name: Option<String>,
-        id: Option<u32>,
+        id: Option<ObjectId>,
     },
     /// An object of the sheet's drawing (a shape, a picture, a chart; by its name) moved and
     /// sized, given a text (a shape), a fill, a line, a rotation, brought forward or sent
@@ -544,7 +527,7 @@ pub struct FormControl {
     /// Its name and the number of its shape (None: as Excel names and numbers a new one; the
     /// number where the sheet has it already too).
     pub name: Option<String>,
-    pub shape: Option<u32>,
+    pub shape: Option<ShapeId>,
 }
 
 /// The font a new control is made with (`font` of `control` and `activeX`): its name, its size
@@ -561,10 +544,10 @@ pub struct NewFont {
 pub struct ObjectChange {
     /// The object by the number of its shape (a form control: 1025 for `_x0000_s1025`), when
     /// it is not named.
-    pub shape: Option<u32>,
+    pub shape: Option<ShapeId>,
     /// The drawing object of this id (its `cNvPr`'s), when it was found other than by its name
     /// (`find`: names can be the same).
-    pub id: Option<u32>,
+    pub id: Option<ObjectId>,
     /// Moved and sized.
     pub place: Option<Place>,
     /// The text of a shape.
@@ -720,185 +703,6 @@ pub struct Link {
     pub display: String,
     /// The tip shown over the cell ("ヒント設定").
     pub tip: String,
-}
-
-impl Op {
-    /// An edit whose effects on every sheet are in what [`Book::snapshot`] gives of it (the
-    /// cells, their formats, the sizes of rows and columns, merged cells).
-    fn cells_only(&self) -> bool {
-        matches!(
-            self,
-            Op::Set { .. }
-                | Op::Values { .. }
-                | Op::Clear { .. }
-                | Op::Format { .. }
-                | Op::ClearFormats { .. }
-                | Op::Fill { .. }
-                | Op::Copy { .. }
-                | Op::PasteSpecial { .. }
-                | Op::Move { .. }
-                | Op::Autofill { .. }
-                | Op::Merge { .. }
-                | Op::Rich { .. }
-                | Op::Validate { .. }
-                | Op::Size { .. }
-                | Op::Hide { .. }
-                | Op::Fit { .. }
-                | Op::AutoFit { .. }
-        )
-    }
-
-    /// An edit whose effects on what a page draws of every sheet are told by the cells that
-    /// differ and by the rows, columns, merged cells and filter of the sheets that do
-    /// ([`changed_cells`]): the edits of the cells, the sheet's filter put on, taken away, or
-    /// given the rows to show.
-    fn told_by_cells(&self) -> bool {
-        self.cells_only() || matches!(self, Op::Filter { .. } | Op::FilterBy { table: None, .. })
-    }
-
-    /// An edit of the objects drawn over a sheet (a shape or a picture put, an object moved,
-    /// sized, formatted, deleted or copied, its macro) that leaves the cells, their formats and
-    /// the rows and columns of every sheet as they are: made on the parts of the file, the
-    /// workbook read of it staying that of the file edited ([`apply_parts`]). Not a control's
-    /// state or value, which its linked cell takes.
-    pub fn parts_only(&self) -> bool {
-        match self {
-            Op::Shape { .. } | Op::Picture { .. } | Op::Duplicate { .. } | Op::Macro { .. } => true,
-            Op::Object { change, .. } => {
-                change.link.is_none()
-                    && change.items.is_none()
-                    && change.checked.is_none()
-                    && change.selected.is_none()
-                    && change.value.is_none()
-                    && change.min.is_none()
-                    && change.max.is_none()
-                    && change.step.is_none()
-                    && change.page.is_none()
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether the edit changes what a sheet has besides its cells, its rows and its columns,
-    /// and leaves those as they are: panes frozen or split, how the sheet is shown, whether it
-    /// is, the color of its tab, its protection and the workbook's, its page setup, print area
-    /// and page breaks, where the summaries of its groups are, its conditional formats, an
-    /// input rule, a hyperlink, a
-    /// note or a comment, a name defined (not renamed: the formulas that use it follow). It is
-    /// made on the parts of the file that hold it, and read back into the
-    /// workbook kept open without its cells ([`live::edit_meta`]).
-    pub fn meta_only(&self) -> bool {
-        match self {
-            Op::Freeze { .. }
-            | Op::View { .. }
-            | Op::TabColor { .. }
-            | Op::Protect { .. }
-            | Op::Validation { .. }
-            | Op::Link { .. }
-            | Op::Note { .. }
-            | Op::Comment { .. }
-            | Op::PrintArea { .. }
-            | Op::PageSetup { .. }
-            | Op::Split { .. }
-            | Op::Conditional { .. }
-            | Op::ConditionalRules { .. }
-            | Op::SheetVisible { .. }
-            | Op::ProtectWorkbook { .. }
-            | Op::PageBreak { .. }
-            | Op::Outline {
-                change: OutlineChange::Summary { .. },
-                ..
-            } => true,
-            Op::Name { change } => match change {
-                NameChange::Define {
-                    old: Some((old, _)),
-                    new,
-                } => old == new.name.trim(),
-                _ => true,
-            },
-            _ => false,
-        }
-    }
-
-    /// An object put over a sheet that is drawn from the workbook's cells, or is a control: a
-    /// chart put or changed, a form control or an ActiveX control added (not with a state or a
-    /// value its linked cell takes). As the edits of the objects ([`Op::parts_only`]), it
-    /// leaves the cells as they are; the workbook kept open makes it on the parts of its file
-    /// ([`live::Live::edit_parts`]).
-    pub fn puts_object(&self) -> bool {
-        match self {
-            Op::Chart { .. } | Op::ActiveX { .. } => true,
-            Op::Control { control, .. } => {
-                control.link.is_none()
-                    || match control.kind.as_str() {
-                        "checkBox" => !control.checked,
-                        "spinner" | "scrollBar" => control.value.is_none(),
-                        _ => true,
-                    }
-            }
-            _ => false,
-        }
-    }
-
-    /// The sheet of an edit of its objects ([`Op::parts_only`], [`Op::puts_object`]).
-    pub fn parts_sheet(&self) -> Option<&str> {
-        match self {
-            Op::Chart { sheet, .. } | Op::ActiveX { sheet, .. } | Op::Control { sheet, .. } => {
-                Some(sheet)
-            }
-            Op::Shape { sheet, .. }
-            | Op::Picture { sheet, .. }
-            | Op::Duplicate { sheet, .. }
-            | Op::Macro { sheet, .. }
-            | Op::Object { sheet, .. } => Some(sheet),
-            _ => None,
-        }
-    }
-
-    fn structural(&self) -> bool {
-        matches!(
-            self,
-            Op::FilterBy { table: Some(_), .. }
-                | Op::Insert { .. }
-                | Op::Delete { .. }
-                | Op::Macro { .. }
-                | Op::Freeze { .. }
-                | Op::Split { .. }
-                | Op::ExternalLink { .. }
-                | Op::Link { .. }
-                | Op::Note { .. }
-                | Op::Table { .. }
-                | Op::TableResize { .. }
-                | Op::Shape { .. }
-                | Op::Picture { .. }
-                | Op::Object { .. }
-                | Op::Duplicate { .. }
-                | Op::Control { .. }
-                | Op::ActiveX { .. }
-                | Op::Sheet { .. }
-                | Op::TabColor { .. }
-                | Op::SheetVisible { .. }
-                | Op::MoveSheet { .. }
-                | Op::Protect { .. }
-                | Op::Conditional { .. }
-                | Op::ConditionalRules { .. }
-                | Op::Name { .. }
-                | Op::Validation { .. }
-                | Op::AdvancedFilter { .. }
-                | Op::ShowAll { .. }
-                | Op::View { .. }
-                | Op::PrintArea { .. }
-                | Op::PageSetup { .. }
-                | Op::Comment { .. }
-                | Op::ProtectWorkbook { .. }
-                | Op::PageBreak { .. }
-                | Op::Outline {
-                    change: OutlineChange::Summary { .. },
-                    ..
-                }
-                | Op::Chart { .. }
-        )
-    }
 }
 
 fn range_of(o: &Json, key: &str) -> Result<RangeRef> {
@@ -1128,11 +932,20 @@ fn object_name_of(o: &Json, key: &str) -> Result<Option<String>> {
 }
 
 /// The id an edit gives an object of the drawing (`id`: its `cNvPr`'s; 2 and up).
-fn object_id_of(o: &Json) -> Option<u32> {
+fn object_id_of(o: &Json) -> Option<ObjectId> {
     o.get("id")
         .and_then(Json::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n >= 2)
+        .map(ObjectId)
+}
+
+/// The number of a control's shape (`shape`: 1025 for `_x0000_s1025`).
+fn shape_id_of(o: &Json) -> Option<ShapeId> {
+    o.get("shape")
+        .and_then(Json::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .map(ShapeId)
 }
 
 /// Where an object goes: `range` (over its cells), or `at` (a cell) with `dx`, `dy`, `width`,
@@ -1537,10 +1350,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     return Err(ras_i18n::trf!("マクロの名前 `{name}` は指定できません（Module1.macro1 のように指定してください）", "The macro name `{name}` is not allowed (write it like Module1.macro1)"));
                 }
                 let object = text("object").unwrap_or_default();
-                let shape = o
-                    .get("shape")
-                    .and_then(Json::as_u64)
-                    .and_then(|n| u32::try_from(n).ok());
+                let shape = shape_id_of(o);
                 if object.is_empty() && shape.is_none() {
                     return Err(ras_i18n::tr!("`object`（オブジェクトの名前）か `shape` がありません", "`object` (the name of the object) or `shape` is missing").into());
                 }
@@ -1673,7 +1483,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 }
             }
             "object" => {
-                let shape = o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok());
+                let shape = shape_id_of(o);
                 let name = text("name").filter(|n| !n.is_empty()).unwrap_or_default();
                 let find = o.get("find").map(Find::of_json).transpose()?.map(Box::new);
                 let id = object_id_of(o);
@@ -1963,8 +1773,8 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             }
             "control" => {
                 let kind = text("control").unwrap_or_else(|| "button".to_string());
-                if !controls::KINDS.iter().any(|k| k.key == kind) {
-                    let all: Vec<&str> = controls::KINDS.iter().map(|k| k.key).collect();
+                if !controls::KINDS.contains(&kind.as_str()) {
+                    let all = controls::KINDS;
                     return Err(ras_i18n::trf!("コントロール `{kind}` はありません（{}）", "There is no control `{kind}` ({})", all.join(" / ")));
                 }
                 let macro_name = text("macro").filter(|m| !m.is_empty());
@@ -1997,7 +1807,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     horizontal: o.get("horizontal").and_then(Json::as_bool).unwrap_or(false),
                     font: new_font_of(o)?,
                     name: object_name_of(o, "name")?,
-                    shape: o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok()),
+                    shape: shape_id_of(o),
                 };
                 if let (Some(a), Some(b)) = (control.min, control.max)
                     && a > b
@@ -2677,7 +2487,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
 }
 
 thread_local! {
-    /// Whether the workbook being edited was made by Japanese Excel ([`japanese_book`]): the
+    /// Whether the workbook being edited was made by Japanese Excel ([`japanese`]): the
     /// default fonts of what an edit adds (controls, notes) follow it.
     static JAPANESE_BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
@@ -2695,51 +2505,12 @@ pub(crate) fn editing_japanese_book() -> bool {
     JAPANESE_BOOK.with(|j| j.get())
 }
 
-/// Whether the workbook was made by Japanese Excel, judged by its default font (the first font
-/// of its styles, which Excel takes from the language it is installed in): a Japanese face
-/// (游ゴシック, ＭＳ Ｐゴシック, メイリオ, … or their English names) or the Japanese character set
-/// (128). A workbook without styles, or with a font of another language (Calibri, Aptos,
-/// 맑은 고딕, 等线), is not.
-pub fn japanese_book(bytes: &[u8]) -> bool {
-    let Ok(mut pack) = Pack::open(bytes) else {
-        return false;
-    };
-    let Some(part) = pack.find("xl/styles.xml") else {
-        return false;
-    };
-    let Ok(Some(doc)) = pack.text(&part) else {
-        return false;
-    };
-    japanese_default_font(&doc)
-}
-
-/// [`japanese_book`] of the text of `xl/styles.xml`.
-fn japanese_default_font(styles: &str) -> bool {
-    let Some(fonts) = styles.find("<fonts").map(|i| &styles[i..]) else {
-        return false;
-    };
-    let Some(font) = fonts.find("<font").and_then(|i| {
-        // `<fonts …>` itself also starts with `<font`: the first element after it.
-        let rest = &fonts[i + 6..];
-        rest.find("<font").map(|j| &rest[j..])
-    }) else {
-        return false;
-    };
-    let font = &font[..font.find("</font>").unwrap_or(font.len())];
-    let attr = |tag: &str| {
-        let at = font.find(&format!("<{tag} "))?;
-        let rest = &font[at..];
-        let v = rest.find("val=\"")? + 5;
-        let end = rest[v..].find('"')? + v;
-        Some(rest[v..end].to_string())
-    };
-    if attr("charset").as_deref() == Some("128") {
-        return true;
-    }
-    let Some(name) = attr("name") else {
-        return false;
-    };
-    japanese_font_name(&name)
+/// Whether the workbook was made by Japanese Excel, judged by its default font (the Normal
+/// style's, which Excel takes from the language it is installed in): a Japanese face
+/// (游ゴシック, ＭＳ Ｐゴシック, メイリオ, … or their English names). A workbook with a font of
+/// another language (Calibri, Aptos, 맑은 고딕, 等线) is not.
+pub(crate) fn japanese(book: &Book) -> bool {
+    japanese_font_name(&book.default_font().0)
 }
 
 /// Whether a font is a Japanese one by its name (游ゴシック, ＭＳ Ｐゴシック, メイリオ, … or their
@@ -2767,92 +2538,21 @@ pub(crate) fn japanese_font_name(name: &str) -> bool {
 }
 
 thread_local! {
-    /// [`apply_keeping_book`] is running: the workbook [`verify`] read back is kept.
-    static KEEP_VERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The file [`verify`] read back last, the workbook it read (with the values the file has),
-    /// and the sheets the edit left as they were ([`apply_group`]'s, else None).
-    static VERIFIED: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
-    /// The sheets [`apply_group`] left as they were, for [`verify`] to keep with the workbook.
-    static UNCHANGED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
-    /// What the edits [`apply_group`] made changed of the sheets, when that is told by their
-    /// cells ([`changed_cells`]), for [`verify`] to keep with the workbook.
-    static CHANGED: std::cell::RefCell<Option<Changes>> = const { std::cell::RefCell::new(None) };
-    /// A workbook read of a file before (with the values it has), for [`apply_group`] to edit
-    /// instead of reading the file again when it edits that file ([`apply_reading`]).
-    static READ: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
     /// The workbooks the edits are done with, to be dropped when there is time
     /// ([`release_garbage`]): dropping one of a large workbook takes a while.
     static GARBAGE: std::cell::RefCell<Vec<Book>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// How many times [`apply_group`] ran in [`apply_keeping_book`].
-    static GROUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// The edit [`apply_group`] makes is followed by another insertion or deletion
-    /// ([`apply_ops`]): its file is not read back, the workbook edited is kept for the next.
-    static FOLLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The workbook [`apply_group`] edited last and did not read back, for the edit after it.
-    static CHAIN: std::cell::RefCell<Option<Chain>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A workbook edited whose file was written and not read back: the insertion or deletion after
-/// it is made on it, and the file of the last one is read back ([`verify`]) against what all of
-/// them left. Rows or columns deleted in several places are then one reading of the file.
-struct Chain {
-    /// The file written of it.
-    bytes: Vec<u8>,
-    book: Book,
-    /// What [`Book::snapshot`] gave of it, with its formats.
-    snapshot: Snapshot,
-    styles: Styles,
-}
-
-/// Drops the workbook kept for the edit after ([`CHAIN`]).
-fn unchain() {
-    if let Some(c) = CHAIN.with(|c| c.borrow_mut().take()) {
-        release_later(c.book);
-    }
-}
-
-/// What [`apply_keeping_book`] gives besides the file.
+/// A workbook kept open to be edited (the editor's, [`live::Live`]; the one a page drew).
 pub struct Kept {
-    /// The workbook of the file, as [`Book::open_bytes_as`] reads it (with the values the file
-    /// has).
+    /// The workbook, as [`Book::open_bytes_as`] reads it (with the values its file has).
     pub book: Book,
-    /// The sheets the edit left as they were, those of other sheets being only their cells:
-    /// their cells, formats, sizes and merged cells are the same, and so are the names. None:
-    /// not known.
-    pub unchanged: Option<Vec<String>>,
-    /// What the edit changed of the sheets, when their cells tell it (edits of the cells only,
-    /// made together, that changed few cells): the cells that are others (`cells`), and the
-    /// sheets whose rows, columns, merged cells or filter are (`sized`). A page that drew the
-    /// workbook before the edit draws only these again ([`crate::view::patch`]). None: not
-    /// known.
-    pub changed: Option<Changes>,
-    /// What [`Book::snapshot`] gave of the workbook as read, with its formats.
-    snapshot: Option<(Snapshot, Styles)>,
 }
 
 impl Kept {
-    /// A workbook read with [`Book::open_bytes_as`] (with the values the file has), to be edited
-    /// with [`apply_reading`].
+    /// A workbook read with [`Book::open_bytes_as`] (with the values the file has).
     pub fn of(book: Book) -> Kept {
-        Kept {
-            book,
-            unchanged: None,
-            changed: None,
-            snapshot: None,
-        }
-    }
-}
-
-impl Kept {
-    /// Takes what [`Book::snapshot`] gives of the workbook while it is still as its file has
-    /// it (when it was not taken yet): the first edit written is then compared with it, not
-    /// with the file read again. For a page to call while it is idle.
-    pub fn snapshot_now(&mut self) {
-        if self.snapshot.is_none() {
-            let mut styles = Styles::default();
-            let cells = self.book.snapshot(&mut styles, &[]);
-            self.snapshot = Some((cells, styles));
-        }
+        Kept { book }
     }
 }
 
@@ -2875,524 +2575,20 @@ pub fn release_garbage() {
     drop(list);
 }
 
-/// [`apply`], with the workbook of the file made as [`Book::open_bytes_as`] reads it (`volatile`
-/// false: the values the file has), when the check of the file read it back already: a page
-/// that draws the workbook after an edit does not read it again.
-/// [`apply_keeping_book`] with `read`, the workbook of the file `bytes` as
-/// [`Book::open_bytes_as`] read it (with the values the file has; drawn since), edited instead of
-/// reading the file again.
-pub fn apply_reading(bytes: &[u8], ops: &[Op], read: Kept) -> Result<(Vec<u8>, Option<Kept>)> {
-    READ.with(|r| *r.borrow_mut() = Some((bytes.to_vec(), read)));
-    let out = apply_keeping_book(bytes, ops);
-    READ.with(|r| *r.borrow_mut() = None);
-    out
-}
-
-pub fn apply_keeping_book(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, Option<Kept>)> {
-    let was = KEEP_VERIFIED.with(|k| k.replace(true));
-    GROUPS.with(|g| g.set(0));
-    let out = apply(bytes, ops);
-    KEEP_VERIFIED.with(|k| k.set(was));
-    let kept = VERIFIED.with(|v| v.borrow_mut().take());
-    let out = out?;
-    // (The sheets left as they were are known of one group of edits of the cells only.)
-    let one = GROUPS.with(|g| g.get()) == 1 && ops.iter().all(Op::cells_only);
-    // (So are the cells that changed, and with the sheet's filter put on or off.)
-    let told = GROUPS.with(|g| g.get()) == 1 && ops.iter().all(Op::told_by_cells);
-    let kept = kept.filter(|(b, _)| *b == out).map(|(_, mut kept)| {
-        kept.unchanged = kept.unchanged.filter(|_| one);
-        kept.changed = kept.changed.filter(|_| told);
-        kept
-    });
-    Ok((out, kept))
-}
-
-/// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order. The default fonts of
-/// the controls and notes it adds are those of the workbook's language ([`japanese_book`]).
+/// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order, on the workbook's
+/// model and written by it ([`apply_on_model`]). The default fonts of the controls and notes
+/// they add are those of the workbook's language ([`japanese`]).
 pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
-    let japanese = japanese_book(bytes);
-    let before = JAPANESE_BOOK.with(|j| j.replace(japanese));
-    let out = apply_ops(bytes, ops);
-    JAPANESE_BOOK.with(|j| j.set(before));
-    out
-}
-
-/// [`apply`] of edits of the objects drawn over the sheets ([`Op::parts_only`]), with `book`
-/// the workbook of the file `bytes` kept open: the file is not read for what the workbook
-/// tells (where the rows and columns are), only its parts the edits change are, and `book` is
-/// the workbook of the file made as well.
-pub fn apply_parts(bytes: &[u8], ops: &[Op], book: &Book) -> Result<Vec<u8>> {
-    let sheets: Vec<&str> = ops.iter().filter_map(Op::parts_sheet).collect();
-    drawing::with_sizes(book, &sheets, || apply(bytes, ops))
-}
-
-/// [`apply_parts`] of edits that may put a chart ([`Op::puts_object`]): the cells of its data
-/// are read of `book` (with what was typed into them since the file was written).
-pub(crate) fn apply_objects(bytes: &[u8], ops: &[Op], book: &mut Book) -> Result<Vec<u8>> {
-    let sheets: Vec<&str> = ops.iter().filter_map(Op::parts_sheet).collect();
-    let sizes = drawing::sizes_taken(book, &sheets);
-    let japanese = japanese_book(bytes);
-    let before = JAPANESE_BOOK.with(|j| j.replace(japanese));
-    let out = drawing::with_sizes_taken(sizes, || {
-        let mut out = bytes.to_vec();
-        for op in ops {
-            out = match op {
-                Op::Chart { sheet, edit } => chart::chart_on(&out, sheet, edit, book)?,
-                op => apply_ops(&out, std::slice::from_ref(op))?,
-            };
-        }
-        Ok(out)
-    });
-    JAPANESE_BOOK.with(|j| j.set(before));
-    out
-}
-
-fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
-    unchain();
-    let out = apply_each(bytes, ops);
-    FOLLOWED.with(|f| f.set(false));
-    unchain();
-    out
-}
-
-fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
-    let mut bytes = bytes.to_vec();
-    FILTER_FORMATS.with(|f| f.set(false));
-    // Edits that move no cells are made together; one that does (an insertion, a deletion) on
-    // its own: where the cells of the file go is then one plain mapping.
-    let mut at = 0;
-    while at < ops.len() {
-        let mut end = at + 1;
-        if !ops[at].structural() {
-            while end < ops.len() && !ops[end].structural() {
-                end += 1;
-            }
-        }
-        bytes = match &ops[at] {
-            // The drawing, not the cells.
-            Op::Macro {
-                sheet,
-                object,
-                shape,
-                name,
-            } => macros::assign(&bytes, sheet, object, *shape, name)?,
-            Op::Freeze { sheet, at } => panes::freeze(&bytes, sheet, *at)?,
-            // The rows hidden and shown, and the table's filter in its part.
-            Op::FilterBy {
-                sheet,
-                column,
-                show,
-                table: Some(name),
-            } => {
-                let out = cells(&bytes, &ops[at..end])?;
-                table_filter(&out, sheet, name, *column, show.as_ref())?
-            }
-            Op::Split { sheet, at } => panes::split(&bytes, sheet, *at)?,
-            Op::ExternalLink {
-                action,
-                link,
-                to,
-                folder,
-            } => external_link(&bytes, *action, link, to, folder.as_deref())?,
-            Op::Sheet { edit } => {
-                let out = tabs::edit(&bytes, edit)?;
-                // The formulas that used the sheet are `#REF!` now: their values as Excel has them.
-                if matches!(edit, ras_ovba::SheetEdit::Remove { .. }) {
-                    calculated(&out)?
-                } else {
-                    out
-                }
-            }
-            Op::TabColor { sheet, color } => tabs::color(&bytes, sheet, color.as_deref())?,
-            Op::SheetVisible { sheet, visible } => tabs::visible(&bytes, sheet, *visible)?,
-            Op::MoveSheet { sheet, before } => tabs::move_to(&bytes, sheet, before.as_deref())?,
-            Op::Protect { sheet, change } => tabs::protect(&bytes, sheet, change)?,
-            Op::Conditional {
-                sheet,
-                ranges,
-                rule,
-            } => conditional::conditional(&bytes, sheet, ranges, rule.as_ref())?,
-            Op::ConditionalRules { sheet, rules } => conditional::manage(&bytes, sheet, rules)?,
-            Op::Name { change } => match change {
-                // Renamed: the formulas that use it follow, as Excel has them (first: the
-                // stand-in reads no formula that uses a name the workbook does not have).
-                NameChange::Define {
-                    old: Some((old, scope)),
-                    new,
-                } if old != new.name.trim() && names::name_ok(new.name.trim()) => {
-                    let uses = rename_name_uses(&bytes, old, new.name.trim(), scope.as_deref())?;
-                    names::change(&uses, change)?
-                }
-                _ => names::change(&bytes, change)?,
-            },
-            Op::Validation {
-                sheet,
-                ranges,
-                rule,
-            } => validation::validation(&bytes, sheet, ranges, rule.as_ref())?,
-            Op::Link { sheet, range, link } => insert::link(&bytes, sheet, *range, link.as_ref())?,
-            Op::Note {
-                sheet,
-                at,
-                text,
-                author,
-            } => insert::note(&bytes, sheet, *at, text.as_deref(), author)?,
-            Op::Shape {
-                sheet,
-                kind,
-                place,
-                text,
-                flip,
-                name,
-                id,
-            } => drawing::shape(
-                &bytes,
-                sheet,
-                kind,
-                place,
-                text,
-                *flip,
-                (name.as_deref(), *id),
-            )?,
-            Op::Picture {
-                sheet,
-                place,
-                data,
-                name,
-                id,
-            } => drawing::picture(&bytes, sheet, place, data, (name.as_deref(), *id))?,
-            Op::Object {
-                sheet,
-                name,
-                find,
-                change,
-            } => match find {
-                // Found on the workbook as the edits before left it.
-                Some(f) => {
-                    let found = objects::resolve(&bytes, sheet, f)?;
-                    let change = ObjectChange {
-                        id: found.id,
-                        shape: found.shape.or(change.shape),
-                        ..(**change).clone()
-                    };
-                    drawing::object(&bytes, sheet, &found.name, &change)?
-                }
-                None => drawing::object(&bytes, sheet, name, change)?,
-            },
-            Op::Duplicate {
-                sheet,
-                name,
-                find,
-                place,
-                rename,
-            } => {
-                let (name, id) = match find {
-                    Some(f) => {
-                        let found = objects::resolve(&bytes, sheet, f)?;
-                        if found.shape.is_some() {
-                            return Err(ras_i18n::trf!(
-                                "`{}` はコントロールのため、ここでは複製できません（Excel で行ってください）",
-                                "`{}` is a control, so it cannot be duplicated here (do it in Excel)",
-                                found.name
-                            ));
-                        }
-                        (found.name, found.id)
-                    }
-                    None => (name.clone(), None),
-                };
-                objects::duplicate(&bytes, sheet, &name, id, place.as_ref(), rename.as_deref())?
-            }
-            Op::Control { sheet, control } => {
-                let out = controls::add(&bytes, sheet, control)?;
-                // The linked cell gets the state or the value given: what the control shows is
-                // the cell's value (Excel writes it when the control is set so).
-                let text = match control.kind.as_str() {
-                    "checkBox" if control.checked => Some("TRUE".to_string()),
-                    "spinner" | "scrollBar" => control.value.map(|v| v.to_string()),
-                    _ => None,
-                };
-                match (
-                    text,
-                    control
-                        .link
-                        .as_deref()
-                        .and_then(|l| controls::linked(sheet, l)),
-                ) {
-                    (Some(text), Some((sheet, range))) => {
-                        linked_set(out, Op::Set { sheet, range, text })?
-                    }
-                    _ => out,
-                }
-            }
-            Op::ActiveX {
-                sheet,
-                control,
-                place,
-                name,
-                text,
-                font,
-            } => controls::add_activex(
-                &controls::full_controls(&bytes, sheet)?,
-                sheet,
-                control,
-                place,
-                name.as_deref(),
-                text.as_deref(),
-                font.as_ref(),
-            )?,
-            Op::Table {
-                sheet,
-                range,
-                header,
-                name,
-            } => {
-                // The cells first (the row of headings inserted, the headings made texts), then
-                // the table over them.
-                let (ops, range) = insert::table_cells(&bytes, sheet, *range, *header)?;
-                let bytes = if ops.is_empty() {
-                    bytes
-                } else {
-                    apply(&bytes, &ops)?
-                };
-                insert::table(&bytes, sheet, range, name.as_deref())?
-            }
-            Op::TableResize {
-                sheet,
-                table,
-                range,
-            } => insert::table_resize(&bytes, sheet, table, *range)?,
-            Op::View { sheet, change } => page::view(&bytes, sheet, change)?,
-            Op::PrintArea { sheet, areas } => page::set_own_name(
-                &bytes,
-                sheet,
-                "_xlnm.Print_Area",
-                (!areas.is_empty()).then_some((sheet.as_str(), areas.as_slice())),
-                false,
-            )?,
-            Op::PageBreak {
-                sheet,
-                change: BreakChange::Move { columns, from, to },
-            } => {
-                // What the move does is worked out on the workbook (its pages), then written.
-                let mut book = Book::open_bytes(&bytes)?;
-                let si = sheet_index(&book, sheet)?;
-                let plan = book.plan_break_move(si, *columns, *from, *to)?;
-                let edit = BreakChange::Edit {
-                    columns: plan.columns,
-                    remove: plan.remove,
-                    add: plan.add,
-                };
-                let out = page::breaks(&bytes, sheet, &edit)?;
-                match plan.scale {
-                    Some(scale) => {
-                        let change = SetupChange {
-                            scale: Some(scale),
-                            fit: Some(false),
-                            ..Default::default()
-                        };
-                        setup::setup(&out, sheet, &change)?
-                    }
-                    None => out,
-                }
-            }
-            Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
-            Op::PageSetup { sheet, change } => setup::setup(&bytes, sheet, change)?,
-            Op::ProtectWorkbook { change } => tabs::protect_book(&bytes, change)?,
-            Op::Comment {
-                sheet,
-                at,
-                change,
-                author,
-                date,
-            } => comments::comment(
-                &bytes,
-                sheet,
-                *at,
-                change,
-                author.as_deref(),
-                date.as_deref(),
-            )?,
-            Op::Outline {
-                sheet,
-                change: OutlineChange::Summary { below, right },
-            } => outline::summary(&bytes, sheet, *below, *right)?,
-            Op::Chart { sheet, edit } => chart::chart(&bytes, sheet, edit)?,
-            Op::AdvancedFilter {
-                sheet,
-                list,
-                criteria,
-                copy_to,
-                ..
-            } => {
-                let list = {
-                    let mut book = Book::open_bytes(&bytes)?;
-                    let si = sheet_index(&book, sheet)?;
-                    advanced_list_of(&mut book, si, *list)
-                };
-                let out = cells(&bytes, &ops[at..end])?;
-                // The names Excel gives the list, the criteria and where the rows went; the
-                // sheet filtered in place is in filter mode.
-                let out = page::set_own_name(
-                    &out,
-                    sheet,
-                    "_xlnm._FilterDatabase",
-                    Some((sheet.as_str(), &[list])),
-                    true,
-                )?;
-                let out = match criteria {
-                    Some((on, r)) => page::set_own_name(
-                        &out,
-                        sheet,
-                        "_xlnm.Criteria",
-                        Some((on.as_str(), &[*r])),
-                        false,
-                    )?,
-                    None => out,
-                };
-                match copy_to {
-                    Some((on, to)) => {
-                        let first = if to.is_single() {
-                            RangeRef::new(
-                                to.start,
-                                CellRef::new(
-                                    to.start.row,
-                                    (to.start.col + list.width() - 1).min(MAX_COLS - 1),
-                                ),
-                            )
-                        } else {
-                            RangeRef::new(to.start, CellRef::new(to.start.row, to.end.col))
-                        };
-                        page::set_own_name(
-                            &out,
-                            on,
-                            "_xlnm.Extract",
-                            Some((on.as_str(), &[first])),
-                            false,
-                        )?
-                    }
-                    None => page::filter_mode(&out, sheet, true)?,
-                }
-            }
-            Op::ShowAll { sheet } => {
-                let mut group = vec![ops[at].clone()];
-                if let Some(list) = page::advanced_list(&bytes, sheet)?.filter(|l| l.height() > 1) {
-                    group.push(Op::Hide {
-                        sheet: sheet.clone(),
-                        range: RangeRef::new(
-                            CellRef::new(list.start.row + 1, 0),
-                            CellRef::new(list.end.row, MAX_COLS - 1),
-                        ),
-                        columns: false,
-                        hidden: false,
-                    });
-                }
-                let out = cells(&bytes, &group)?;
-                page::filter_mode(&out, sheet, false)?
-            }
-            _ => {
-                // (Rows or columns inserted or deleted one after the other.)
-                let moves = |op: &Op| matches!(op, Op::Insert { .. } | Op::Delete { .. });
-                FOLLOWED.with(|f| f.set(moves(&ops[at]) && ops.get(end).is_some_and(moves)));
-                let out = cells(&bytes, &ops[at..end]);
-                FOLLOWED.with(|f| f.set(false));
-                out?
-            }
-        };
-        at = end;
+    if ops.is_empty() {
+        return Ok(bytes.to_vec());
     }
-    // A filter by a color names a format of the styles: written once the cells are, when a
-    // filter that has one was written (`structure::filter`).
-    if FILTER_FORMATS.with(|f| f.replace(false)) {
-        bytes = conditional::filter_formats(&bytes)?;
-    }
-    Ok(bytes)
-}
-
-thread_local! {
-    /// The cells the controls edited write to (their linked cells), kept to be written by the
-    /// workbook kept open instead of into the file ([`apply_linked`]).
-    static LINKED: std::cell::RefCell<Option<Vec<Op>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The file `out` with the linked cell of a control written (`set`): into the file, or kept
-/// for the workbook kept open to write ([`apply_linked`]).
-pub(crate) fn linked_set(out: Vec<u8>, set: Op) -> Result<Vec<u8>> {
-    let kept = LINKED.with(|l| match l.borrow_mut().as_mut() {
-        Some(list) => {
-            list.push(set.clone());
-            true
-        }
-        None => false,
-    });
-    if kept { Ok(out) } else { apply(&out, &[set]) }
-}
-
-/// [`apply_objects`] of edits of controls, without the cells they are linked to being written
-/// into the file: the file made, and the edits of those cells, for the workbook kept open
-/// (`book`) to make.
-pub(crate) fn apply_linked(
-    bytes: &[u8],
-    ops: &[Op],
-    book: &mut Book,
-) -> Result<(Vec<u8>, Vec<Op>)> {
-    let was = LINKED.with(|l| l.replace(Some(Vec::new())));
-    let out = apply_objects(bytes, ops, book);
-    let cells = LINKED.with(|l| l.replace(was)).unwrap_or_default();
-    Ok((out?, cells))
+    apply_on_model(bytes, ops)
 }
 
 thread_local! {
     /// A sheet's filter was written with a criterion by color whose format is still to be put
     /// into the styles (`conditional::filter_formats`).
     pub(crate) static FILTER_FORMATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// For edits that give cells a cell style (`format`'s `style`: `Hyperlink`, `Normal`): the
-/// file with ハイパーリンク in its styles where it is given (added as Excel adds it), and the
-/// edits with the style's number (`xfId`) in their place. None when no edit gives a style.
-fn with_cell_styles(bytes: &[u8], ops: &[Op]) -> Result<Option<(Vec<u8>, Vec<Op>)>> {
-    let gives = |op: &Op, name: Option<&str>| matches!(op, Op::Format { set, .. } if set.iter().any(|(k, v)| k == "style" && name.is_none_or(|n| v.as_str() == Some(n))));
-    if !ops.iter().any(|op| gives(op, None)) {
-        return Ok(None);
-    }
-    let mut bytes = bytes.to_vec();
-    let mut link_xf = 0;
-    if ops.iter().any(|op| gives(op, Some("Hyperlink"))) {
-        let mut pack = Pack::open(&bytes)?;
-        let part = pack.find("xl/styles.xml").ok_or(ras_i18n::tr!(
-            "ブックに xl/styles.xml がありません",
-            "The workbook has no xl/styles.xml"
-        ))?;
-        let doc = pack
-            .text(&part)?
-            .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
-        let (doc, xf_id) = styles::with_hyperlink_style(&doc)?;
-        link_xf = xf_id;
-        bytes = pack.rewrite(&BTreeMap::from([(part, doc.into_bytes())]), &HashSet::new())?;
-    }
-    let mut ops = ops.to_vec();
-    for op in &mut ops {
-        if let Op::Format { set, .. } = op {
-            for (key, value) in set.iter_mut() {
-                if key != "style" {
-                    continue;
-                }
-                let (k, id) = match value.as_str() {
-                    Some("Hyperlink") => ("hyperlinkXf", link_xf),
-                    Some("Normal") => ("normalXf", 0),
-                    _ => {
-                        return Err(ras_i18n::trf!(
-                            "書式 `style` の値 {value} は指定できません（Hyperlink か Normal です）",
-                            "The value {value} of the format `style` is not allowed (it is Hyperlink or Normal)"
-                        ));
-                    }
-                };
-                *key = k.into();
-                *value = id.into();
-            }
-        }
-    }
-    Ok(Some((bytes, ops)))
 }
 
 /// The cells an insertion or a deletion moves, as an edit of the formulas' references.
@@ -3503,108 +2699,6 @@ fn paste(
         }
     }
     Ok(target)
-}
-
-/// The file with what the column `column` (of the sheet) of the filter of the table `name`
-/// filters by written into the table's part (`filterColumn` of its `autoFilter`), or taken out.
-fn table_filter(
-    bytes: &[u8],
-    sheet: &str,
-    name: &str,
-    column: u32,
-    criterion: Option<&crate::book::FilterCriterion>,
-) -> Result<Vec<u8>> {
-    let mut s = insert::Sheet::open(bytes, sheet)?;
-    let mut found = None;
-    for (_, kind, part, _) in s.rels()? {
-        if !kind.ends_with("/table") {
-            continue;
-        }
-        let Some(doc) = s.text(&part)? else {
-            continue;
-        };
-        let Some(root) = scan::tree(&doc, &[]) else {
-            continue;
-        };
-        if root
-            .attr(&doc, "displayName")
-            .is_some_and(|n| n.eq_ignore_ascii_case(name))
-        {
-            found = Some((part, doc));
-            break;
-        }
-    }
-    let Some((part, doc)) = found else {
-        return Err(ras_i18n::trf!(
-            "テーブル `{name}` がありません",
-            "No table `{name}`"
-        ));
-    };
-    let root = scan::tree(&doc, &[])
-        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
-    let Some(filter) = root.child("autoFilter") else {
-        return Ok(bytes.to_vec());
-    };
-    let p = scan::prefix(root.name);
-    let start = filter
-        .attr(&doc, "ref")
-        .and_then(|r| RangeRef::parse(&r.replace('$', "")))
-        .map_or(0, |r| r.start.col);
-    let offset = column.saturating_sub(start);
-    // The columns as they are, that one put in its place (a hidden button stays).
-    let mut columns: Vec<(u32, String)> = Vec::new();
-    let mut hidden = false;
-    for c in filter
-        .children
-        .iter()
-        .filter(|c| c.local() == "filterColumn")
-    {
-        let id: u32 = c
-            .attr(&doc, "colId")
-            .and_then(|i| i.parse().ok())
-            .unwrap_or(0);
-        if id == offset {
-            hidden = matches!(c.attr(&doc, "hiddenButton").as_deref(), Some("1" | "true"));
-        } else {
-            columns.push((id, doc[c.span()].to_string()));
-        }
-    }
-    let inner = criterion.and_then(crate::book::snapshot::criterion_xml);
-    // (A filter by a color names its format once the styles have it.)
-    if inner.as_ref().is_some_and(|x| x.contains("dxfId=\"@")) {
-        FILTER_FORMATS.with(|f| f.set(true));
-    }
-    let hide = if hidden { " hiddenButton=\"1\"" } else { "" };
-    match inner {
-        Some(inner) => columns.push((
-            offset,
-            format!("<{p}filterColumn colId=\"{offset}\"{hide}>{inner}</{p}filterColumn>"),
-        )),
-        None if hidden => columns.push((
-            offset,
-            format!("<{p}filterColumn colId=\"{offset}\"{hide}/>"),
-        )),
-        None => {}
-    }
-    columns.sort_by_key(|c| c.0);
-    let open = &doc[filter.open.clone()];
-    let head = open
-        .strip_suffix("/>")
-        .map_or(open.to_string(), |t| format!("{t}>"));
-    let xml = if columns.is_empty() {
-        format!("{}/>", head.trim_end_matches('>'))
-    } else {
-        format!(
-            "{head}{}</{}>",
-            columns.into_iter().map(|c| c.1).collect::<String>(),
-            filter.name
-        )
-    };
-    let mut edits = Edits::default();
-    edits.replace(filter.span(), xml);
-    let text = edits.apply(&doc);
-    s.put(&part, text);
-    s.finish(None)
 }
 
 /// The data a single cell stands for: the filter's range when the cell is in it, else the
@@ -4345,7 +3439,7 @@ fn run(
                 return Ok(());
             }
             if *columns {
-                let chars = crate::book::width_of_px(*px);
+                let chars = book.metrics().column_width_of_px(*px);
                 book.set_format(si, *range, "columnwidth", &Val::Num(chars))?;
             } else {
                 book.set_format(si, *range, "rowheight", &Val::Num(px * 0.75))?;
@@ -4492,7 +3586,7 @@ fn run(
             autofill(book, si, *from, *to, Fill::Default)?;
             written.push((si, *to));
         }
-        // (Made on the file by `apply`: it changes no cell.)
+        // (Made by `model::edit_one` itself.)
         Op::Macro { .. }
         | Op::Freeze { .. }
         | Op::Split { .. }
@@ -4527,7 +3621,7 @@ fn run(
             ..
         }
         | Op::Chart { .. }
-        // (Checked by `apply_group`, which reads the rules of the file.)
+        // (Checked by `model::edit_one` against the rules the workbook has.)
         | Op::Validate { .. } => {}
         Op::TextToColumns {
             sheet,
@@ -4669,37 +3763,9 @@ fn run(
     Ok(())
 }
 
-/// The file with the edits `ops` made, and whether a column or row changed its size (or a sheet
-/// was added or removed): only then may the objects of the drawings have to be placed again.
-/// The file with edits of the cells made (then the objects that do not size or move with the
-/// cells where they were).
-fn cells(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
-    let (out, resized) = match with_cell_styles(bytes, ops)? {
-        Some((styled, group)) => {
-            // (A cell style changed: what other sheets show may differ.)
-            GROUPS.with(|g| g.set(g.get() + 1));
-            apply_group(&styled, &group)?
-        }
-        None => apply_group(bytes, ops)?,
-    };
-    // Only where a column or row changed its size or place do the objects move.
-    let out = if resized {
-        drawing::keep_placed(bytes, out)?
-    } else {
-        out
-    };
-    // (The workbook kept for the edit after is that of this file.)
-    CHAIN.with(|c| {
-        if let Some(c) = c.borrow_mut().as_mut() {
-            c.bytes.clone_from(&out);
-        }
-    });
-    Ok(out)
-}
-
 /// The list of an advanced filter: a single cell stands for the data around it; it ends with
 /// the cells used.
-fn advanced_list_of(book: &mut Book, si: usize, list: RangeRef) -> RangeRef {
+pub(super) fn advanced_list_of(book: &mut Book, si: usize, list: RangeRef) -> RangeRef {
     let list = if list.is_single() {
         book.current_region(si, list.start)
     } else {
@@ -4715,1323 +3781,18 @@ fn advanced_list_of(book: &mut Book, si: usize, list: RangeRef) -> RangeRef {
     )
 }
 
-fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
-    let mut styles = Styles::default();
-    // The workbook as it was read, saved the way the edited one is: what differs between the
-    // two is the edit, and nothing else of the file is written again.
-    // (One reading: the snapshot of the workbook as read is taken before it is edited.)
-    let read = READ
-        .with(|r| r.borrow_mut().take())
-        .filter(|(b, _)| b.as_slice() == bytes);
-    // (Or the workbook the edit before left, whose file this is.)
-    let chained = match read {
-        Some(_) => None,
-        None => CHAIN
-            .with(|c| c.borrow_mut().take())
-            .filter(|c| c.bytes.as_slice() == bytes),
-    };
-    let (mut book, before) = match (read, chained) {
-        (_, Some(c)) => {
-            styles = c.styles;
-            (c.book, c.snapshot)
-        }
-        (
-            Some((
-                _,
-                Kept {
-                    book,
-                    snapshot: Some((before, kept_styles)),
-                    ..
-                },
-            )),
-            None,
-        ) => {
-            styles = kept_styles;
-            (book, before)
-        }
-        (Some((_, Kept { mut book, .. })), None) => {
-            let before = book.snapshot(&mut styles, &[]);
-            (book, before)
-        }
-        (None, None) => {
-            let mut book = Book::open_bytes(bytes)?;
-            let before = book.snapshot(&mut styles, &[]);
-            (book, before)
-        }
-    };
-    let sizes_before: Vec<_> = (0..book.sheet_count()).map(|si| book.sizes(si)).collect();
-    let (mut written, mut moved) = (Vec::new(), None);
-    let mut rules = None;
-    for op in ops {
-        if let Op::Validate { sheet, range } = op {
-            let rules = match &mut rules {
-                Some(r) => r,
-                None => rules.insert(validation::rules_of(bytes)?),
-            };
-            let si = sheet_index(&book, sheet)?;
-            let name = book.sheet_name(si).unwrap_or_default().to_string();
-            if let Some(list) = rules.get(&name) {
-                if let Some(message) = book.refused(si, list, *range) {
-                    return Err(message);
-                }
-            }
-            continue;
-        }
-        run(&mut book, op, &mut written, &mut moved)?;
-    }
-    let after = book.snapshot(&mut styles, &written);
-    GROUPS.with(|g| g.set(g.get() + 1));
-    if KEEP_VERIFIED.with(|k| k.get()) {
-        let same = before.names == after.names && before.sheets.len() == after.sheets.len();
-        let list = before
-            .sheets
-            .iter()
-            .zip(&after.sheets)
-            .filter(|(a, b)| same && a == b)
-            .map(|(a, _)| a.name.clone())
-            .collect();
-        UNCHANGED.with(|u| *u.borrow_mut() = Some(list));
-        let changed = same.then(|| changed_cells(&before, &after)).flatten();
-        CHANGED.with(|c| *c.borrow_mut() = changed);
-    }
-    let resized = sizes_before.len() != book.sheet_count()
-        || (0..book.sheet_count()).any(|si| sizes_before[si] != book.sizes(si));
-    let plain = styles.plain();
-    let out = write(
-        bytes,
-        &before,
-        &after,
-        &styles,
-        plain,
-        moved.as_ref().map(|(si, e)| (*si, e)),
-    )?;
-    // (Followed by another insertion or deletion: made on this workbook, and the file of the
-    // last one is read back.)
-    if FOLLOWED.with(|f| f.get()) {
-        CHAIN.with(|c| {
-            *c.borrow_mut() = Some(Chain {
-                bytes: out.clone(),
-                book,
-                snapshot: after,
-                styles,
-            })
-        });
-        return Ok((out, resized));
-    }
-    verify(&out, &after)?;
-    if KEEP_VERIFIED.with(|k| k.get()) {
-        release_later(book);
-    }
-    Ok((out, resized))
-}
-
-/// The most cells [`changed_cells`] lists.
-const CHANGED_MOST: usize = crate::view::PATCH_MOST;
-
-/// What differs between two snapshots of a workbook with the same sheets: the cells that are
-/// others, and the sheets (`sized`) whose rows, columns, merged cells or filter are. None when
-/// more than [`CHANGED_MOST`] cells differ.
-fn changed_cells(before: &Snapshot, after: &Snapshot) -> Option<Changes> {
-    let mut out = Changes::default();
-    for (si, (a, b)) in before.sheets.iter().zip(&after.sheets).enumerate() {
-        if a == b {
-            continue;
-        }
-        let from = out.cells.len();
-        for (at, state) in &b.cells {
-            if a.cells.get(at) != Some(state) {
-                out.cells.push((si, RangeRef::new(*at, *at)));
-            }
-        }
-        for at in a.cells.keys() {
-            if !b.cells.contains_key(at) {
-                out.cells.push((si, RangeRef::new(*at, *at)));
-            }
-        }
-        if out.cells.len() > CHANGED_MOST {
-            return None;
-        }
-        // (In the order of the cells: the maps give them in any.)
-        out.cells[from..].sort_by_key(|(_, r)| (r.start.row, r.start.col));
-        let lines = a.merges != b.merges
-            || a.cols != b.cols
-            || a.rows != b.rows
-            || a.default_width != b.default_width
-            || a.default_height != b.default_height
-            || a.filter != b.filter;
-        if lines {
-            out.sized.push(si);
-        }
-    }
-    Some(out)
-}
-
-/// The file with the formulas that use the name `old` (of the sheet `scope`) made to use `new`.
-fn rename_name_uses(bytes: &[u8], old: &str, new: &str, scope: Option<&str>) -> Result<Vec<u8>> {
-    let mut styles = Styles::default();
-    let before = Book::open_bytes(bytes)?.snapshot(&mut styles, &[]);
-    let mut book = Book::open_bytes(bytes)?;
-    let si = match scope {
-        Some(s) => Some(sheet_index(&book, s)?),
-        None => None,
-    };
-    book.rename_name_uses(old, new, si);
-    let after = book.snapshot(&mut styles, &[]);
-    let plain = styles.plain();
-    let out = write(bytes, &before, &after, &styles, plain, None)?;
-    verify(&out, &after)?;
-    Ok(out)
-}
-
-/// The file with a link to another workbook broken, changed or brought up to date: the cells
-/// whose formulas use it written again, and the file's links as the workbook has them after.
-fn external_link(
-    bytes: &[u8],
-    action: LinkAction,
-    link: &str,
-    to: &str,
-    folder: Option<&str>,
-) -> Result<Vec<u8>> {
-    let mut styles = Styles::default();
-    let before = Book::open_bytes(bytes)?.snapshot(&mut styles, &[]);
-    let mut book = Book::open_bytes(bytes)?;
-    if let Some(dir) = folder {
-        book.set_folder(dir);
-    }
-    match action {
-        LinkAction::Break => book.break_link(link)?,
-        LinkAction::Change => book.change_link(link, to)?,
-        LinkAction::Update => book.update_link(Some(link))?,
-    }
-    let after = book.snapshot(&mut styles, &[]);
-    let plain = styles.plain();
-    let out = write(bytes, &before, &after, &styles, plain, None)?;
-    verify(&out, &after)?;
-    book.write_links(&out)
-}
-
-/// The file with every formula calculated again (`CalculateFull`), the values written.
-fn calculated(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut styles = Styles::default();
-    let before = Book::open_bytes(bytes)?.snapshot(&mut styles, &[]);
-    let mut book = Book::open_bytes(bytes)?;
-    book.calculate();
-    let after = book.snapshot(&mut styles, &[]);
-    let plain = styles.plain();
-    let out = write(bytes, &before, &after, &styles, plain, None)?;
-    verify(&out, &after)?;
-    Ok(out)
-}
-
-/// Reads the new file back: its cells are those of the edited workbook, or nothing is written.
-fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
-    let mut styles = Styles::default();
-    // (With the values the file has: only the cells without a formula are compared, and the
-    // workbook read is then that of the file as a page draws it, kept for it.)
-    let mut book = Book::open_bytes_as(bytes, false).map_err(|e| {
-        ras_i18n::trf!(
-            "書き換えたブックを読み戻せませんでした（{e}）。ファイルは変更していません",
-            "Could not read back the rewritten workbook ({e}). The file was not changed"
-        )
-    })?;
-    let got = book.snapshot(&mut styles, &[]);
-    let blank = CellState {
-        formula: None,
-        value: Raw::Empty,
-        style: 0,
-    };
-    let mut wrong = Vec::new();
-    for (si, sheet) in want.sheets.iter().enumerate() {
-        let other = got.sheets.get(si);
-        let keys: HashSet<&CellRef> = sheet
-            .cells
-            .keys()
-            .chain(other.iter().flat_map(|o| o.cells.keys()))
-            .collect();
-        for at in keys {
-            let a = sheet.cells.get(at).unwrap_or(&blank);
-            let b = other.and_then(|o| o.cells.get(at)).unwrap_or(&blank);
-            // A formula is worked out again when the file is read: only that it is one.
-            let same = match (&a.formula, &b.formula) {
-                (Some(_), Some(_)) => true,
-                (None, None) => a.value == b.value,
-                _ => false,
-            };
-            if !same {
-                wrong.push(format!("{}!{}", sheet.name, at.a1()));
-            }
-        }
-    }
-    if wrong.is_empty() {
-        if KEEP_VERIFIED.with(|k| k.get()) {
-            let unchanged = UNCHANGED.with(|u| u.borrow_mut().take());
-            let changed = CHANGED.with(|c| c.borrow_mut().take());
-            let kept = Kept {
-                book,
-                unchanged,
-                changed,
-                snapshot: Some((got, styles)),
-            };
-            VERIFIED.with(|v| *v.borrow_mut() = Some((bytes.to_vec(), kept)));
-        }
-        return Ok(());
-    }
-    wrong.sort();
-    wrong.truncate(5);
-    Err(ras_i18n::trf!(
-        "書き換えたブックのセルが編集の結果と一致しませんでした（{}）。ファイルは変更していません",
-        "The cells of the rewritten workbook did not match the result of the edits ({}). The file was not changed",
-        wrong.join(", ")
-    ))
-}
-
 // ---------------------------------------------------------------------------- the package
-
-/// The parts of the file: the package of `ras-ovba`, with its errors as messages.
-pub(crate) struct Pack<'a>(Package<&'a [u8]>);
-
-impl<'a> Pack<'a> {
-    fn open(bytes: &'a [u8]) -> Result<Pack<'a>> {
-        Package::open(bytes).map(Pack).map_err(|e| {
-            ras_i18n::trf!(
-                "ブックを開けません（{e}）",
-                "Cannot open the workbook ({e})"
-            )
-        })
-    }
-
-    /// The entry of a part (part names do not differ by case).
-    pub(crate) fn find(&self, part: &str) -> Option<String> {
-        self.0.find(part).map(str::to_string)
-    }
-
-    pub(crate) fn names(&self) -> &[String] {
-        self.0.names()
-    }
-
-    /// A part as text. An error when it is not UTF-8 (its positions could not be kept).
-    pub(crate) fn text(&mut self, part: &str) -> Result<Option<String>> {
-        let Some(data) = self.bytes(part)? else {
-            return Ok(None);
-        };
-        String::from_utf8(data).map(Some).map_err(|_| {
-            let name = self.find(part).unwrap_or_else(|| part.to_string());
-            ras_i18n::trf!(
-                "{name} は UTF-8 ではないため、書き換えられません",
-                "{name} is not UTF-8, so it cannot be rewritten"
-            )
-        })
-    }
-
-    /// A part's bytes.
-    pub(crate) fn bytes(&mut self, part: &str) -> Result<Option<Vec<u8>>> {
-        self.0.read(part).map_err(|e| {
-            let name = self.find(part).unwrap_or_else(|| part.to_string());
-            format!("{name}: {e}")
-        })
-    }
-
-    /// The relationships of a part to parts of the file: (id, type, the part it points to).
-    pub(crate) fn rels(&mut self, part: &str) -> Result<Vec<(String, String, String)>> {
-        let Some(doc) = self.text(&package::rels_part_for(part))? else {
-            return Ok(Vec::new());
-        };
-        Ok(package::relationships(&doc)
-            .into_iter()
-            .filter(|r| !r.external && !r.id.is_empty())
-            .map(|r| (r.id, r.rel_type, package::resolve_target(part, &r.target)))
-            .collect())
-    }
-
-    /// The file with the parts of `replace` given new contents (those the file does not have
-    /// added after the others) and those of `remove` left out; the others are copied as they
-    /// are stored.
-    fn rewrite(
-        &mut self,
-        replace: &BTreeMap<String, Vec<u8>>,
-        remove: &HashSet<String>,
-    ) -> Result<Vec<u8>> {
-        let add: Vec<(String, Vec<u8>)> = replace
-            .iter()
-            .filter(|(name, _)| !self.0.names().contains(name))
-            .map(|(name, data)| (name.clone(), data.clone()))
-            .collect();
-        self.0.rewrite(replace, remove, &add).map_err(|e| {
-            ras_i18n::trf!(
-                "ブックを書き出せません（{e}）",
-                "Cannot write the workbook ({e})"
-            )
-        })
-    }
-}
-
-const WORKBOOK: &str = "xl/workbook.xml";
 
 thread_local! {
     /// The sheets what reads the sheets of a file for the page reads ([`with_sheets_read`]).
     static SHEETS_READ: std::cell::RefCell<Option<HashSet<String>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// `f`, with what reads the sheets of a file (the rules, the protections, ... of the page)
-/// reading only the sheets `names` (the others as if they had none).
-pub(crate) fn with_sheets_read<T>(names: HashSet<String>, f: impl FnOnce() -> T) -> T {
-    let was = SHEETS_READ.with(|s| s.replace(Some(names)));
-    let out = f();
-    SHEETS_READ.with(|s| *s.borrow_mut() = was);
-    out
-}
-
-/// The parts of the sheets, by the names on their tabs.
-fn sheet_parts(pack: &mut Pack, workbook: &str) -> Result<HashMap<String, String>> {
-    let rels = pack.rels(WORKBOOK)?;
-    let mut out = HashMap::new();
-    for tag in scan::tags(workbook, 0).filter(|t| !t.is_close() && t.local() == "sheet") {
-        let span = tag.start..tag.end;
-        let (Some(name), Some(id)) = (
-            scan::attr(workbook, span.clone(), "name"),
-            scan::attr(workbook, span, "id"),
-        ) else {
-            continue;
-        };
-        if !SHEETS_READ.with(|s| s.borrow().as_ref().is_none_or(|s| s.contains(&name))) {
-            continue;
-        }
-        if let Some((_, _, part)) = rels.iter().find(|r| r.0 == id) {
-            out.insert(name, part.clone());
-        }
-    }
-    Ok(out)
-}
-
 // ---------------------------------------------------------------------------- the cells of a sheet
-
-/// A cell of the file.
-struct SrcCell {
-    at: CellRef,
-    /// Its format (the index of its `xf`).
-    s: u32,
-    span: Range<usize>,
-    open: Range<usize>,
-    /// Its formula is shared with other cells: it is written out on its own when the sheet is.
-    shared: bool,
-    /// `cm`: the cell metadata of a dynamic-array formula.
-    cm: Option<String>,
-}
-
-struct SrcRow {
-    r: u32,
-    open: Range<usize>,
-    cells: Vec<SrcCell>,
-}
-
-#[derive(Default)]
-struct SheetData {
-    /// The namespace prefix of the sheet's elements (`x:`), usually none.
-    prefix: String,
-    rows: Vec<SrcRow>,
-    /// The part has no cells that can be read (a chart sheet): it is left as it is.
-    unread: bool,
-}
-
-fn read_sheet_data(doc: &str) -> Option<SheetData> {
-    let mut tags = scan::tags(doc, 0);
-    let head = tags.by_ref().find(|t| t.local() == "sheetData")?;
-    let mut data = SheetData {
-        prefix: scan::prefix(head.name).to_string(),
-        ..Default::default()
-    };
-    if head.is_empty() {
-        return Some(data);
-    }
-    let (mut next_row, mut next_col) = (0u32, 0u32);
-    while let Some(tag) = tags.next() {
-        if tag.is_close() {
-            if tag.local() == "sheetData" {
-                return Some(data);
-            }
-            continue;
-        }
-        let span = tag.start..tag.end;
-        match tag.local() {
-            "row" => {
-                let r = scan::attr(doc, span.clone(), "r")
-                    .and_then(|r| r.parse::<u32>().ok())
-                    .filter(|r| *r > 0)
-                    .map_or(next_row, |r| r - 1);
-                next_row = r + 1;
-                next_col = 0;
-                data.rows.push(SrcRow {
-                    r,
-                    open: span,
-                    cells: Vec::new(),
-                });
-            }
-            "c" => {
-                let row = data.rows.last_mut()?;
-                let at = scan::attr(doc, span.clone(), "r")
-                    .and_then(|r| CellRef::parse(&r))
-                    .unwrap_or(CellRef::new(row.r, next_col));
-                next_col = at.col + 1;
-                let mut cell = SrcCell {
-                    at,
-                    s: scan::attr(doc, span.clone(), "s")
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0),
-                    span: span.clone(),
-                    open: span.clone(),
-                    shared: false,
-                    cm: scan::attr(doc, span, "cm"),
-                };
-                if tag.is_open() {
-                    // To its end tag; what it holds does not nest cells.
-                    loop {
-                        let inner = tags.next()?;
-                        if inner.is_close() && inner.name == tag.name {
-                            cell.span.end = inner.end;
-                            break;
-                        }
-                        if !inner.is_close()
-                            && inner.local() == "f"
-                            && scan::attr(doc, inner.start..inner.end, "t").as_deref()
-                                == Some("shared")
-                        {
-                            cell.shared = true;
-                        }
-                    }
-                }
-                row.cells.push(cell);
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Where an insertion or a deletion puts a cell (None: it is deleted).
-pub(crate) fn map_cell(p: CellRef, edit: &Edit) -> Option<CellRef> {
-    let along = |v: u32, at: u32, count: u32, insert: bool| -> Option<u32> {
-        if insert {
-            Some(if v >= at { v + count } else { v })
-        } else if v >= at + count {
-            Some(v - count)
-        } else if v >= at {
-            None
-        } else {
-            Some(v)
-        }
-    };
-    match edit {
-        Edit::Insert { axis, at, count } | Edit::Delete { axis, at, count } => {
-            let insert = matches!(edit, Edit::Insert { .. });
-            match axis {
-                Axis::Rows => along(p.row, *at, *count, insert).map(|r| CellRef::new(r, p.col)),
-                Axis::Cols => along(p.col, *at, *count, insert).map(|c| CellRef::new(p.row, c)),
-            }
-        }
-        Edit::InsertCells { axis, range } | Edit::DeleteCells { axis, range } => {
-            let insert = matches!(edit, Edit::InsertCells { .. });
-            match axis {
-                Axis::Rows if (range.start.col..=range.end.col).contains(&p.col) => {
-                    along(p.row, range.start.row, range.height(), insert)
-                        .map(|r| CellRef::new(r, p.col))
-                }
-                Axis::Cols if (range.start.row..=range.end.row).contains(&p.row) => {
-                    along(p.col, range.start.col, range.width(), insert)
-                        .map(|c| CellRef::new(p.row, c))
-                }
-                _ => Some(p),
-            }
-        }
-        _ => Some(p),
-    }
-    .filter(|q| q.row < MAX_ROWS && q.col < MAX_COLS)
-}
-
-/// The attributes of a start tag without those named, as they are written.
-fn attrs_without(doc: &str, tag: Range<usize>, without: &[&str]) -> String {
-    let mut out = String::new();
-    for (name, value) in scan::attrs(doc, tag) {
-        if !without.contains(&name) {
-            out.push_str(&format!(" {name}=\"{}\"", &doc[value]));
-        }
-    }
-    out
-}
-
-/// The attributes of a tag as they are written (` a="1" b="2"`), to change some of them.
-pub(crate) struct Attrs(Vec<(String, String)>);
-
-impl Attrs {
-    pub(crate) fn parse(text: &str) -> Attrs {
-        let tag = format!("<x{text}>");
-        Attrs(
-            scan::attrs(&tag, 0..tag.len())
-                .into_iter()
-                .map(|(name, value)| (name.to_string(), tag[value].to_string()))
-                .collect(),
-        )
-    }
-
-    /// Sets an attribute to `value` (as it is written: escaped).
-    pub(crate) fn set(&mut self, name: &str, value: &str) {
-        match self.0.iter_mut().find(|(n, _)| n == name) {
-            Some((_, v)) => *v = value.to_string(),
-            None => self.0.push((name.to_string(), value.to_string())),
-        }
-    }
-
-    pub(crate) fn remove(&mut self, name: &str) {
-        self.0.retain(|(n, _)| n != name);
-    }
-
-    pub(crate) fn text(&self) -> String {
-        self.0
-            .iter()
-            .map(|(n, v)| format!(" {n}=\"{v}\""))
-            .collect()
-    }
-}
 
 pub(crate) fn number(n: f64) -> String {
     let s = format!("{n}");
     if s.len() > 24 { format!("{n:e}") } else { s }
 }
 
-/// A cell written anew.
-fn cell_xml(p: &str, at: CellRef, s: u32, state: &CellState, cm: Option<&str>) -> String {
-    let mut open = format!("<{p}c r=\"{}\"", at.a1());
-    if s != 0 {
-        open.push_str(&format!(" s=\"{s}\""));
-    }
-    let mut body = String::new();
-    if let Some(f) = &state.formula {
-        if f.area.is_some() || f.dynamic {
-            let area = f.area.clone().unwrap_or_else(|| at.a1());
-            body.push_str(&format!(
-                "<{p}f t=\"array\" ref=\"{}\">{}</{p}f>",
-                scan::escape(&area),
-                scan::escape(&f.text)
-            ));
-            if let (true, Some(cm)) = (f.dynamic, cm) {
-                open.push_str(&format!(" cm=\"{}\"", scan::escape(cm)));
-            }
-        } else {
-            body.push_str(&format!("<{p}f>{}</{p}f>", scan::escape(&f.text)));
-        }
-    }
-    let value = |v: &str| format!("<{p}v>{v}</{p}v>");
-    match &state.value {
-        Raw::Empty => {}
-        Raw::Num(n) => body.push_str(&value(&number(*n))),
-        Raw::Bool(b) => {
-            open.push_str(" t=\"b\"");
-            body.push_str(&value(if *b { "1" } else { "0" }));
-        }
-        Raw::Err(e) => {
-            open.push_str(" t=\"e\"");
-            body.push_str(&value(&scan::escape(e)));
-        }
-        Raw::Text(t) if state.formula.is_some() => {
-            open.push_str(" t=\"str\"");
-            body.push_str(&format!(
-                "<{p}v xml:space=\"preserve\">{}</{p}v>",
-                scan::escape(t)
-            ));
-        }
-        Raw::Rich(runs) => {
-            open.push_str(" t=\"inlineStr\"");
-            body.push_str(&format!("<{p}is>{}</{p}is>", runs_xml(p, runs)));
-        }
-        Raw::Text(t) => {
-            open.push_str(" t=\"inlineStr\"");
-            body.push_str(&format!(
-                "<{p}is><{p}t xml:space=\"preserve\">{}</{p}t></{p}is>",
-                scan::escape(t)
-            ));
-        }
-    }
-    if body.is_empty() {
-        format!("{open}/>")
-    } else {
-        format!("{open}>{body}</{p}c>")
-    }
-}
-
-/// The runs of rich text as the file writes them (`<r><rPr>…</rPr><t>…</t></r>`, the elements
-/// of `rPr` in the schema's order).
-fn runs_xml(p: &str, runs: &[crate::book::rich::RichRun]) -> String {
-    let mut out = String::new();
-    for run in runs {
-        out.push_str(&format!("<{p}r>"));
-        if let Some(f) = &run.font {
-            let val = |name: &str, v: &str| format!("<{p}{name} val=\"{}\"/>", scan::escape(v));
-            out.push_str(&format!("<{p}rPr>"));
-            if let Some(n) = &f.name {
-                out.push_str(&val("rFont", n));
-            }
-            if let Some(c) = f.charset {
-                out.push_str(&val("charset", &c.to_string()));
-            }
-            if let Some(c) = f.family {
-                out.push_str(&val("family", &c.to_string()));
-            }
-            if f.bold {
-                out.push_str(&format!("<{p}b/>"));
-            }
-            if f.italic {
-                out.push_str(&format!("<{p}i/>"));
-            }
-            if f.strike {
-                out.push_str(&format!("<{p}strike/>"));
-            }
-            if let Some(c) = &f.color {
-                out.push_str(&format!("<{p}color rgb=\"FF{}\"/>", scan::escape(c)));
-            }
-            if let Some(s) = f.size {
-                out.push_str(&val("sz", &number(s)));
-            }
-            match f.underline.as_deref() {
-                None => {}
-                Some("single") => out.push_str(&format!("<{p}u/>")),
-                Some(u) => out.push_str(&val("u", u)),
-            }
-            if let Some(v) = &f.va {
-                out.push_str(&val("vertAlign", v));
-            }
-            if let Some(s) = &f.scheme {
-                out.push_str(&val("scheme", s));
-            }
-            out.push_str(&format!("</{p}rPr>"));
-        }
-        out.push_str(&format!(
-            "<{p}t xml:space=\"preserve\">{}</{p}t></{p}r>",
-            scan::escape(&run.text)
-        ));
-    }
-    out
-}
-
-/// A cell of the file as it is, at `at`, with the format `s` when one is given.
-fn verbatim(doc: &str, cell: &SrcCell, at: CellRef, s: Option<u32>) -> String {
-    let text = &doc[cell.span.clone()];
-    let s = s.filter(|s| *s != cell.s);
-    if cell.at == at && s.is_none() {
-        return text.to_string();
-    }
-    let open = 0..cell.open.len();
-    let mut edits = Edits::default();
-    if cell.at != at {
-        scan::set_attr(text, open.clone(), "r", &at.a1(), &mut edits);
-    }
-    if let Some(s) = s {
-        scan::set_attr(text, open, "s", &s.to_string(), &mut edits);
-    }
-    edits.apply(text)
-}
-
-/// A format to add to the file's.
-pub(crate) enum NewXf {
-    /// The `xf` with this index, with another number format.
-    Derived(u32, String),
-    /// A format of the workbook (an index into [`Styles`]) written out whole.
-    Fresh(usize),
-}
-
-/// The formats of the file (`xf` indexes) for the formats of the cells.
-struct Formats<'a> {
-    styles: &'a Styles,
-    known: HashMap<usize, u32>,
-    new: Vec<NewXf>,
-    /// The number of `xf` the file has.
-    count: u32,
-}
-
-impl Formats<'_> {
-    /// The `xf` for the format `style` of a cell that had the format `was` as the `xf` `s`.
-    fn of(&mut self, style: usize, was: Option<(usize, u32)>) -> u32 {
-        if let Some((old, s)) = was
-            && old == style
-        {
-            return s;
-        }
-        if let Some(s) = self.known.get(&style) {
-            return *s;
-        }
-        // The same format with another number format (a date typed into a cell) is made from
-        // the format the file has, which may hold more than the workbook reads of it.
-        let count = self.count;
-        let base = was
-            .filter(|(old, _)| self.styles.same_but_number_format(*old, style))
-            .map(|(_, s)| s)
-            .or_else(|| {
-                let mut like: Vec<(usize, u32)> = self
-                    .known
-                    .iter()
-                    .filter(|(k, _)| self.styles.same_but_number_format(**k, style))
-                    .map(|(k, s)| (*k, *s))
-                    .collect();
-                like.sort();
-                like.first().map(|(_, s)| *s)
-            })
-            .filter(|s| *s < count);
-        let new = match base {
-            Some(base) => NewXf::Derived(base, self.styles.number_format(style)),
-            None => NewXf::Fresh(style),
-        };
-        let at = self
-            .new
-            .iter()
-            .position(|n| match (n, &new) {
-                (NewXf::Derived(a, x), NewXf::Derived(b, y)) => a == b && x == y,
-                (NewXf::Fresh(a), NewXf::Fresh(b)) => a == b,
-                _ => false,
-            })
-            .unwrap_or_else(|| {
-                self.new.push(new);
-                self.new.len() - 1
-            });
-        let s = self.count + at as u32;
-        self.known.insert(style, s);
-        s
-    }
-}
-
-/// The sheet's XML with the cells of `after`; None when nothing of it changes.
-#[allow(clippy::too_many_arguments)]
-fn rewrite_sheet(
-    doc: &str,
-    data: &SheetData,
-    si: usize,
-    before: &Snapshot,
-    after: &Snapshot,
-    edit: Option<&Edit>,
-    moved: Option<(&str, &Edit)>,
-    formats: &mut Formats,
-    plain: usize,
-    dynamic: &metadata::DynamicCm,
-) -> Result<Option<String>> {
-    let (b, a) = (&before.sheets[si], &after.sheets[si]);
-    // What whole rows and columns are given, and the filter: where no cells moved (rows and
-    // columns inserted take theirs from their neighbours, in the XML).
-    let still = edit.is_none();
-    let rows_changed = still && a.rows != b.rows;
-    let cols_changed = still && a.cols != b.cols;
-    let filter_changed = still && a.filter != b.filter;
-    let defaults_changed =
-        still && (a.default_width != b.default_width || a.default_height != b.default_height);
-    // The deepest levels of the outline, which the sheet says too (`sheetFormatPr`).
-    let deepest = |s: &crate::book::snapshot::SheetState| {
-        (
-            s.rows.values().map(|r| r.level).max().unwrap_or(0),
-            s.cols.values().map(|c| c.level).max().unwrap_or(0),
-        )
-    };
-    let levels_changed = still && deepest(a) != deepest(b);
-    let layout_changed = rows_changed || cols_changed || filter_changed || defaults_changed;
-    let merges_changed = {
-        let set = |m: &[RangeRef]| m.iter().map(RangeRef::a1).collect::<HashSet<String>>();
-        set(&b.merges) != set(&a.merges)
-    };
-    let cells_changed = edit.is_some()
-        || rows_changed
-        || a.cells.len() != b.cells.len()
-        || a.cells.iter().any(|(at, c)| b.cells.get(at) != Some(c));
-    if !cells_changed && !merges_changed && !layout_changed && moved.is_none() {
-        return Ok(None);
-    }
-    if data.unread {
-        return if cells_changed || merges_changed || layout_changed {
-            Err(ras_i18n::trf!(
-                "シート `{}` のセルを読み取れないため、書き換えられません",
-                "Cannot read the cells of the sheet `{}`, so it cannot be rewritten",
-                a.name
-            ))
-        } else {
-            Ok(None)
-        };
-    }
-    let root = scan::tree(doc, &["sheetData"]).ok_or(ras_i18n::tr!(
-        "シートの XML を読み取れません",
-        "Cannot read the XML of the sheet"
-    ))?;
-    let mut edits = Edits::default();
-    let p = data.prefix.as_str();
-
-    let mut used: Option<RangeRef> = None;
-    if cells_changed {
-        let map = |at: CellRef| match edit {
-            Some(e) => map_cell(at, e),
-            None => Some(at),
-        };
-        // Where the cells of the file are after the edit, and what the cells were.
-        let mut sources: HashMap<CellRef, &SrcCell> = HashMap::new();
-        for cell in data.rows.iter().flat_map(|r| &r.cells) {
-            if let Some(q) = map(cell.at) {
-                sources.insert(q, cell);
-            }
-        }
-        let mut old_at: HashMap<CellRef, CellRef> = HashMap::new();
-        for at in b.cells.keys() {
-            if let Some(q) = map(*at) {
-                old_at.insert(q, *at);
-            }
-        }
-        let mut rows: BTreeMap<u32, BTreeMap<u32, String>> = BTreeMap::new();
-        // (In the order of the sheet: the formats added to the file are then the same every time.)
-        let mut cells: Vec<(&CellRef, &CellState)> = a.cells.iter().collect();
-        cells.sort_by_key(|(q, _)| (q.row, q.col));
-        for (q, state) in cells {
-            let src = sources.get(q).copied();
-            let old = old_at.get(q).and_then(|at| b.cells.get(at));
-            let same = old == Some(state);
-            let opaque = state.formula.as_ref().is_some_and(|f| f.opaque);
-            // Only its format changed: the cell as it is written, with the other format.
-            let restyled = old.filter(|o| o.formula == state.formula && o.value == state.value);
-            let xml = match src {
-                Some(cell) if opaque || (same && !cell.shared) => verbatim(doc, cell, *q, None),
-                Some(cell) if restyled.is_some() && !cell.shared => {
-                    let was = restyled.map(|o| (o.style, cell.s));
-                    verbatim(doc, cell, *q, Some(formats.of(state.style, was)))
-                }
-                _ => {
-                    // A cell of the file with something in it that the workbook did not read
-                    // would be written over without it.
-                    if let Some(cell) = src
-                        && old.is_none()
-                        && ["<v", "<f", "<is"].iter().any(|tag| {
-                            doc[cell.span.clone()].contains(&format!("{tag}>"))
-                                || doc[cell.span.clone()].contains(&format!("{tag} "))
-                        })
-                    {
-                        return Err(ras_i18n::trf!(
-                            "シート `{}` のセル {} を読み取れていないため、書き換えられません（Excel で保存し直すと編集できることがあります）",
-                            "The cell {1} of the sheet `{0}` could not be read, so it cannot be rewritten (saving it again in Excel may make it editable)",
-                            a.name,
-                            cell.at.a1()
-                        ));
-                    }
-                    let was = match (old, src) {
-                        (Some(old), Some(cell)) => Some((old.style, cell.s)),
-                        _ => None,
-                    };
-                    let s = formats.of(state.style, was);
-                    if s == 0 && state.formula.is_none() && state.value == Raw::Empty {
-                        continue;
-                    }
-                    // (A dynamic-array formula written anew is marked as one.)
-                    let new_dynamic = state.formula.as_ref().is_some_and(|f| f.dynamic);
-                    let cm = match src.and_then(|c| c.cm.as_deref()) {
-                        Some(cm) => Some(cm),
-                        None if new_dynamic => dynamic.take(),
-                        None => None,
-                    };
-                    cell_xml(p, *q, s, state, cm)
-                }
-            };
-            rows.entry(q.row).or_default().insert(q.col, xml);
-        }
-        // Cells of the file the workbook does not hold (empty ones without a format).
-        for (q, cell) in &sources {
-            if !a.cells.contains_key(q) && !b.cells.contains_key(&cell.at) {
-                rows.entry(q.row)
-                    .or_default()
-                    .insert(q.col, verbatim(doc, cell, *q, None));
-            }
-        }
-        // The rows: their heights and formats go where their cells go.
-        let mut row_attrs: BTreeMap<u32, String> = BTreeMap::new();
-        for row in &data.rows {
-            let to = match edit {
-                Some(Edit::Insert {
-                    axis: Axis::Rows, ..
-                })
-                | Some(Edit::Delete {
-                    axis: Axis::Rows, ..
-                }) => map_cell(CellRef::new(row.r, 0), edit.expect("matched")).map(|q| q.row),
-                _ => Some(row.r),
-            };
-            if let Some(to) = to {
-                let attrs = attrs_without(doc, row.open.clone(), &["r", "spans"]);
-                if !attrs.is_empty() {
-                    row_attrs.insert(to, attrs);
-                }
-            }
-        }
-        if let Some(Edit::Insert {
-            axis: Axis::Rows,
-            at,
-            count,
-        }) = edit
-        {
-            // The rows inserted are as high as the row above them, and formatted as it is.
-            let from = if *at == 0 { 0 } else { at - 1 };
-            if let Some(row) = data.rows.iter().find(|r| r.r == from) {
-                let all = scan::attrs(doc, row.open.clone());
-                let custom = all
-                    .iter()
-                    .any(|(n, v)| *n == "customHeight" && matches!(&doc[v.clone()], "1" | "true"));
-                let mut attrs = String::new();
-                for (name, value) in all {
-                    let keep = match name {
-                        "s" | "customFormat" => true,
-                        "ht" | "customHeight" => custom,
-                        _ => false,
-                    };
-                    if keep {
-                        attrs.push_str(&format!(" {name}=\"{}\"", &doc[value]));
-                    }
-                }
-                if !attrs.is_empty() {
-                    for n in *at..at + count {
-                        row_attrs.insert(n, attrs.clone());
-                    }
-                }
-            }
-        }
-        if rows_changed {
-            let rows: std::collections::BTreeSet<u32> =
-                a.rows.keys().chain(b.rows.keys()).copied().collect();
-            for r in rows {
-                let (was, now) = (b.rows.get(&r), a.rows.get(&r));
-                if was == now {
-                    continue;
-                }
-                let mut attrs = Attrs::parse(row_attrs.get(&r).map_or("", String::as_str));
-                let custom = now.is_some_and(|n| n.custom);
-                let height = now.map_or(0.0, |n| n.height);
-                if custom {
-                    attrs.set("ht", &number(height));
-                    attrs.set("customHeight", "1");
-                } else if was.is_some_and(|w| w.custom) || was.map_or(0.0, |w| w.height) != height {
-                    // A row fit to its fonts: the height Excel keeps for it, without customHeight.
-                    if height > 0.0 {
-                        attrs.set("ht", &number(height));
-                    } else {
-                        attrs.remove("ht");
-                    }
-                    attrs.remove("customHeight");
-                }
-                if now.is_some_and(|n| n.hidden) {
-                    attrs.set("hidden", "1");
-                } else {
-                    attrs.remove("hidden");
-                }
-                match now.map_or(0, |n| n.level) {
-                    0 => attrs.remove("outlineLevel"),
-                    level => attrs.set("outlineLevel", &level.to_string()),
-                }
-                if now.is_some_and(|n| n.collapsed) {
-                    attrs.set("collapsed", "1");
-                } else {
-                    attrs.remove("collapsed");
-                }
-                let style = now.map_or(plain, |n| n.style);
-                if style != was.map_or(plain, |w| w.style) {
-                    if style == plain {
-                        attrs.remove("s");
-                        attrs.remove("customFormat");
-                    } else {
-                        attrs.set("s", &formats.of(style, None).to_string());
-                        attrs.set("customFormat", "1");
-                    }
-                }
-                let text = attrs.text();
-                if text.is_empty() {
-                    row_attrs.remove(&r);
-                } else {
-                    row_attrs.insert(r, text);
-                }
-            }
-        }
-        let numbers: std::collections::BTreeSet<u32> =
-            rows.keys().chain(row_attrs.keys()).copied().collect();
-        let mut out = String::new();
-        for r in numbers {
-            let attrs = row_attrs.get(&r).map(String::as_str).unwrap_or("");
-            match rows.get(&r) {
-                Some(cells) if !cells.is_empty() => {
-                    out.push_str(&format!("<{p}row r=\"{}\"{attrs}>", r + 1));
-                    for (c, xml) in cells {
-                        out.push_str(xml);
-                        let at = RangeRef::cell(CellRef::new(r, *c));
-                        used = Some(used.map_or(at, |u| u.union(&at)));
-                    }
-                    out.push_str(&format!("</{p}row>"));
-                }
-                _ => out.push_str(&format!("<{p}row r=\"{}\"{attrs}/>", r + 1)),
-            }
-        }
-        let sheet_data = root.child("sheetData").ok_or(ras_i18n::tr!(
-            "シートの XML に sheetData がありません",
-            "The XML of the sheet has no sheetData"
-        ))?;
-        edits.replace(
-            sheet_data.span(),
-            if out.is_empty() {
-                format!("<{p}sheetData/>")
-            } else {
-                format!("<{p}sheetData>{out}</{p}sheetData>")
-            },
-        );
-        if let Some(dimension) = root.child("dimension") {
-            let area = used.map_or_else(|| "A1".to_string(), |u| u.a1_cells());
-            scan::set_attr(doc, dimension.open.clone(), "ref", &area, &mut edits);
-        }
-    }
-    // (What is put in at the same place goes in the order asked for: the order of a sheet's
-    // elements.)
-    if filter_changed {
-        structure::filter(doc, &root, p, a.filter.as_ref(), &mut edits);
-    }
-    if merges_changed {
-        structure::merges(&root, p, &a.merges, &mut edits);
-    }
-    if cols_changed || defaults_changed || levels_changed {
-        let columns: std::collections::BTreeSet<u32> =
-            a.cols.keys().chain(b.cols.keys()).copied().collect();
-        let mut changes = Vec::new();
-        for c in columns {
-            let (was, now) = (b.cols.get(&c), a.cols.get(&c));
-            if was == now {
-                continue;
-            }
-            let style = now.map_or(plain, |n| n.style);
-            let xf = (style != plain).then(|| formats.of(style, None));
-            changes.push((
-                c,
-                now.map(|n| {
-                    // (Read and written back, a width is not to the last digit what it was.)
-                    let kept = was.is_some_and(|w| w.sized && (w.width - n.width).abs() < 0.01);
-                    let width = if kept {
-                        structure::Width::Kept
-                    } else if n.sized {
-                        structure::Width::Own(n.width)
-                    } else {
-                        structure::Width::Other
-                    };
-                    (width, n.hidden, xf, n.level, n.collapsed)
-                }),
-            ));
-        }
-        if defaults_changed || levels_changed {
-            let (width, height) = if defaults_changed {
-                (a.default_width, a.default_height)
-            } else {
-                (0.0, 0.0)
-            };
-            let levels = levels_changed.then(|| deepest(a));
-            structure::defaults(doc, &root, p, width, height, levels, &mut edits);
-        }
-        // (9.140625: the width of a column of a new workbook, in the file's units.)
-        let other = if a.default_width > 0.0 {
-            a.default_width
-        } else {
-            9.140625
-        };
-        structure::columns_set(doc, &root, p, &changes, other, &mut edits);
-    }
-    if let Some((target, moved)) = moved {
-        structure::sheet(
-            doc,
-            &root,
-            &a.name,
-            edit.is_some(),
-            target,
-            moved,
-            &mut edits,
-        );
-    }
-    if edits.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(edits.apply(doc)))
-}
-
-trait A1Cells {
-    fn a1_cells(&self) -> String;
-}
-
-impl A1Cells for RangeRef {
-    /// `A1:B2` also for whole rows and columns (the `ref` of a sheet's dimension).
-    fn a1_cells(&self) -> String {
-        if self.is_single() {
-            self.start.a1()
-        } else {
-            format!("{}:{}", self.start.a1(), self.end.a1())
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------- the file
-
-fn write(
-    bytes: &[u8],
-    before: &Snapshot,
-    after: &Snapshot,
-    styles: &Styles,
-    plain: usize,
-    moved: Option<(usize, &Edit)>,
-) -> Result<Vec<u8>> {
-    if before.sheets.len() != after.sheets.len() {
-        return Err(ras_i18n::tr!(
-            "シートの数が変わる編集は行えません",
-            "Edits that change the number of sheets are not possible"
-        )
-        .into());
-    }
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "ブックに xl/workbook.xml がありません",
-        "The workbook has no xl/workbook.xml"
-    ))?;
-    let parts = sheet_parts(&mut pack, &workbook)?;
-    let dynamic = metadata::DynamicCm::of(&mut pack)?;
-    let mut docs: Vec<(String, String, SheetData)> = Vec::new();
-    for sheet in &after.sheets {
-        let part = parts
-            .get(&sheet.name)
-            .and_then(|p| pack.find(p))
-            .ok_or_else(|| {
-                ras_i18n::trf!(
-                    "シート `{}` のパートが見つかりません",
-                    "The part of the sheet `{}` was not found",
-                    sheet.name
-                )
-            })?;
-        let doc = pack
-            .text(&part)?
-            .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
-        let data = read_sheet_data(&doc).unwrap_or(SheetData {
-            unread: true,
-            ..Default::default()
-        });
-        docs.push((part, doc, data));
-    }
-    let style_part = pack.find("xl/styles.xml");
-    let style_doc = match &style_part {
-        Some(part) => pack.text(part)?,
-        None => None,
-    };
-    // The formats of the file by the formats of the cells that have them.
-    let mut formats = Formats {
-        styles,
-        // (Cells without a format have the first one.)
-        known: HashMap::from([(plain, 0)]),
-        new: Vec::new(),
-        count: style_doc.as_deref().map_or(0, styles::xf_count),
-    };
-    for (si, (_, doc, data)) in docs.iter().enumerate() {
-        let sheet = &before.sheets[si];
-        for cell in data.rows.iter().flat_map(|r| &r.cells) {
-            if let Some(state) = sheet.cells.get(&cell.at) {
-                formats.known.entry(state.style).or_insert(cell.s);
-            }
-        }
-        // The formats of whole rows and columns, for the cells typed into them.
-        for row in &data.rows {
-            if let (Some(state), Some(s)) = (
-                sheet.rows.get(&row.r),
-                scan::attr(doc, row.open.clone(), "s").and_then(|v| v.parse::<u32>().ok()),
-            ) {
-                formats.known.entry(state.style).or_insert(s);
-            }
-        }
-        let end = doc.find("sheetData").unwrap_or(doc.len());
-        for t in scan::tags(&doc[..end], 0).filter(|t| !t.is_close() && t.local() == "col") {
-            let span = t.start..t.end;
-            let (Some(n), Some(s)) = (
-                scan::attr(doc, span.clone(), "min").and_then(|v| v.parse::<u32>().ok()),
-                scan::attr(doc, span, "style").and_then(|v| v.parse::<u32>().ok()),
-            ) else {
-                continue;
-            };
-            if let Some(state) = n.checked_sub(1).and_then(|n| sheet.cols.get(&n)) {
-                formats.known.entry(state.style).or_insert(s);
-            }
-        }
-    }
-
-    let mut replace: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut remove: HashSet<String> = HashSet::new();
-    let target = moved.map(|(si, e)| (after.sheets[si].name.as_str(), e));
-    let mut touched = false;
-    let known = formats.known.clone();
-    // Twice at most: a format to add that the file turns out to have (one added by an earlier
-    // edit, which the workbook reads back as another) is used in its place the second time.
-    let mut same: Vec<(usize, u32)> = Vec::new();
-    let mut style_out = None;
-    for pass in 0..2 {
-        formats.known = known.clone();
-        formats.known.extend(same.iter().copied());
-        formats.new.clear();
-        for (si, (part, doc, data)) in docs.iter().enumerate() {
-            let edit = moved.filter(|(at, _)| *at == si).map(|(_, e)| e);
-            if let Some(new) = rewrite_sheet(
-                doc,
-                data,
-                si,
-                before,
-                after,
-                edit,
-                target,
-                &mut formats,
-                plain,
-                &dynamic,
-            )? {
-                scan::tree(&new, &["sheetData"]).ok_or_else(|| {
-                    ras_i18n::trf!(
-                        "{part} を書き換えられませんでした",
-                        "Could not rewrite {part}"
-                    )
-                })?;
-                replace.insert(part.clone(), new.into_bytes());
-                touched = true;
-            }
-        }
-        if formats.new.is_empty() {
-            break;
-        }
-        let (Some(part), Some(doc)) = (&style_part, &style_doc) else {
-            return Err(ras_i18n::tr!(
-                "ブックに xl/styles.xml がありません",
-                "The workbook has no xl/styles.xml"
-            )
-            .into());
-        };
-        let (new, found) = styles::with_formats(doc, &formats.new, styles)?;
-        if found.is_empty() || pass == 1 {
-            style_out = Some((part.clone(), new));
-            break;
-        }
-        same = found;
-    }
-    if let Some((part, doc)) = style_out {
-        replace.insert(part, doc.into_bytes());
-    }
-    if let Some((si, edit)) = moved {
-        let sheet = &after.sheets[si].name;
-        let names: Vec<String> = after.sheets.iter().map(|s| s.name.clone()).collect();
-        let sheets: Vec<(String, String)> = docs
-            .iter()
-            .enumerate()
-            .map(|(i, d)| (names[i].clone(), d.0.clone()))
-            .collect();
-        structure::parts(&mut pack, &sheets, sheet, edit, &mut replace)?;
-        touched = true;
-    }
-    if !touched && before.names == after.names {
-        // Nothing to write: the file as it is.
-        return Ok(bytes.to_vec());
-    }
-    structure::workbook(
-        &mut pack,
-        &workbook,
-        before,
-        after,
-        moved,
-        &mut replace,
-        &mut remove,
-    )?;
-    dynamic.finish(&mut pack, &mut replace)?;
-    pack.rewrite(&replace, &remove)
-}

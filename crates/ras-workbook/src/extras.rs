@@ -144,18 +144,15 @@ pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
             json: j,
         });
     }
-    if let Some(p) = crate::patch::protections(bytes)
-        .ok()
-        .and_then(|mut all| all.remove(&name))
-    {
+    if let Some(p) = crate::patch::protections(book.workbook()).remove(&name) {
         out.push(protection(&p));
     }
     out
 }
 
-/// What the workbook file `bytes` has beside its sheets: the other workbooks it links to
-/// (`dir`: its folder), and the protection of its structure.
-pub fn book_items(bytes: &[u8], dir: &str) -> Vec<Item> {
+/// What the workbook `book`, whose file is `bytes`, has beside its sheets: the other workbooks
+/// it links to (`dir`: its folder), and the protection of its structure.
+pub fn book_items(book: &Book, bytes: &[u8], dir: &str) -> Vec<Item> {
     let mut out: Vec<Item> = crate::external::workbook_links(bytes, dir)
         .into_iter()
         .map(|path| Item {
@@ -165,7 +162,7 @@ pub fn book_items(bytes: &[u8], dir: &str) -> Vec<Item> {
             json: json!(path),
         })
         .collect();
-    if let Ok(Some(p)) = crate::patch::book_protection(bytes) {
+    if let Some(p) = crate::patch::book_protection(book.workbook()) {
         let password = p["password"] == json!(true);
         out.push(Item {
             kind: Kind::BookProtection,

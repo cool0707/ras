@@ -517,8 +517,8 @@ pub fn diff_files(a: Opened, b: Opened, opts: &Options) -> Result<Diff, String> 
     }
     others(
         None,
-        &extras::book_items(a.bytes, a.dir),
-        &extras::book_items(b.bytes, b.dir),
+        &extras::book_items(a.book, a.bytes, a.dir),
+        &extras::book_items(b.book, b.bytes, b.dir),
         &mut out.others,
     );
     Ok(out)

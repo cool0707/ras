@@ -20,7 +20,7 @@ fn at_of(c: &ThreadedComment) -> CellRef {
 
 impl Book {
     /// The comments of sheet `si` and the authors of the workbook.
-    fn threads_of(&self, si: usize) -> Threads {
+    pub(crate) fn threads_of(&self, si: usize) -> Threads {
         let entries = self
             .file
             .sheet(si)
@@ -71,6 +71,31 @@ impl Book {
         author: Option<&str>,
         date: Option<&str>,
     ) -> Result<()> {
+        self.thread_change(si, at, change, author, date, false)
+    }
+
+    /// [`Book::change_thread`] as an edit of the file (`ras book edit`'s `comment`) makes it: the
+    /// note beside the thread as [`Book::edit_note`] writes one.
+    pub(crate) fn edit_thread(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        change: &Change,
+        author: Option<&str>,
+        date: Option<&str>,
+    ) -> Result<()> {
+        self.thread_change(si, at, change, author, date, true)
+    }
+
+    fn thread_change(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        change: &Change,
+        author: Option<&str>,
+        date: Option<&str>,
+        edit: bool,
+    ) -> Result<()> {
         self.check_sheet(si)?;
         let mut t = self.threads_of(si);
         if change.adds() && t.top(at).is_none() {
@@ -78,6 +103,13 @@ impl Book {
                 .file
                 .sheet(si)
                 .is_ok_and(|ws| ws.comments().iter().any(|c| note_cell(c) == at));
+            if noted && edit {
+                return Err(ras_i18n::trf!(
+                    "{} にはメモがあります。スレッド形式のコメントは付けられません（メモを削除するには note の off）",
+                    "{} has a note: it cannot take a threaded comment (`off` of note deletes the note)",
+                    at.a1()
+                ));
+            }
             if noted {
                 return Err(ras_i18n::trf!(
                     "{} にはメモがあります。スレッド形式のコメントは付けられません",
@@ -114,6 +146,8 @@ impl Book {
                 Some(c) => {
                     if c.text() != e.text {
                         c.set_text(e.text.clone());
+                        // (The mentions were of the text it had.)
+                        c.mentions_mut().clear();
                     }
                     if c.done() != e.done {
                         c.set_done(e.done);
@@ -135,6 +169,8 @@ impl Book {
         }
         // The note beside the thread, for the versions of Excel without threads.
         match t.placeholder(at) {
+            Some((author, text)) if edit => self.put_note(si, at, Some(&text), &author, true)?,
+            None if edit => self.put_note(si, at, None, "", true)?,
             Some((author, text)) => {
                 self.set_note(si, at, Some(&text), &author)?;
             }

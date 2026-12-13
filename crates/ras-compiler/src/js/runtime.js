@@ -3601,8 +3601,8 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  *                                          the workbook itself (RAS on web: what was typed is
  *                                          undone; `formats`: cells were given formats; cells
  *                                          pasted, moved…: `Change` for `changes`, as `reload`
- *                                          takes them), or its shapes and controls on the file
- *                                          `objects`, which they are read from again. Answers
+ *                                          takes them), or its shapes and controls (`objects`:
+ *                                          true), which are read of it again. Answers
  *                                          `refreshed`: the count of changes before the events;
  *                                          or `refused`, the message of an input rule that
  *                                          waited for `@udf` functions and does not allow what
@@ -3783,7 +3783,7 @@ function userOps(host, call) {
             // host takes it back, and the program is not told of it.
             const refused = host.user.entryRefused();
             if (refused !== null) return { refused };
-            return { refreshed: host.user.refresh(m.formats === true, m.changes, typeof m.objects === "string" ? m.objects : null) };
+            return { refreshed: host.user.refresh(m.formats === true, m.changes, m.objects === true) };
         },
         /** A key pressed on the sheet: the macro `Application.OnKey` set for it. */
         key: (m) => ({ handled: host.user.key(m.key) }),

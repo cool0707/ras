@@ -81,30 +81,72 @@ impl Book {
         text: Option<&str>,
         author: &str,
     ) -> Result<bool> {
+        let (font, japanese) = (self.metrics(), self.japanese_notes());
+        let block = self.file.new_vml_block();
         let ws = sheet_mut(self, si)?;
-        let list = ws.comments_mut();
-        let found = list.iter().position(|c| note_at(c) == at);
-        match (text, found) {
-            (None, None) => Ok(false),
-            (None, Some(i)) => {
-                list.remove(i);
-                Ok(true)
-            }
-            (Some(t), Some(i)) => {
-                let c = &mut list[i];
-                c.text_mut().remove_rich_text();
-                c.set_text_string(t);
-                Ok(true)
-            }
-            (Some(t), None) => {
-                let mut c = Comment::default();
-                c.new_comment((at.col + 1, at.row + 1));
-                c.set_author(author);
-                c.set_text_string(t);
-                list.push(c);
-                Ok(false)
-            }
+        Ok(ws.put_note(
+            (at.col + 1, at.row + 1),
+            text,
+            author,
+            font,
+            japanese,
+            block,
+        ))
+    }
+
+    /// Whether the notes are in the note font of Japanese Excel (ＭＳ Ｐゴシック 9pt; else Tahoma
+    /// 9pt): the default font is not of ASCII.
+    fn japanese_notes(&self) -> bool {
+        !self.default_font().0.is_ascii()
+    }
+
+    /// The note of the cell `at` of sheet `si` as an edit of the file (`ras book edit`'s
+    /// `note`) leaves it: the text `text` in place of the one it has (in the note font of the
+    /// workbook's Excel: MS P ゴシック 9pt for a Japanese one, else Tahoma), or a new note by
+    /// `author` in a box as Excel's 新しいメモ draws one; None takes it away. Refused on a cell
+    /// with a threaded comment.
+    pub(crate) fn edit_note(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        text: Option<&str>,
+        author: &str,
+    ) -> Result<()> {
+        self.put_note(si, at, text, author, false)
+    }
+
+    /// [`Book::edit_note`]; `threaded`: the note kept beside the threaded comment of the cell.
+    pub(crate) fn put_note(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        text: Option<&str>,
+        author: &str,
+        threaded: bool,
+    ) -> Result<()> {
+        let (font, japanese) = (self.metrics(), self.japanese_notes());
+        let block = self.file.new_vml_block();
+        let ws = sheet_mut(self, si)?;
+        let a1 = at.a1();
+        if !threaded
+            && ws.threaded_comments().iter().any(|t| {
+                t.coordinate().col_num() == at.col + 1 && t.coordinate().row_num() == at.row + 1
+            })
+        {
+            return Err(ras_i18n::trf!(
+                "{a1} にはスレッド形式のコメントがあります（comment で編集します。メモは付けられません）",
+                "{a1} has a threaded comment (edited with comment; it cannot take a note)"
+            ));
         }
+        ws.put_note(
+            (at.col + 1, at.row + 1),
+            text,
+            author,
+            font,
+            japanese,
+            block,
+        );
+        Ok(())
     }
 
     /// Shows the note of the cell `at` always, or only while the mouse is on the cell

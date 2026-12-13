@@ -414,7 +414,7 @@ fn zip_of(parts: Vec<(String, Vec<u8>)>) -> Vec<u8> {
 
 fn view_of(bytes: &[u8]) -> Json {
     let mut book = Book::open_bytes(bytes).unwrap();
-    super::data(&mut book, "Drawing.xlsx", Some(bytes), None, None).unwrap()
+    super::data(&mut book, "Drawing.xlsx", None, None).unwrap()
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn charts_follow_the_cells() {
         &[vec![crate::book::Val::Num(500.0)]],
     )
     .unwrap();
-    let data = super::data(&mut book, "x.xlsx", Some(&bytes), None, None).unwrap();
+    let data = super::data(&mut book, "x.xlsx", None, None).unwrap();
     let chart = data["sheets"][0]["objects"]
         .as_array()
         .unwrap()
@@ -614,16 +614,6 @@ fn an_embedded_object() {
             .unwrap()
             .starts_with("data:image/svg+xml;base64,")
     );
-}
-
-/// Without the file, the cells alone.
-#[test]
-fn without_the_drawing() {
-    let mut book = Book::open_bytes(&sample()).unwrap();
-    let data = super::data(&mut book, "x.xlsx", None, None, None).unwrap();
-    assert_eq!(data["sheets"][0]["objects"], json!([]));
-    assert_eq!(data["images"], json!([]));
-    assert_eq!(data["sheets"][0]["gridLines"], true);
 }
 
 /// A sheet whose gridlines are off says so.
@@ -684,7 +674,7 @@ fn a_saved_workbook_with_the_drawings_it_was_read_from() {
             .any(|o| o["name"] == "CommandButton1")
     );
     let mut book = Book::open_bytes(&saved).unwrap();
-    let data = super::data(&mut book, "Drawing.xlsx", Some(&bytes), None, None).unwrap();
+    let data = super::data(&mut book, "Drawing.xlsx", None, None).unwrap();
     let objects = data["sheets"][0]["objects"].as_array().unwrap();
     let html = |name: &str| {
         objects

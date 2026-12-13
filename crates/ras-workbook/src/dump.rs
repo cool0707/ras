@@ -281,7 +281,7 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
     let (links, protection): (Vec<extras::Item>, Vec<extras::Item>) = opts
         .file
         .as_ref()
-        .map(|f| extras::book_items(&f.0, &f.1))
+        .map(|f| extras::book_items(book, &f.0, &f.1))
         .unwrap_or_default()
         .into_iter()
         .partition(|i| i.kind == Kind::ExternalLink);

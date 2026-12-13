@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gridcraft_core::RangeRef;
 use umya_spreadsheet::drawingml::chart_spec::{SourceCell, series_of_source};
 
-use super::{Book, Result, Val};
+use super::{Book, Val};
 use crate::patch::{ChartKind, ChartSeries};
 use crate::view::chart::Point;
 
@@ -87,46 +87,6 @@ impl Book {
     }
 }
 
-impl Book {
-    /// An edit of the file made when the workbook is saved (`edit`: one of `ras book edit`,
-    /// without its sheet, or a list of them), for sheet `si` under the key `key`; None takes the
-    /// one of that key away. The stand-in's charts, shapes and controls are saved so: the
-    /// workbook itself holds no drawings. The edits are made in the order they were first given,
-    /// those of keys starting with `chart` first, those starting with `order` (the order of the
-    /// objects drawn over one another) last.
-    pub fn set_saved_op(
-        &mut self,
-        si: usize,
-        key: &str,
-        edit: Option<serde_json::Value>,
-    ) -> Result<()> {
-        self.check_sheet(si)?;
-        let uid = self.uid(si);
-        let at = self
-            .saved_ops
-            .iter()
-            .position(|(s, k, _)| *s == uid && k == key);
-        match (at, edit) {
-            (Some(i), Some(edit)) => self.saved_ops[i].2 = edit,
-            (Some(i), None) => {
-                self.saved_ops.remove(i);
-            }
-            (None, Some(edit)) => self.saved_ops.push((uid, key.to_string(), edit)),
-            (None, None) => {}
-        }
-        Ok(())
-    }
-
-    /// The bytes of the saved file with the edits made on it when it is saved (`ops_for_file`:
-    /// those of `set_saved_op`, and the cells the controls edited are linked to) made.
-    pub(super) fn write_saved_ops(bytes: Vec<u8>, ops: &[crate::patch::Op]) -> Result<Vec<u8>> {
-        if ops.is_empty() {
-            return Ok(bytes);
-        }
-        crate::patch::apply(&bytes, ops)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,9 +95,7 @@ mod tests {
     fn charts_given_to_the_workbook_are_saved_with_it() {
         let mut b = book();
         let edit = serde_json::json!({ "op": "chart", "type": "line", "source": "A1:D5", "name": "売上", "at": "F2" });
-        b.set_saved_op(0, "chart:2", Some(edit.clone())).unwrap();
-        b.set_saved_op(0, "chart:3", Some(edit)).unwrap();
-        b.set_saved_op(0, "chart:3", None).unwrap();
+        b.edit_objects(0, &edit).unwrap();
         b.rename_sheet(0, "データ").unwrap();
         let bytes = b.to_bytes().unwrap();
         let shapes = crate::view::shapes_state(&bytes, &["データ".to_string()]);
@@ -184,8 +142,7 @@ mod tests {
         let mut b = Book::open_bytes(data).unwrap();
         // Without edits: as the file the page was given has them.
         assert_eq!(b.objects_rev(0), 0);
-        let page =
-            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
+        let page = crate::view::data_with(&mut b, "edit.xlsm", None, None, None).unwrap();
         let objects = page["sheets"][0]["objects"].as_array().unwrap();
         assert!(!objects.iter().any(|o| o["name"] == "足した円"));
         assert!(objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
@@ -200,8 +157,7 @@ mod tests {
         .unwrap();
         assert_eq!(b.objects_rev(0), 1);
         assert_eq!(b.objects_edited(), [("Data".to_string(), 1)]);
-        let page =
-            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
+        let page = crate::view::data_with(&mut b, "edit.xlsm", None, None, None).unwrap();
         let objects = page["sheets"][0]["objects"].as_array().unwrap();
         let circle = objects
             .iter()

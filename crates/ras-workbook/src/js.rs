@@ -383,7 +383,7 @@ pub fn auto_filter_json(found: Option<(RangeRef, Vec<u32>)>) -> Json {
 pub fn hyperlinks_json(list: Vec<book::LinkInfo>) -> Json {
     Json::Array(
         list.into_iter()
-            .map(|l| json!({ "row": l.at.row + 1, "col": l.at.col + 1, "address": l.address, "subAddress": l.sub_address, "tip": l.tip }))
+            .map(|l| json!({ "row": l.at.row + 1, "col": l.at.col + 1, "lastRow": l.range.end.row + 1, "lastCol": l.range.end.col + 1, "address": l.address, "subAddress": l.sub_address, "tip": l.tip }))
             .collect(),
     )
 }
@@ -470,14 +470,12 @@ pub const METHODS: &[&str] = &[
     "textToColumns",
     "chartSeries",
     "chartValues",
-    "setSavedOp",
     "editObjects",
     "shapesState",
     "controlsState",
     "drawnRev",
     "objectsEdited",
     "markObjects",
-    "readDrawings",
     "groupLines",
     "outlineLevel",
     "setOutlineLevel",
@@ -740,11 +738,10 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
         // (Edits of the file made when it is saved.)
-        "setSavedOp" => Effect::None,
         // (Made on the model's drawings: the page draws the objects of a sheet again when the
         // workbook's count of its edits is another, `Book::objects_rev`.)
-        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "readDrawings"
-        | "objectsEdited" | "markObjects" => Effect::None,
+        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "objectsEdited"
+        | "markObjects" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
@@ -1042,16 +1039,6 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.mark_objects(&names);
             Ok(Json::Null)
         }
-        "readDrawings" => {
-            let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, a.s(0))
-                .map_err(|e| e.to_string())?;
-            b.read_drawings(&data).map(|()| Json::Null)
-        }
-        "setSavedOp" => {
-            let i = sheet(b, a.u(0))?;
-            let edit = Some(a.at(2).clone()).filter(|e| !e.is_null());
-            b.set_saved_op(i, &a.s(1), edit).map(|()| Json::Null)
-        }
         // The outline: lines (rows, or columns with `columns`) numbered from 1.
         "groupLines" => {
             let i = sheet(b, a.u(0))?;
@@ -1294,8 +1281,8 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.hyperlinks(i, r).map(hyperlinks_json)
         }
         "setHyperlink" => {
-            let (i, at) = a.sheet_cell(b, 0)?;
-            b.set_hyperlink(i, at, &a.s(3), &a.s(4), &a.s(5))
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.set_hyperlink(i, r, &a.s(5), &a.s(6), &a.s(7))
                 .map(|()| Json::Null)
         }
         "removeHyperlinks" => {

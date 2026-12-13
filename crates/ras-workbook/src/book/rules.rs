@@ -54,7 +54,7 @@ fn rule_of(v: &DataValidation) -> Validation {
         error_title: ras_ovba::xml::decode_xstring(v.error_title()),
         error: ras_ovba::xml::decode_xstring(v.error_message()),
         ime: v.ime_mode().value_string().to_string(),
-        ranges: ranges(&v.sequence_of_references().get_sqref()),
+        ranges: ranges(&v.sequence_of_references().sqref()),
     };
     if !rule.compares() {
         rule.operator.clear();
@@ -94,6 +94,30 @@ fn rule_of_2010(v: &DataValidation2010) -> Validation {
     rule
 }
 
+/// The input rules of the sheet `ws`, those of Excel 2010 too.
+pub(crate) fn sheet_validations(ws: &umya_spreadsheet::Worksheet) -> Vec<Validation> {
+    let main = ws
+        .data_validations()
+        .into_iter()
+        .flat_map(|d| d.data_validation_list().iter().map(rule_of));
+    let x14 = ws
+        .data_validations_2010()
+        .into_iter()
+        .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
+    main.chain(x14).filter(|v| !v.ranges.is_empty()).collect()
+}
+
+/// The input rules of the sheets of `file` that have some, by name.
+pub(crate) fn validations_by_sheet(
+    file: &umya_spreadsheet::Workbook,
+) -> std::collections::HashMap<String, Vec<Validation>> {
+    file.sheet_collection()
+        .iter()
+        .map(|ws| (ws.name().to_string(), sheet_validations(ws)))
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
 /// A rule of the file side as umya-spreadsheet keeps it, on the cells `on`.
 fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
     use std::str::FromStr;
@@ -104,11 +128,13 @@ fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
             v.set_type(k);
         }
     }
+    // ("次の値の間" is the default: Excel writes no `operator` for it.)
     if rule.compares() {
-        v.set_operator(
-            DataValidationOperatorValues::from_str(rule.op())
-                .unwrap_or(DataValidationOperatorValues::Between),
-        );
+        if let Ok(op) = DataValidationOperatorValues::from_str(rule.op()) {
+            if !matches!(op, DataValidationOperatorValues::Between) {
+                v.set_operator(op);
+            }
+        }
     }
     if let Ok(s) = DataValidationErrorStyleValues::from_str(&rule.error_style) {
         v.set_error_style(s);
@@ -130,10 +156,19 @@ fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
     }
     v.set_show_input_message(rule.show_input);
     v.set_show_error_message(rule.show_error);
-    v.set_prompt_title(ras_ovba::xml::encode_xstring(&rule.prompt_title));
-    v.set_prompt(ras_ovba::xml::encode_xstring(&rule.prompt));
-    v.set_error_title(ras_ovba::xml::encode_xstring(&rule.error_title));
-    v.set_error_message(ras_ovba::xml::encode_xstring(&rule.error));
+    // (The texts it has: Excel writes no empty ones.)
+    if !rule.prompt_title.is_empty() {
+        v.set_prompt_title(ras_ovba::xml::encode_xstring(&rule.prompt_title));
+    }
+    if !rule.prompt.is_empty() {
+        v.set_prompt(ras_ovba::xml::encode_xstring(&rule.prompt));
+    }
+    if !rule.error_title.is_empty() {
+        v.set_error_title(ras_ovba::xml::encode_xstring(&rule.error_title));
+    }
+    if !rule.error.is_empty() {
+        v.set_error_message(ras_ovba::xml::encode_xstring(&rule.error));
+    }
     v.set_sequence_of_references(refs(on));
     v
 }
@@ -196,18 +231,10 @@ impl Book {
 
     /// The input rules of sheet `si`, those of Excel 2010 too.
     pub(crate) fn validation_rules(&self, si: usize) -> Vec<Validation> {
-        let Ok(ws) = self.file.sheet(si) else {
-            return Vec::new();
-        };
-        let main = ws
-            .data_validations()
-            .into_iter()
-            .flat_map(|d| d.data_validation_list().iter().map(rule_of));
-        let x14 = ws
-            .data_validations_2010()
-            .into_iter()
-            .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
-        main.chain(x14).filter(|v| !v.ranges.is_empty()).collect()
+        self.file
+            .sheet(si)
+            .map(sheet_validations)
+            .unwrap_or_default()
     }
 
     /// Takes the input rules off the cells of `r` (`Validation.Delete`), those of Excel 2010
@@ -224,10 +251,10 @@ impl Book {
         if let Some(d) = ws.data_validations_mut() {
             let list = d.data_validation_list_mut();
             for v in list.iter_mut() {
-                let left = left_of(&v.sequence_of_references().get_sqref());
+                let left = left_of(&v.sequence_of_references().sqref());
                 v.set_sequence_of_references(refs(&left));
             }
-            list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
+            list.retain(|v| !v.sequence_of_references().sqref().trim().is_empty());
             if list.is_empty() {
                 ws.remove_data_validations();
             }
@@ -246,6 +273,38 @@ impl Book {
             list.retain(|v| !v.reference_sequence().sqref().trim().is_empty());
             if list.is_empty() {
                 ws.remove_data_validations_2010();
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives the cells of `on` the rule `rule` (None: none), in place of the rules they had, as
+    /// an edit of the file (`ras book edit`'s `validation`) gives it.
+    pub(crate) fn set_validation(
+        &mut self,
+        si: usize,
+        on: &[RangeRef],
+        rule: Option<&Validation>,
+    ) -> Result<()> {
+        if let Some(rule) = rule {
+            rule.check()?;
+        }
+        for r in on {
+            self.delete_validation(si, *r)?;
+        }
+        let Some(rule) = rule.filter(|_| !on.is_empty()) else {
+            return Ok(());
+        };
+        let v = umya_rule(rule, on);
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        match ws.data_validations_mut() {
+            Some(d) => {
+                d.add_data_validation_list(v);
+            }
+            None => {
+                let mut d = DataValidations::default();
+                d.add_data_validation_list(v);
+                ws.set_data_validations(d);
             }
         }
         Ok(())
@@ -377,7 +436,7 @@ impl Book {
         let keep = |list: &mut Vec<ConditionalFormatting>| {
             list.retain(|cf| {
                 !cf.conditional_collection().is_empty()
-                    && !cf.sequence_of_references().get_sqref().trim().is_empty()
+                    && !cf.sequence_of_references().sqref().trim().is_empty()
             })
         };
         keep(&mut main);
@@ -520,7 +579,7 @@ impl Book {
     pub fn delete_conditions(&mut self, si: usize, r: RangeRef) -> Result<()> {
         self.change_conditions(si, |main, ext, _| {
             for cf in main.iter_mut().chain(ext.iter_mut()) {
-                let left: Vec<RangeRef> = ranges(&cf.sequence_of_references().get_sqref())
+                let left: Vec<RangeRef> = ranges(&cf.sequence_of_references().sqref())
                     .into_iter()
                     .flat_map(|x| subtract(x, &r))
                     .collect();
@@ -531,5 +590,6 @@ impl Book {
     }
 }
 
+mod conditions;
 #[cfg(test)]
 mod tests;

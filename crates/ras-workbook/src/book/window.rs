@@ -57,6 +57,21 @@ fn view_zoom(v: &SheetView, view: &SheetViewValues) -> u32 {
     }
 }
 
+/// The zoom of the view shown: `zoomScale` and the view's own, as Excel writes them (100% in
+/// the normal view: neither).
+fn write_zoom(v: &mut SheetView, view: &SheetViewValues, z: u32) {
+    if z == 100 {
+        v.remove_zoom_scale();
+    } else {
+        v.set_zoom_scale(z);
+    }
+    if matches!(view, SheetViewValues::Normal) && z == 100 {
+        v.remove_zoom_scale_normal();
+    } else {
+        set_view_zoom(v, view, z);
+    }
+}
+
 fn set_view_zoom(v: &mut SheetView, view: &SheetViewValues, z: u32) {
     match view {
         SheetViewValues::Normal => v.set_zoom_scale_normal(z),
@@ -352,8 +367,7 @@ impl Book {
                 }
                 let v = first_mut(ws);
                 let view = v.view().clone();
-                v.set_zoom_scale(z as u32);
-                set_view_zoom(v, &view, z as u32);
+                write_zoom(v, &view, z as u32);
             }
             "view" => {
                 let next = match num(0)? as i64 {
@@ -365,17 +379,18 @@ impl Book {
                 let v = first_mut(ws);
                 let old = v.view().clone();
                 if old.value_string() != next.value_string() {
-                    // Each view keeps its own zoom.
-                    let z = v.zoom_scale();
-                    if (10..=400).contains(&z) {
-                        set_view_zoom(v, &old, z);
-                    }
+                    // Each view keeps its own zoom: the one left keeps what it had.
+                    let z = match v.zoom_scale() {
+                        z @ 10..=400 => z,
+                        _ => 100,
+                    };
+                    set_view_zoom(v, &old, z);
                     let z = match view_zoom(v, &next) {
                         z @ 10..=400 => z,
                         _ => default_zoom(&next),
                     };
-                    v.set_view(next);
-                    v.set_zoom_scale(z);
+                    v.set_view(next.clone());
+                    write_zoom(v, &next, z);
                 }
             }
             "gridlines" => {
@@ -397,6 +412,9 @@ impl Book {
                     if let Some(p) = v.pane_mut() {
                         p.top_left_cell_mut().set_coordinate(at.a1());
                     }
+                } else if at == CellRef::new(0, 0) {
+                    // (From A1: Excel writes no top left cell.)
+                    v.remove_top_left_cell();
                 } else {
                     v.set_top_left_cell(at.a1());
                 }
@@ -442,9 +460,18 @@ impl Book {
                 });
                 v.set_pane(pane);
                 v.selection_mut().clear();
+                // (Frozen both ways, Excel writes a selection of each pane: empty ones of the
+                // panes at the top right and the bottom left.)
+                if rows > 0 && cols > 0 {
+                    for p in [PaneValues::TopRight, PaneValues::BottomLeft] {
+                        let mut s = Selection::default();
+                        s.set_pane(p);
+                        v.selection_mut().push(s);
+                    }
+                }
                 if let Some(mut s) = keep {
                     s.set_pane(active_pane);
-                    v.set_selection(s);
+                    v.selection_mut().push(s);
                 }
             }
             "select" => {

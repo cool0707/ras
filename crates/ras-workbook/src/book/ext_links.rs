@@ -18,24 +18,21 @@
 //! part) are what the formulas of the other links read; they are written again for a link read
 //! again.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use gridcraft_formula::{Expr, SheetSel};
-use ras_ovba::package::{self, Package};
-use ras_ovba::xml::{self, Edits};
 
 use super::*;
-use crate::external::{LinkPart, link_parts};
+use crate::external::LinkPart;
 
 /// A link of the workbook.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExtLink {
     pub(crate) part: LinkPart,
-    /// Its place among the links of the file the workbook was read from (`usize::MAX` for a
-    /// link made since: `fresh`).
-    orig: usize,
+    /// The link as the model has it (None for a link made since: `fresh`).
+    model: Option<umya_spreadsheet::ExternalLink>,
     /// A link made since the file was read (a sheet copied or moved to another workbook): its
     /// part is made when the workbook is written.
     fresh: Option<LinkTo>,
@@ -71,13 +68,6 @@ pub(crate) struct LinkData {
     pub(crate) values: Vec<(usize, CellRef, Value)>,
 }
 
-const LINK_PATH: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath";
-const EXTERNAL_LINK: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink";
-const EXTERNAL_LINK_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml";
-
 /// The links of a workbook, and the folder of its file (where the links relative to it are).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Links {
@@ -99,14 +89,15 @@ impl Links {
         self.folder.as_deref()
     }
 
-    pub(crate) fn read(data: &[u8]) -> Links {
+    /// The links of the workbook `wb` (`Workbook::external_links`).
+    pub(crate) fn of(wb: &umya_spreadsheet::Workbook) -> Links {
         Links {
-            list: link_parts(data)
+            list: wb
+                .external_links()
                 .into_iter()
-                .enumerate()
-                .map(|(orig, part)| ExtLink {
-                    part,
-                    orig,
+                .map(|l| ExtLink {
+                    part: crate::external::link_part(&l),
+                    model: Some(l),
                     ..ExtLink::default()
                 })
                 .collect(),
@@ -215,6 +206,17 @@ type Sources = HashMap<usize, Option<Book>>;
 const MAX_READ: u64 = 1 << 20;
 
 impl Book {
+    /// The links read again of the workbook's file (its parts put back as they were): the
+    /// folder of the file and the workbooks open stay.
+    pub(crate) fn links_read_again(&mut self) {
+        let mut links = Links::of(&self.file);
+        links.folder = self.links.folder.take();
+        links.open = std::mem::take(&mut self.links.open);
+        self.links = links;
+    }
+}
+
+impl Book {
     /// Tells the workbook the folder of its file: the links relative to it are there.
     pub fn set_folder(&mut self, dir: &str) {
         self.links.folder = (!dir.is_empty()).then(|| dir.to_string());
@@ -271,9 +273,7 @@ impl Book {
                 unsaved: !to.saved,
                 sheets: data.sheets,
                 values: data.values,
-                ..LinkPart::default()
             },
-            orig: usize::MAX,
             fresh: Some(to.clone()),
             ..ExtLink::default()
         });
@@ -365,9 +365,9 @@ impl Book {
     pub(crate) fn kept_formulas(&self) -> Vec<(usize, CellRef, String, Option<RangeRef>)> {
         let mut out = Vec::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
-            for c in ws.cell_collection().iter_collection() {
+            for (col, row, c) in ws.cells() {
                 let Some(f) = c.formula_obj() else { continue };
-                let at = at_of(c);
+                let at = at_of(col, row);
                 // (The formulas the engine calculates are kept as parsed.)
                 if f.has_parsed() {
                     continue;
@@ -479,12 +479,11 @@ impl Book {
         for ws in self.file.sheet_collection_mut() {
             let cells: Vec<(u32, u32)> = ws
                 .cells()
-                .iter()
-                .filter(|c| {
+                .filter(|(_, _, c)| {
                     c.formula_obj()
                         .is_some_and(|f| !link_refs(f.text()).is_empty())
                 })
-                .map(|c| (c.coordinate().col_num(), c.coordinate().row_num()))
+                .map(|(col, row, _)| (col, row))
                 .collect();
             for at in cells {
                 let c = ws.cell_mut(at);
@@ -931,386 +930,75 @@ impl Book {
         })
     }
 
-    /// The file `bytes` (written from this workbook, or the file it was read from edited) with
-    /// its links as the workbook has them: those taken away gone, the others in their order,
-    /// the workbooks they are to and what they keep of them written again, those made since
-    /// the file was read added.
-    pub(crate) fn write_links(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+    /// The links as the file is to have them: those taken away gone, the others in their
+    /// order, the workbooks they are to and what they keep of them as the workbook has them now,
+    /// those made since added (`Workbook::set_external_links`).
+    fn links_for_file(&self) -> Vec<umya_spreadsheet::ExternalLink> {
+        let folder = self.links.folder.as_deref();
+        self.links
+            .list
+            .iter()
+            .map(|l| {
+                let mut m = match (&l.model, &l.fresh) {
+                    (Some(m), _) => m.clone(),
+                    (None, Some(to)) if to.saved => umya_spreadsheet::ExternalLink::new(
+                        &relative_to(folder, &to.target),
+                        Some(&format!("file:///{}", to.target)),
+                        false,
+                    ),
+                    (None, Some(to)) => umya_spreadsheet::ExternalLink::new(&to.target, None, true),
+                    (None, None) => umya_spreadsheet::ExternalLink::default(),
+                };
+                if let Some(to) = &l.to {
+                    // Relative to the workbook's folder when it is in it, with the absolute path
+                    // beside it; a workbook that had never been saved has a file now.
+                    m.target = Some(relative_to(folder, to));
+                    if m.absolute.is_some() {
+                        m.absolute = Some(format!("file:///{to}"));
+                    }
+                    m.unsaved = false;
+                }
+                if l.refreshed || l.model.is_none() {
+                    m.sheets = l.part.sheets.clone();
+                    m.values = crate::external::model_values(&l.part.values);
+                    m.refresh_error = l.missing;
+                }
+                m
+            })
+            .collect()
+    }
+
+    /// Puts the links into the model before the workbook is written (`links_for_file`).
+    pub(crate) fn put_links(&mut self) {
         if !self.links.changed {
-            return Ok(bytes.to_vec());
+            return;
         }
-        let parts = link_parts(bytes);
-        let failed = |e: ras_ovba::OvbaError| e.to_string();
-        let mut pack = Package::open(bytes).map_err(failed)?;
-        let mut replace: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut remove: HashSet<String> = HashSet::new();
-        let mut add: Vec<(String, Vec<u8>)> = Vec::new();
-        let gone: Vec<&LinkPart> = parts
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !self.links.list.iter().any(|l| l.orig == *i))
-            .map(|(_, p)| p)
-            .collect();
-        // The relationships of the workbook: those of the links gone taken away, those of the
-        // new ones added (with parts of their own).
-        let rels_name = pack
-            .find("xl/_rels/workbook.xml.rels")
-            .unwrap_or("xl/_rels/workbook.xml.rels")
-            .to_string();
-        let rels = pack_part(&mut pack, &rels_name)?;
-        let mut used_ids: Vec<String> = package::relationships(&rels)
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
-        let mut used_parts: Vec<String> = pack.names().iter().map(|n| n.to_lowercase()).collect();
-        let mut rel_edits = Edits::default();
-        if !gone.is_empty() {
-            package::rels::remove(&rels, &mut rel_edits, |r| {
-                gone.iter().any(|g| g.rel_id == r.id)
-            });
+        let links = self.links_for_file();
+        self.file.set_external_links(&links);
+        for (l, m) in self.links.list.iter_mut().zip(self.file.external_links()) {
+            l.model = Some(m);
         }
-        let types_name = pack
-            .find(package::content_types::PART)
-            .unwrap_or(package::content_types::PART)
-            .to_string();
-        let types = pack_part(&mut pack, &types_name)?;
-        let mut type_edits = Edits::default();
-        for g in &gone {
-            package::content_types::remove_override(&types, &g.part, &mut type_edits);
-        }
-        let mut ids: Vec<String> = Vec::new();
-        for l in &self.links.list {
-            if let Some(p) = parts.get(l.orig) {
-                ids.push(p.rel_id.clone());
-                continue;
-            }
-            let Some(to) = &l.fresh else { continue };
-            let part = (1..)
-                .map(|k| format!("xl/externalLinks/externalLink{k}.xml"))
-                .find(|p| !used_parts.contains(&p.to_lowercase()))
-                .unwrap_or_default();
-            used_parts.push(part.to_lowercase());
-            let id = (1..)
-                .map(|n| format!("rId{n}"))
-                .find(|id| !used_ids.contains(id))
-                .unwrap_or_default();
-            used_ids.push(id.clone());
-            let target = part.trim_start_matches("xl/");
-            package::rels::add(&rels, &id, EXTERNAL_LINK, target, false, &mut rel_edits)
-                .ok_or_else(|| rels_name.clone())?;
-            package::content_types::add_override(
-                &types,
-                &part,
-                EXTERNAL_LINK_TYPE,
-                &mut type_edits,
-            );
-            let (doc, link_rels) = fresh_part(to, l, self.links.folder.as_deref());
-            add.push((package::rels_part_for(&part), link_rels.into_bytes()));
-            add.push((part, doc.into_bytes()));
-            ids.push(id);
-        }
-        if !rel_edits.is_empty() {
-            replace.insert(rels_name, rel_edits.apply(&rels).into_bytes());
-        }
-        if !type_edits.is_empty() {
-            replace.insert(types_name, type_edits.apply(&types).into_bytes());
-        }
-        for g in &gone {
-            for p in [g.part.clone(), package::rels_part_for(&g.part)] {
-                if let Some(n) = pack.find(&p) {
-                    remove.insert(n.to_string());
-                }
-            }
-        }
-        // The workbook's list of its links.
-        let wb_name = pack
-            .find("xl/workbook.xml")
-            .unwrap_or("xl/workbook.xml")
-            .to_string();
-        let (doc, _) = pack
-            .read_text(&wb_name)
-            .map_err(failed)?
-            .ok_or_else(|| "xl/workbook.xml".to_string())?;
-        let mut edits = Edits::default();
-        let mut tags = xml::tags(&doc, 0).filter(|t| t.local() == "externalReferences");
-        if let Some(open) = tags.next() {
-            let end = if open.is_empty() {
-                open.end
-            } else {
-                xml::tags(&doc, open.end)
-                    .find(|t| t.is_close() && t.local() == "externalReferences")
-                    .map_or(open.end, |t| t.end)
-            };
-            let item = xml::tags(&doc, open.end)
-                .find(|t| t.local() == "externalReference")
-                .map(|t| {
-                    let attr = t
-                        .attributes()
-                        .iter()
-                        .find(|a| a.local() == "id")
-                        .map(|a| a.name.to_string());
-                    (t.name.to_string(), attr)
-                });
-            let (tag, attr) = match item {
-                Some((tag, Some(attr))) => (tag, attr),
-                Some((tag, None)) => (tag, "r:id".to_string()),
-                None => ("externalReference".to_string(), "r:id".to_string()),
-            };
-            let text = if ids.is_empty() {
-                String::new()
-            } else {
-                let items: String = ids
-                    .iter()
-                    .map(|id| format!("<{tag} {attr}=\"{}\"/>", xml::escape_attr(id)))
-                    .collect();
-                // The start tag as it was (it may declare the prefix of `r:id`).
-                let head = doc[open.span()].trim_end_matches('>').trim_end_matches('/');
-                format!("{head}>{items}</{}>", open.name)
-            };
-            edits.replace(open.start..end, text);
-        } else if !ids.is_empty() {
-            // After the sheets (and the function groups), as the schema has it.
-            let after = ["functionGroups", "sheets"].iter().find_map(|local| {
-                xml::tags(&doc, 0)
-                    .find(|t| t.local() == *local && (t.is_close() || t.is_empty()))
-                    .map(|t| t.end)
-            });
-            let Some(after) = after else {
-                return Err("xl/workbook.xml".to_string());
-            };
-            let r = if doc.contains("xmlns:r=") {
-                ""
-            } else {
-                " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
-            };
-            let items: String = ids
-                .iter()
-                .map(|id| format!("<externalReference r:id=\"{}\"/>", xml::escape_attr(id)))
-                .collect();
-            edits.insert(
-                after,
-                format!("<externalReferences{r}>{items}</externalReferences>"),
-            );
-        }
-        replace.insert(wb_name, edits.apply(&doc).into_bytes());
-        // The links changed or read again.
-        for l in &self.links.list {
-            let Some(p) = parts.get(l.orig) else { continue };
-            if let Some(to) = &l.to {
-                let rels_name = package::rels_part_for(&p.part);
-                if let Some(name) = pack.find(&rels_name).map(str::to_string)
-                    && let Some((rels, _)) = pack.read_text(&name).map_err(failed)?
-                {
-                    replace.insert(
-                        name,
-                        self.retarget(&rels, &pack_part(&mut pack, &p.part)?, to)
-                            .into_bytes(),
-                    );
-                }
-            }
-            if l.refreshed
-                && let Some(name) = pack.find(&p.part).map(str::to_string)
-                && let Some((doc, _)) = pack.read_text(&name).map_err(failed)?
-            {
-                replace.insert(name, cached_xml(&doc, l).into_bytes());
-            }
-        }
-        pack.rewrite(&replace, &remove, &add).map_err(failed)
-    }
-
-    /// The relationships of a link's part with the workbook it is to made `to`: relative to the
-    /// workbook's folder when it is in it, beside the absolute path (`file:///`).
-    fn retarget(&self, rels: &str, part: &str, to: &str) -> String {
-        let id_of = |local: &str| {
-            xml::tags(part, 0)
-                .find(|t| !t.is_close() && t.local() == local)
-                .and_then(|t| {
-                    t.attributes()
-                        .into_iter()
-                        .find(|a| a.local() == "id")
-                        .map(|a| a.value())
-                })
-        };
-        let book_id = id_of("externalBook");
-        let abs_id = id_of("absoluteUrl");
-        let (dir, file) = split_path(to);
-        let relative = match (&self.links.folder, dir) {
-            (Some(f), Some(d)) if f.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(d) => {
-                file.to_string()
-            }
-            _ => format!("file:///{to}"),
-        };
-        let mut edits = Edits::default();
-        for t in xml::tags(rels, 0).filter(|t| !t.is_close() && t.local() == "Relationship") {
-            let id = t.attr("Id");
-            let target = if id.is_some() && id == book_id {
-                relative.clone()
-            } else if id.is_some() && id == abs_id {
-                format!("file:///{to}")
-            } else {
-                continue;
-            };
-            xml::set_attr(rels, t.span(), "Target", &target, &mut edits);
-            // A workbook that had never been saved has a file now.
-            if t.attr("Type")
-                .is_some_and(|ty| ty.eq_ignore_ascii_case(crate::external::PATH_MISSING))
-            {
-                xml::set_attr(rels, t.span(), "Type", LINK_PATH, &mut edits);
-            }
-        }
-        edits.apply(rels)
     }
 }
 
-/// The part of a new link to the workbook `to` (`l` has what it keeps of it), and the
-/// relationships of that part. `folder`: the folder of the workbook (a link to a workbook in it
-/// is written by its file name).
-fn fresh_part(to: &LinkTo, l: &ExtLink, folder: Option<&str>) -> (String, String) {
-    let alternate = if to.saved {
-        "<xxl21:alternateUrls><xxl21:absoluteUrl r:id=\"rId2\"/></xxl21:alternateUrls>"
-    } else {
-        ""
-    };
-    let doc = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<externalLink xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:Ignorable=\"x14 xxl21\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" xmlns:xxl21=\"http://schemas.microsoft.com/office/spreadsheetml/2021/extlinks2021\"><externalBook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId1\">{alternate}</externalBook></externalLink>"
-    );
-    let rels = if to.saved {
-        let (dir, file) = split_path(&to.target);
-        let relative = match (folder, dir) {
-            (Some(f), Some(d)) if f.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(d) => {
-                file.to_string()
-            }
-            _ => format!("file:///{}", to.target),
-        };
-        format!(
-            "<Relationship Id=\"rId2\" Type=\"{LINK_PATH}\" Target=\"{}\" TargetMode=\"External\"/><Relationship Id=\"rId1\" Type=\"{LINK_PATH}\" Target=\"{}\" TargetMode=\"External\"/>",
-            xml::escape_attr(&format!("file:///{}", to.target)),
-            xml::escape_attr(&relative)
-        )
-    } else {
-        format!(
-            "<Relationship Id=\"rId1\" Type=\"{}\" Target=\"{}\" TargetMode=\"External\"/>",
-            crate::external::PATH_MISSING,
-            xml::escape_attr(&to.target)
-        )
-    };
-    (
-        cached_xml(&doc, l),
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{rels}</Relationships>"
-        ),
-    )
-}
-
-/// A part as text (empty when it is not there).
-fn pack_part(pack: &mut Package<&[u8]>, part: &str) -> Result<String> {
-    Ok(pack
-        .read_text(part)
-        .map_err(|e| e.to_string())?
-        .map(|(t, _)| t)
-        .unwrap_or_default())
-}
-
-/// The part of a link with what it keeps of its workbook (`sheetNames`, `sheetDataSet`) as the
-/// link has it now.
-fn cached_xml(doc: &str, l: &ExtLink) -> String {
-    let Some(book) = xml::tags(doc, 0).find(|t| !t.is_close() && t.local() == "externalBook")
-    else {
-        return doc.to_string();
-    };
-    let p = xml::prefix(book.name);
-    let p = if p.is_empty() {
-        String::new()
-    } else {
-        format!("{p}:")
-    };
-    let names: String = l
-        .part
-        .sheets
-        .iter()
-        .map(|s| format!("<{p}sheetName val=\"{}\"/>", xml::escape_attr(s)))
-        .collect();
-    let mut data = String::new();
-    for (si, _) in l.part.sheets.iter().enumerate() {
-        let mut cells: Vec<&(usize, CellRef, Value)> =
-            l.part.values.iter().filter(|(s, _, _)| *s == si).collect();
-        if l.missing {
-            data.push_str(&format!(
-                "<{p}sheetData sheetId=\"{si}\" refreshError=\"1\"/>"
-            ));
-            continue;
+/// The target of a link to the workbook at `to`: its file name when it is in `folder` (the
+/// workbook's), else its `file:///` URL.
+fn relative_to(folder: Option<&str>, to: &str) -> String {
+    let (dir, file) = split_path(to);
+    match (folder, dir) {
+        (Some(f), Some(d)) if f.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(d) => {
+            file.to_string()
         }
-        if cells.is_empty() {
-            continue;
-        }
-        cells.sort_by_key(|(_, at, _)| (at.row, at.col));
-        data.push_str(&format!("<{p}sheetData sheetId=\"{si}\">"));
-        let mut row = None;
-        for (_, at, v) in cells {
-            if row != Some(at.row) {
-                if row.is_some() {
-                    data.push_str(&format!("</{p}row>"));
-                }
-                data.push_str(&format!("<{p}row r=\"{}\">", at.row + 1));
-                row = Some(at.row);
-            }
-            let (t, text) = match v {
-                Value::Number(n) => ("", format!("{n}")),
-                Value::Bool(b) => (" t=\"b\"", if *b { "1".into() } else { "0".into() }),
-                Value::Error(e) => (" t=\"e\"", e.to_string()),
-                Value::Text(s) => (" t=\"str\"", s.to_string()),
-                _ => continue,
-            };
-            data.push_str(&format!(
-                "<{p}cell r=\"{}\"{t}><{p}v>{}</{p}v></{p}cell>",
-                at.a1(),
-                xml::escape_text(&text)
-            ));
-        }
-        if row.is_some() {
-            data.push_str(&format!("</{p}row>"));
-        }
-        data.push_str(&format!("</{p}sheetData>"));
+        _ => format!("file:///{to}"),
     }
-    let names = format!("<{p}sheetNames>{names}</{p}sheetNames>");
-    let data = format!("<{p}sheetDataSet>{data}</{p}sheetDataSet>");
-    // In place of those it had; else in the order of the schema (alternateUrls, sheetNames,
-    // definedNames, sheetDataSet).
-    let span = |local: &str| {
-        let open = xml::tags(doc, book.end).find(|t| !t.is_close() && t.local() == local)?;
-        let end = if open.is_empty() {
-            open.end
-        } else {
-            xml::tags(doc, open.end)
-                .find(|t| t.is_close() && t.local() == local)
-                .map_or(open.end, |t| t.end)
-        };
-        Some(open.start..end)
-    };
-    let after = |locals: &[&str]| {
-        locals
-            .iter()
-            .find_map(|l| span(l).map(|s| s.end))
-            .unwrap_or(book.end)
-    };
-    let mut edits = Edits::default();
-    match span("sheetNames") {
-        Some(s) => edits.replace(s, names),
-        None => edits.insert(after(&["alternateUrls"]), names),
-    }
-    match span("sheetDataSet") {
-        Some(s) => edits.replace(s, data),
-        None => edits.insert(
-            after(&["definedNames", "sheetNames", "alternateUrls"]),
-            data,
-        ),
-    }
-    edits.apply(doc)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::external::link_parts;
+    use ras_ovba::package::Package;
+    use std::collections::BTreeMap;
 
     /// A folder of its own with the workbooks of `tests/data/links`.
     fn fixture(name: &str) -> std::path::PathBuf {

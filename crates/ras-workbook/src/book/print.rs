@@ -118,13 +118,7 @@ impl Book {
             x.first_footer = split_header(hf.first_footer());
             x.even_header = split_header(hf.even_header());
             x.even_footer = split_header(hf.even_footer());
-        }
-        if let Some(p) = self
-            .sheets
-            .get(si)
-            .and_then(|s| self.header_pictures.get(&s.uid))
-        {
-            x.pictures = p.clone();
+            x.pictures = ws.header_footer_pictures();
         }
         x
     }
@@ -141,24 +135,6 @@ impl Book {
                 (p.at.clone(), format!("data:{kind};base64,{data}"))
             })
             .collect()
-    }
-
-    /// The pictures of the headers and footers the file has (`patch::page_extras`), when the
-    /// workbook is opened: umya-spreadsheet keeps their drawing as it read it.
-    pub(super) fn read_header_pictures(&mut self, data: &[u8]) {
-        let Ok(extras) = crate::patch::page_extras(data) else {
-            return;
-        };
-        for (name, x) in extras {
-            if let Some(uid) = self
-                .find_sheet(&name)
-                .and_then(|si| self.sheets.get(si))
-                .map(|s| s.uid)
-                .filter(|_| !x.pictures.is_empty())
-            {
-                self.header_pictures.insert(uid, x.pictures);
-            }
-        }
     }
 
     /// Changes how sheet `si` is printed.
@@ -218,17 +194,36 @@ impl Book {
             if let Some(n) = change.paper {
                 setup.set_paper_size(n);
             }
-            if let Some(n) = change.scale {
-                setup.set_scale(n);
+            // (Excel's defaults, 100% and 1 page, are not written.)
+            match change.scale {
+                Some(100) => {
+                    setup.remove_scale();
+                }
+                Some(n) => {
+                    setup.set_scale(n);
+                }
+                None => {}
             }
             if let Some(fit) = change.fit {
                 setup.set_fit_to_page(fit);
             }
-            if let Some(n) = change.fit_wide {
-                setup.set_fit_to_width(n);
+            match change.fit_wide {
+                Some(1) => {
+                    setup.remove_fit_to_width();
+                }
+                Some(n) => {
+                    setup.set_fit_to_width(n);
+                }
+                None => {}
             }
-            if let Some(n) = change.fit_tall {
-                setup.set_fit_to_height(n);
+            match change.fit_tall {
+                Some(1) => {
+                    setup.remove_fit_to_height();
+                }
+                Some(n) => {
+                    setup.set_fit_to_height(n);
+                }
+                None => {}
             }
             if let Some(across) = change.across {
                 setup.set_page_order(if across {
@@ -338,13 +333,7 @@ impl Book {
             ws.page_setup_mut().set_errors(&new_extra.errors);
         }
         if new_extra.pictures != extra.pictures {
-            // (Their drawing is written into the file when it is saved: umya-spreadsheet keeps
-            // the drawing it read as it is.)
-            let uid = self.uid(si);
-            let pictures = new_extra.to_json()["pictures"].take();
-            let op = json!({ "op": "pageSetup", "pictures": pictures, "pictureCodes": false });
-            self.header_pictures.insert(uid, new_extra.pictures);
-            self.set_saved_op(si, "pageSetup", Some(op))?;
+            ws.set_header_footer_pictures(&new_extra.pictures);
         }
         if change.title_rows.is_some() || change.title_cols.is_some() {
             let (rows, cols) = self.print_titles(si);
@@ -421,6 +410,84 @@ impl Book {
         } else {
             self.file.remove_workbook_protection();
         }
+        Ok(())
+    }
+
+    /// Sheet `si` protected (ホーム > 書式 > シートの保護), with a password (empty: none) and the
+    /// edits it allows (the attributes of `sheetProtection`: `formatCells`, `sort`, ...), as
+    /// Excel writes it: the password's SHA-512 hash, salted, 100000 times.
+    pub fn protect_sheet(&mut self, si: usize, password: &str, allow: &[String]) -> Result<()> {
+        if let Some(bad) = allow
+            .iter()
+            .find(|a| !crate::patch::ALLOWS.contains(&a.as_str()))
+        {
+            return Err(ras_i18n::trf!(
+                "シートの保護で許可する操作 `{bad}` はありません",
+                "There is no sheet protection permission `{bad}`"
+            ));
+        }
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        let mut p = umya_spreadsheet::SheetProtection::default();
+        if !password.is_empty() {
+            let (hash, salt) = crate::patch::hashed(password);
+            p.set_algorithm_name("SHA-512");
+            p.set_hash_value(hash);
+            p.set_salt_value(salt);
+            p.set_spin_count(100_000);
+        }
+        p.set_sheet(true);
+        // (Each attribute says what is protected, and has its default: only those that are not
+        // it are written.)
+        for key in crate::patch::ALLOWS {
+            let protected = !allow.iter().any(|a| a == key);
+            let default = !matches!(
+                *key,
+                "selectLockedCells" | "selectUnlockedCells" | "objects" | "scenarios"
+            );
+            if protected == default {
+                continue;
+            }
+            match *key {
+                "selectLockedCells" => p.set_select_locked_cells(protected),
+                "selectUnlockedCells" => p.set_select_unlocked_cells(protected),
+                "formatCells" => p.set_format_cells(protected),
+                "formatColumns" => p.set_format_columns(protected),
+                "formatRows" => p.set_format_rows(protected),
+                "insertColumns" => p.set_insert_columns(protected),
+                "insertRows" => p.set_insert_rows(protected),
+                "insertHyperlinks" => p.set_insert_hyperlinks(protected),
+                "deleteColumns" => p.set_delete_columns(protected),
+                "deleteRows" => p.set_delete_rows(protected),
+                "sort" => p.set_sort(protected),
+                "autoFilter" => p.set_auto_filter(protected),
+                "pivotTables" => p.set_pivot_tables(protected),
+                "objects" => p.set_objects(protected),
+                _ => p.set_scenarios(protected),
+            };
+        }
+        ws.set_sheet_protection(p);
+        Ok(())
+    }
+
+    /// The protection of sheet `si` taken off: an error when it has a password and `password`
+    /// is not it. A sheet that is not protected stays as it is.
+    pub fn unprotect_sheet(&mut self, si: usize, password: &str) -> Result<()> {
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        let Some(p) = ws.sheet_protection() else {
+            return Ok(());
+        };
+        let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        if !crate::patch::hash_fits(
+            password,
+            some(p.algorithm_name()).as_deref(),
+            some(p.hash_value()).as_deref(),
+            some(p.salt_value()).as_deref(),
+            Some(p.spin_count()),
+            some(p.password_raw()).as_deref(),
+        ) {
+            return Err(crate::patch::wrong_sheet_password().into());
+        }
+        ws.remove_sheet_protection();
         Ok(())
     }
 
@@ -545,7 +612,10 @@ mod tests {
         third.unprotect_book("anything").unwrap();
         assert_eq!(third.book_protection(), (false, false));
         let bytes = third.to_bytes().unwrap();
-        assert_eq!(crate::patch::book_protection(&bytes).unwrap(), None);
+        assert_eq!(
+            crate::patch::book_protection(Book::open_bytes(&bytes).unwrap().workbook()),
+            None
+        );
     }
 
     #[test]

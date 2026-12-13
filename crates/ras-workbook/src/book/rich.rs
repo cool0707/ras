@@ -303,9 +303,9 @@ impl Book {
                 .collect();
         }
         ws.cells()
-            .iter()
-            .filter(|c| r.contains(at_of(c)))
-            .filter_map(|c| rich(c).map(|rt| (at_of(c), rt)))
+            .map(|(col, row, c)| (at_of(col, row), c))
+            .filter(|(at, _)| r.contains(*at))
+            .filter_map(|(at, c)| rich(c).map(|rt| (at, rt)))
             .collect()
     }
 

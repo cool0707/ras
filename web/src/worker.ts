@@ -55,7 +55,7 @@ export type FromWorker =
      * The answer of a request of the run mode (`id`: the request's; 0 for `start`). `file`: the
      * file of the program's workbook, when the request edited the objects drawn over its sheets.
      */
-    | { type: "reply"; id: number; reply: ServeReply; snapshot: ServeSnapshot | null; exited?: boolean; undo?: number | null; file?: Uint8Array }
+    | { type: "reply"; id: number; reply: ServeReply; snapshot: ServeSnapshot | null; exited?: boolean; undo?: number | null }
     | { type: "bytes"; id: number; bytes: Uint8Array | null; error?: string }
     | { type: "view"; id: number; snapshot: ServeSnapshot | null; error?: string }
     /** What the macros `Application.OnTime` asked for did between the requests of the run mode. */

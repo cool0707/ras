@@ -1024,8 +1024,14 @@ fn hyperlinks_are_followed_with_their_event() {
         &[("Sheet1", LINKS_SHEET1), ("ThisWorkbook", LINKS_BOOK)],
         |b| {
             sales(b);
-            b.set_hyperlink(0, CellRef::new(0, 0), "https://example.com/a", "", "")
-                .unwrap();
+            b.set_hyperlink(
+                0,
+                RangeRef::new(CellRef::new(0, 0), CellRef::new(0, 0)),
+                "https://example.com/a",
+                "",
+                "",
+            )
+            .unwrap();
         },
     );
     let (stdout, stderr, ok) = p.run("Main.follow");

@@ -553,8 +553,7 @@ impl Book {
         let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
         let mut out: Vec<(CellRef, StyleProps)> = ws
             .cells()
-            .iter()
-            .map(|c| (at_of(c), c))
+            .map(|(col, row, c)| (at_of(col, row), c))
             .filter(|(at, _)| r.contains(*at))
             .map(|(at, c)| (at, style_props(c.style(), theme, &font, size)))
             .filter(|(_, p)| !p.is_empty())

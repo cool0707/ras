@@ -5,6 +5,7 @@
 use super::grid::Held;
 use super::*;
 use umya_spreadsheet::Style;
+use umya_spreadsheet::command::{BookPart, Command, SheetPart};
 
 /// What changed in the workbook since it was last asked ([`Book::take_changes`]).
 #[derive(Debug, Default)]
@@ -26,6 +27,19 @@ pub struct Changes {
     /// show what they did (no number format is another), and only how they look is drawn again
     /// ([`Book::mark_looks`]).
     pub looks: bool,
+    /// The sheets whose objects (shapes, pictures, charts, controls, notes) are others (who
+    /// edits them tells).
+    pub objects: Vec<usize>,
+    /// The sheets whose settings are others (panes, how they are shown, the color of the tab,
+    /// the protection, the page setup, the input rules, the conditional formats): what a page
+    /// has of them besides their cells (who edits them tells).
+    pub heads: Vec<usize>,
+    /// Of `heads`, those whose conditional formats are others.
+    pub cond: Vec<usize>,
+    /// The names of the workbook are others.
+    pub names: bool,
+    /// The protection of the workbook is another.
+    pub book: bool,
 }
 
 /// The sizes of the columns of a sheet, or of some of its rows, as they were
@@ -104,7 +118,7 @@ pub struct Saved {
     si: usize,
     range: RangeRef,
     model: Vec<(CellRef, Held)>,
-    file: Vec<Cell>,
+    file: Vec<(CellRef, Cell)>,
 }
 
 /// `r` and the cells around it: those drawn again when the formats of the cells of `r` change
@@ -206,6 +220,7 @@ impl Book {
             written,
             sized: Vec::new(),
             styled: std::mem::take(&mut self.marked_styled),
+            ..Default::default()
         }
     }
 
@@ -415,8 +430,7 @@ impl Book {
                 .collect()
         } else {
             ws.cells()
-                .into_iter()
-                .map(at_of)
+                .map(|(col, row, _)| at_of(col, row))
                 .filter(|at| r.contains(*at))
                 .collect()
         }
@@ -533,7 +547,7 @@ impl Book {
             Ok(ws) => self
                 .file_cells_in(si, r)
                 .into_iter()
-                .filter_map(|at| ws.cell(coord(at)).cloned())
+                .filter_map(|at| ws.cell(coord(at)).map(|c| (at, c.clone())))
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -591,9 +605,9 @@ impl Book {
             for at in &drawn {
                 ws.remove_cell(coord(*at));
             }
-            for c in file {
-                drawn.push(at_of(&c));
-                ws.set_cell(c);
+            for (at, c) in file {
+                drawn.push(at);
+                ws.set_cell(coord(at), c);
             }
         }
         for (at, _) in model {
@@ -609,5 +623,84 @@ impl Book {
             t.extend(written.into_iter().chain(drawn).map(|at| (si, at)));
         }
         before
+    }
+}
+
+impl Book {
+    /// From now on the cells the edits of objects write (those linked to controls) are kept as
+    /// they were, until [`Book::take_kept_cells`] gives them.
+    pub fn keep_cells(&mut self) {
+        self.cells_kept = Some(Vec::new());
+    }
+
+    /// The cells written since [`Book::keep_cells`], as they were: no longer kept from then on.
+    pub fn take_kept_cells(&mut self) -> Vec<Saved> {
+        self.cells_kept.take().unwrap_or_default()
+    }
+
+    /// The command (spreadsheet-core's, [`umya_spreadsheet::command`]) that puts the sheet `si`
+    /// back once it is removed, with what referred to it ([`Book::delete_sheet`] removes it):
+    /// taken with the formulas as they are now.
+    pub fn sheet_removal_undo(&mut self, si: usize) -> Result<Command> {
+        self.check_sheet(si)?;
+        self.flush();
+        self.store();
+        self.file.sheet_removal_undo(si).map_err(|e| e.to_string())
+    }
+
+    /// Runs the command `cmd` (spreadsheet-core's: parts of sheets and of the workbook, cells,
+    /// sheets put back as they were) on the workbook: the command that puts back what it
+    /// replaced. What the workbook keeps beside its file follows it (the ids of the sheets put
+    /// in and taken out, the formulas and the names read again when it puts them, the links to
+    /// other workbooks), and what it changed is noted ([`Book::take_changes`]).
+    pub fn run_command(&mut self, cmd: Command) -> Result<Command> {
+        // (The sheets put in and taken out, in the order the command does it.)
+        fn moves(c: &Command, out: &mut Vec<(bool, usize)>) {
+            match c {
+                Command::InsertSheet { at, .. } => out.push((true, *at)),
+                Command::TakeSheet { at, .. } => out.push((false, *at)),
+                Command::Group(list) => list.iter().for_each(|c| moves(c, out)),
+                _ => {}
+            }
+        }
+        let mut moved = Vec::new();
+        moves(&cmd, &mut moved);
+        let cells = cmd.sheets_with_cells();
+        let names = cmd.puts_book(BookPart::Names);
+        let links = cmd.puts_book(BookPart::Kept);
+        let tables = cmd.sheets_with(SheetPart::Tables);
+        let drawn = cmd.sheets_with(SheetPart::Drawing);
+        let mut styled = cmd.sheets_with(SheetPart::Conditional);
+        styled.extend(cmd.sheets_with(SheetPart::Merges));
+        styled.extend(tables.iter().copied());
+        let filtered = cmd.sheets_with(SheetPart::Filter);
+        let back = self.file.run(cmd).map_err(|e| e.to_string())?;
+        for (insert, at) in &moved {
+            if *insert {
+                self.sheets.insert(*at, beside::Beside::new());
+            } else if *at < self.sheets.len() {
+                self.sheets.remove(*at);
+            }
+        }
+        if links {
+            self.links_read_again();
+        }
+        if !moved.is_empty() || !cells.is_empty() || names || links || !tables.is_empty() {
+            // (What the formulas read is read again: every cell may show something else.)
+            self.formulas_rewritten();
+            self.pending.clear();
+            self.mark_all();
+        } else if !filtered.is_empty() {
+            self.rebuild_values();
+        }
+        for si in drawn {
+            self.objects_changed(si);
+        }
+        styled.sort_unstable();
+        styled.dedup();
+        for si in styled {
+            self.mark_styled(si);
+        }
+        Ok(back)
     }
 }

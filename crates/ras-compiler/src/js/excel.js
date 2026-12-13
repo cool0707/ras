@@ -2742,8 +2742,8 @@ module.exports = function createExcel(rt, addon, options) {
     const LINK_UNDERLINE = 2;
 
     /**
-     * A hyperlink of a cell (`Hyperlink`): read from the workbook each time, so that it is what
-     * the cell has now. One whose cell has lost it raises error 424.
+     * A hyperlink (`Hyperlink`), known by the first cell of its range: read from the workbook
+     * each time, so that it is what the cell has now. One whose cell has lost it raises error 424.
      */
     class Hyperlink {
         constructor(sheet, row, col) {
@@ -2763,7 +2763,7 @@ module.exports = function createExcel(rt, addon, options) {
         $set(address, subAddress, tip) {
             const e = this.$entry;
             this.$sheet.$wb.$changed();
-            book(() => this.$sheet.$wb.$book.setHyperlink(this.$sheet.$index(), this.$row, this.$col, address ?? e.address, subAddress ?? e.subAddress, tip ?? e.tip));
+            book(() => this.$sheet.$wb.$book.setHyperlink(this.$sheet.$index(), e.row, e.col, e.lastRow, e.lastCol, address ?? e.address, subAddress ?? e.subAddress, tip ?? e.tip));
         }
         get Address() {
             return this.$entry.address;
@@ -2803,8 +2803,10 @@ module.exports = function createExcel(rt, addon, options) {
         get Type() {
             return 0;
         }
+        /** The cells of the link (a range has one link). */
         get Range() {
-            return new Range(this.$sheet, this.$row, this.$col, this.$row, this.$col);
+            const e = this.$entry;
+            return new Range(this.$sheet, e.row, e.col, e.lastRow, e.lastCol);
         }
         get Parent() {
             return this.$sheet;
@@ -2835,7 +2837,7 @@ module.exports = function createExcel(rt, addon, options) {
             book(() => wb.$book.removeHyperlinks(range.$sheet.$index(), ...a.$bounds()));
             if (!plain) continue;
             for (const l of list) {
-                const cell = new Range(range.$sheet, l.row, l.col, l.row, l.col);
+                const cell = new Range(range.$sheet, l.row, l.col, l.lastRow, l.lastCol);
                 const font = cell.Font;
                 font.Underline = XL.none;
                 font.ColorIndex = XL.automatic;
@@ -2906,7 +2908,7 @@ module.exports = function createExcel(rt, addon, options) {
             const sub = rt.cstr(opt(subAddress) ?? "");
             if (addr === "" && sub === "") fail(L("Address か SubAddress を指定してください", "give Address or SubAddress"));
             sheet.$wb.$changed();
-            book(() => sheet.$wb.$book.setHyperlink(sheet.$index(), cell.$r1, cell.$c1, addr, sub, rt.cstr(opt(screenTip) ?? "")));
+            book(() => sheet.$wb.$book.setHyperlink(sheet.$index(), cell.$r1, cell.$c1, cell.$r1, cell.$c1, addr, sub, rt.cstr(opt(screenTip) ?? "")));
             if (opt(textToDisplay) !== undefined) cell.Value = rt.cstr(textToDisplay);
             else if (rt.cstr(cell.Formula) === "") cell.Value = addr !== "" ? addr : sub;
             const font = cell.Font;
@@ -8032,16 +8034,13 @@ module.exports = function createExcel(rt, addon, options) {
          * cells whose contents the edit changed (`changes`: [{ sheet, ranges }]), `Calculate`
          * for the sheets it calculated and `Change`, as typing into them raises them. Returns
          * its count of changes before the events (to tell what their handlers changed).
-         * `objects`: the file the workbook's controls and shapes are read from now on, when the
-         * host edited them on it (a shape moved, deleted, a picture put): read again of it.
+         * `objects`: the host edited the workbook's controls and shapes on it (a shape moved,
+         * deleted, a picture put): what the program holds of them is read again of it.
          */
         refresh(formats, changes, objects) {
             const wb = projectBook();
             if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
             if (objects) {
-                // (Their drawings, controls and notes put in the workbook's model.)
-                const data = fs.readFileSync(objects).toString("base64");
-                if (typeof wb.$book.readDrawings === "function") book(() => wb.$book.readDrawings(data));
                 objectsEdited(wb);
                 for (const sheet of wb.$sheets) {
                     forgetControls(sheet);

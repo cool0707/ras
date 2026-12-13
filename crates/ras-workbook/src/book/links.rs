@@ -1,19 +1,23 @@
 //! The hyperlinks of the cells: `Range.Hyperlinks`, `Worksheet.Hyperlinks` and `Hyperlink` of the
-//! stand-in. They are kept where the file keeps them (umya-spreadsheet's cells), so they are saved
-//! with the workbook and move with the cells inserted and deleted.
+//! stand-in. They are kept where the file keeps them (umya-spreadsheet's links of the sheet, each
+//! with its range: Excel gives a range one link), so they are saved with the workbook and move
+//! with the cells inserted and deleted.
 //!
 //! A link of the file is either an address (a web page, a file: `r:id`) with the place in it it
 //! goes to (`location` beside the `r:id`, umya-spreadsheet's `target_location`), or a place in the
 //! workbook (`location` alone).
 
-use umya_spreadsheet::{Hyperlink, Worksheet};
+use umya_spreadsheet::Hyperlink;
 
 use super::*;
 
 /// A hyperlink of a cell, as `Hyperlink` shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkInfo {
+    /// The first cell of its range.
     pub at: CellRef,
+    /// The cells of the link (a range has one link).
+    pub range: RangeRef,
     /// Where it goes: a URL, a file (`Address`); empty for a place in the workbook.
     pub address: String,
     /// The place in the workbook or in the address (`SubAddress`: `Sheet2!A1`, a name).
@@ -22,7 +26,7 @@ pub struct LinkInfo {
     pub tip: String,
 }
 
-fn info(at: CellRef, h: &Hyperlink) -> LinkInfo {
+fn info(h: &Hyperlink) -> LinkInfo {
     let (address, sub_address) = if h.location() {
         (String::new(), h.url().to_string())
     } else if !h.target_location().is_empty() {
@@ -35,46 +39,39 @@ fn info(at: CellRef, h: &Hyperlink) -> LinkInfo {
         }
     };
     LinkInfo {
-        at,
+        at: h.range().start,
+        range: h.range(),
         address,
         sub_address,
         tip: ras_ovba::xml::decode_xstring(h.tooltip()),
     }
 }
 
-/// Takes the hyperlink of the cell at `at` away.
-fn unlink(ws: &mut Worksheet, at: CellRef) {
-    if ws.cell(coord(at)).is_some_and(|c| c.hyperlink().is_some()) {
-        ws.cell_mut(coord(at)).remove_hyperlink();
-    }
-}
-
 impl Book {
-    /// The hyperlinks of the cells of `within` on sheet `si`, by rows.
+    /// The hyperlinks that meet the cells of `within` on sheet `si`, by the rows of their first
+    /// cells.
     pub fn hyperlinks(&self, si: usize, within: RangeRef) -> Result<Vec<LinkInfo>> {
         self.check_sheet(si)?;
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(Vec::new());
         };
         let mut out: Vec<LinkInfo> = ws
-            .cells()
+            .hyperlinks()
             .iter()
-            .filter_map(|c| {
-                let h = c.hyperlink()?;
-                let at = at_of(c);
-                within.contains(at).then(|| info(at, h))
-            })
+            .filter(|h| h.range().intersects(&within))
+            .map(info)
             .collect();
         out.sort_by_key(|l| (l.at.row, l.at.col));
         Ok(out)
     }
 
-    /// Gives the cell `at` of sheet `si` a hyperlink (in place of the one it had): to `address`
-    /// (with `sub_address` in it), or to the place `sub_address` of the workbook.
+    /// Gives the cells of `range` on sheet `si` one hyperlink, in place of the links they meet:
+    /// to `address` (with `sub_address` in it), or to the place `sub_address` of the workbook. A
+    /// link of the same range keeps its text (`display`).
     pub fn set_hyperlink(
         &mut self,
         si: usize,
-        at: CellRef,
+        range: RangeRef,
         address: &str,
         sub_address: &str,
         tip: &str,
@@ -91,32 +88,55 @@ impl Book {
             .file
             .sheet_mut(si)
             .map_err(|_| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
-        let h = ws.cell_mut(coord(at)).hyperlink_mut();
+        let mut h = Hyperlink::default();
+        h.set_range(range);
+        if let Some(was) = ws.hyperlinks().iter().find(|h| h.range() == range) {
+            h.set_display(was.display());
+        }
         if address.is_empty() {
             h.set_url(sub_address);
             h.set_location(true);
-            h.set_target_location("");
         } else {
             h.set_url(address);
             h.set_target_location(sub_address);
-            h.set_location(false);
         }
         h.set_tooltip(ras_ovba::xml::encode_xstring(tip));
+        ws.set_hyperlink(h);
         Ok(())
     }
 
-    /// Takes the hyperlinks of the cells of `within` away; returns how many there were.
+    /// Takes away the hyperlinks that meet the cells of `within` (all of each, as Excel keeps a
+    /// link whole); returns how many there were.
     pub fn remove_hyperlinks(&mut self, si: usize, within: RangeRef) -> Result<u32> {
-        let cells: Vec<CellRef> = self
-            .hyperlinks(si, within)?
-            .into_iter()
-            .map(|l| l.at)
-            .collect();
-        if let Ok(ws) = self.file.sheet_mut(si) {
-            for at in &cells {
-                unlink(ws, *at);
+        self.check_sheet(si)?;
+        Ok(self
+            .file
+            .sheet_mut(si)
+            .map_or(0, |ws| ws.remove_hyperlinks(within) as u32))
+    }
+
+    /// The cells of `range` on sheet `si` given the link `link` (None: their links taken away),
+    /// as an edit of the file (`ras book edit`'s `link`) gives it: the links they meet go.
+    pub(crate) fn link_range(
+        &mut self,
+        si: usize,
+        range: RangeRef,
+        link: Option<Hyperlink>,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        let ws = self
+            .file
+            .sheet_mut(si)
+            .map_err(|_| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
+        match link {
+            Some(mut h) => {
+                h.set_range(range);
+                ws.set_hyperlink(h);
+            }
+            None => {
+                ws.remove_hyperlinks(range);
             }
         }
-        Ok(cells.len() as u32)
+        Ok(())
     }
 }

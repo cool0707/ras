@@ -581,12 +581,9 @@ fn style_json(st: &Style, theme: &umya_spreadsheet::drawing::Theme) -> Json {
     Json::Object(j)
 }
 
-/// What the grid draws of a sheet's drawing: the drawings of the file (those of the sheets
-/// whose objects the program did not change: [`Book::objects_rev`]; the others are drawn as
-/// the workbook's model has them), and what the page shares among its sheets (the ids of SVG
-/// markers, the pictures).
+/// What the grid draws the objects of a sheet with (as the workbook's model has them): what the
+/// page shares among its sheets (the ids of SVG markers, the pictures).
 pub struct Drawing<'a> {
-    pub file: &'a crate::view::Drawings,
     pub ids: &'a std::cell::Cell<usize>,
     pub images: &'a std::cell::RefCell<crate::view::drawing::Images>,
     /// The state of the controls, by sheet name, as the stand-in for Excel has them (the run
@@ -608,30 +605,23 @@ pub(crate) struct Sizes {
 }
 
 impl Sizes {
-    /// The sizes of the sheet `ws`. Column widths are kept as `ColumnWidth` has them
-    /// (characters, without the padding).
-    pub(crate) fn of(ws: &umya_spreadsheet::Worksheet) -> Sizes {
-        let px = super::format::width_px;
-        let fmt = ws.sheet_format_properties();
-        let default_w = if fmt.default_column_width() > 0.0 {
-            px(fmt.default_column_width())
-        } else {
-            72.0
-        };
-        let default_h = if fmt.default_row_height() > 0.0 {
-            (fmt.default_row_height() * 96.0 / 72.0).round()
-        } else {
-            25.0
-        };
+    /// The sizes of the sheet `ws` of a workbook whose default font is `font`.
+    pub(crate) fn of(
+        ws: &umya_spreadsheet::Worksheet,
+        font: umya_spreadsheet::metrics::FontMetrics,
+    ) -> Sizes {
+        let default_w = ws.default_column_px(font);
+        let default_h =
+            umya_spreadsheet::metrics::FontMetrics::height_px(ws.default_row_height(font));
         let mut widths: HashMap<u32, f64> = HashMap::new();
         for c in ws.column_dimensions() {
             widths.insert(
                 c.col_num(),
                 // (Width 0: hidden, as Excel shows it.)
-                if c.hidden() || c.width() <= 0.0 {
+                if c.hidden() || (c.has_width() && c.width() <= 0.0) {
                     0.0
-                } else if c.width() > 0.0 {
-                    px(c.width())
+                } else if c.has_width() {
+                    font.width_px(c.width())
                 } else {
                     default_w
                 },
@@ -783,7 +773,8 @@ impl Sizes {
 impl Book {
     /// The sizes of the columns and rows of the sheet `si` in pixels, as the grid draws them.
     pub(crate) fn sizes(&self, si: usize) -> Option<Sizes> {
-        self.file.sheet(si).ok().map(Sizes::of)
+        let font = self.metrics();
+        self.file.sheet(si).ok().map(|ws| Sizes::of(ws, font))
     }
 
     /// `Range.Left` / `Top` / `Width` / `Height` of the cells of `r` on sheet `si`: where they
@@ -915,11 +906,12 @@ impl Book {
         }
         // (Something to print: the cells used, the objects.)
         let mut printed = info.used_range.is_some();
+        let font = self.metrics();
         let (sizes, grid_lines) = {
             let Ok(ws) = self.file.sheet(si) else {
                 return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
             };
-            (Sizes::of(ws), super::sheet_view::grid_lines(ws))
+            (Sizes::of(ws, font), super::sheet_view::grid_lines(ws))
         };
         // The objects of the drawing; the grid reaches to them.
         let (objects, reads) = match drawing {
@@ -1008,14 +1000,13 @@ impl Book {
         for (i, f) in formats.iter().enumerate() {
             format_index.entry(f.to_string()).or_insert(i);
         }
-        let own_formats = self.own_formats.clone();
         let mut intern_format = |st: &Style| -> usize {
             let mut j = style_json(st, &theme);
             // The number format (and as Japanese Excel shows it, when not the same): what the
             // pane's 表示形式 shows for an empty cell, whose value does not say it.
             let n = super::style_format_code(st);
             if n != "General" {
-                let shown = super::style_shown_code(st, &own_formats);
+                let shown = super::style_shown_code(st);
                 if shown != n {
                     j["sn"] = json!(shown);
                 }
@@ -1097,10 +1088,8 @@ impl Book {
                 .filter(|c| *c.style() != plain)
                 .map(|c| c.col_num())
                 .collect();
-            let own = |c: &umya_spreadsheet::Cell| {
-                *c.style() != plain
-                    || lined_rows.contains(&c.coordinate().row_num())
-                    || lined_cols.contains(&c.coordinate().col_num())
+            let own = |col: u32, row: u32, c: &umya_spreadsheet::Cell| {
+                *c.style() != plain || lined_rows.contains(&row) || lined_cols.contains(&col)
             };
             match &only {
                 Some(list) => {
@@ -1108,7 +1097,9 @@ impl Book {
                     for p in list {
                         let key = (p.row, p.col);
                         if !by_at.contains_key(&key)
-                            && (ws.cell((p.col + 1, p.row + 1)).is_some_and(own)
+                            && (ws
+                                .cell((p.col + 1, p.row + 1))
+                                .is_some_and(|c| own(p.col + 1, p.row + 1, c))
                                 || tables.contains_key(&key)
                                 || cond.contains_key(&key))
                         {
@@ -1117,9 +1108,12 @@ impl Book {
                     }
                 }
                 None => {
-                    for c in ws.cells() {
-                        let p = at_of(c);
-                        if shown.contains(p) && !by_at.contains_key(&(p.row, p.col)) && own(c) {
+                    for (col, row, c) in ws.cells() {
+                        let p = at_of(col, row);
+                        if shown.contains(p)
+                            && !by_at.contains_key(&(p.row, p.col))
+                            && own(col, row, c)
+                        {
                             at.push((p.row, p.col));
                         }
                     }
@@ -1367,7 +1361,7 @@ impl Book {
                     j["onAction"] = json!(true);
                 }
                 if let Some(id) = o.shape_id {
-                    j["shapeId"] = json!(id);
+                    j["shapeId"] = json!(id.0);
                 }
                 if let Some(text) = &o.text {
                     j["text"] = json!(text);
@@ -1660,28 +1654,41 @@ impl Book {
     }
 
     /// The hyperlinks of the sheet's cells: `{ r, c, url, tip }`, or `{ r, c, to, tip }` for a
-    /// place in the workbook (`Sheet2!A1`, a name).
+    /// place in the workbook (`Sheet2!A1`, a name); one for each cell of a link's range (the
+    /// cells the sheet uses, and the first of the range: at most [`LINK_CELLS`] in all).
     fn links(&self, si: usize) -> Vec<Json> {
+        const LINK_CELLS: usize = 100_000;
         let Ok(ws) = self.file.sheet(si) else {
             return Vec::new();
         };
-        let mut out: Vec<Json> = ws
-            .cells()
-            .iter()
-            .filter_map(|c| {
-                let h = c.hyperlink()?;
-                if h.url().is_empty() {
-                    return None;
+        let (cols, rows) = ws.highest_column_and_row();
+        let used = RangeRef::new(
+            CellRef::new(0, 0),
+            CellRef::new(rows.saturating_sub(1), cols.saturating_sub(1)),
+        );
+        let mut out: Vec<Json> = Vec::new();
+        for h in ws.hyperlinks() {
+            if h.url().is_empty() {
+                continue;
+            }
+            let r = h.range();
+            let shown = r.intersection(&used);
+            let rest = shown
+                .iter()
+                .flat_map(|u| u.iter())
+                .filter(|at| *at != r.start);
+            for at in std::iter::once(r.start).chain(rest) {
+                if out.len() >= LINK_CELLS {
+                    break;
                 }
-                let at = at_of(c);
                 let mut j = json!({ "r": at.row, "c": at.col });
                 j[if h.location() { "to" } else { "url" }] = json!(h.url());
                 if !h.tooltip().is_empty() {
                     j["tip"] = json!(ras_ovba::xml::decode_xstring(h.tooltip()));
                 }
-                Some(j)
-            })
-            .collect();
+                out.push(j);
+            }
+        }
         out.sort_by_key(|j| (j["r"].as_u64(), j["c"].as_u64()));
         out
     }
@@ -1748,14 +1755,12 @@ impl Book {
         use crate::view::drawing::{Env, sheet_objects};
         let font = self.default_font();
         // (Read whole before the cells are: they are calculated while the objects are drawn.)
-        let parts = if self.objects_rev(si) > 0 {
+        let parts = {
             let theme = self.file.theme_colors();
             self.file
                 .sheet(si)
                 .map(|ws| crate::view::Parts::of(ws, &theme))
                 .unwrap_or_default()
-        } else {
-            d.file.parts(sheet)
         };
         let me = std::cell::RefCell::new(&mut *self);
         // (The cells the objects were drawn from: a chart, a control linked to a cell.)

@@ -1,54 +1,8 @@
 //! The other workbooks a workbook file links to (`Workbook.LinkSources(xlExcelLinks)` of the
-//! stand-in for Excel, spec §14.10.8): the external links of the file (`xl/externalLinks/`), as
-//! Excel lists them (measured with Excel 2021).
+//! stand-in for Excel, spec §14.10.8): the external links of the file, as the model reads them
+//! (`Workbook::external_links`), listed as Excel lists them (measured with Excel 2021).
 
-use std::io::{Cursor, Read};
-
-use crate::view::xml::{Node, parse};
-use ras_ovba::package;
-
-/// The largest part read.
-const MAX_PART: u64 = 16 << 20;
-
-fn part(zr: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Node> {
-    let f = zr.by_name(name).ok()?;
-    let mut out = Vec::new();
-    f.take(MAX_PART).read_to_end(&mut out).ok()?;
-    parse(&out)
-}
-
-/// The relationships of a part (`xl/_rels/workbook.xml.rels`...): id → target.
-fn relationships(zr: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Vec<(String, String)> {
-    typed_relationships(zr, name)
-        .into_iter()
-        .map(|(id, target, _)| (id, target))
-        .collect()
-}
-
-/// The relationships of a part: id, target and type.
-fn typed_relationships(
-    zr: &mut zip::ZipArchive<Cursor<&[u8]>>,
-    name: &str,
-) -> Vec<(String, String, String)> {
-    part(zr, name)
-        .map(|rels| {
-            rels.children("Relationship")
-                .filter_map(|r| {
-                    Some((
-                        r.attr("Id")?.to_string(),
-                        r.attr("Target")?.to_string(),
-                        r.attr("Type").unwrap_or_default().to_string(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The type of the relationship of a link to a workbook that had never been saved when the link
-/// was made (its target is the workbook's name, `Book2`).
-pub const PATH_MISSING: &str =
-    "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing";
+use std::io::Cursor;
 
 /// `%20` and the like of a URI.
 fn unescape(s: &str) -> String {
@@ -127,10 +81,6 @@ pub fn link_path(target: &str, dir: &str) -> String {
 /// name the links by their place among the workbook's `externalReferences`: `[1]Sheet1!A1`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LinkPart {
-    /// The relationship of the workbook to the part.
-    pub rel_id: String,
-    /// The part (`xl/externalLinks/externalLink1.xml`).
-    pub part: String,
     /// Of a link to a workbook (`externalBook`): the target it names, as written (relative to
     /// the workbook's folder, or a `file:///` URL). None for a link to another program (DDE, OLE).
     pub target: Option<String>,
@@ -168,100 +118,68 @@ impl LinkPart {
     }
 }
 
-/// The value of a cell the part of a link keeps.
-fn cached_value(cell: &Node) -> gridcraft_core::Value {
+/// A link as the model has it (`Workbook::external_links`), with the values it keeps as values
+/// of the engine.
+pub fn link_part(l: &umya_spreadsheet::ExternalLink) -> LinkPart {
     use gridcraft_core::{CellError, Value};
-    let Some(v) = cell.child("v").map(|v| v.text.clone()) else {
-        return Value::Empty;
-    };
-    match cell.attr("t") {
-        Some("str" | "s" | "inlineStr") => Value::text(v),
-        Some("b") => Value::Bool(v == "1" || v.eq_ignore_ascii_case("true")),
-        Some("e") => Value::Error(CellError::parse(&v).unwrap_or(CellError::Ref)),
-        _ => v
-            .trim()
-            .parse::<f64>()
-            .map(Value::number)
-            .unwrap_or(Value::text(v)),
+    use umya_spreadsheet::ExternalValue as V;
+    LinkPart {
+        target: l.target.clone(),
+        absolute: l.absolute.clone(),
+        unsaved: l.unsaved,
+        sheets: l.sheets.clone(),
+        values: l
+            .values
+            .iter()
+            .map(|c| {
+                let v = match &c.value {
+                    V::Number(n) => Value::number(*n),
+                    V::Text(t) => Value::text(t.clone()),
+                    V::Bool(b) => Value::Bool(*b),
+                    V::Error(e) => Value::Error(CellError::parse(e).unwrap_or(CellError::Ref)),
+                };
+                (
+                    c.sheet,
+                    gridcraft_core::CellRef::new(c.row - 1, c.col - 1),
+                    v,
+                )
+            })
+            .collect(),
     }
+}
+
+/// The values a link keeps (`LinkPart::values`) as the model has them.
+pub fn model_values(
+    values: &[(usize, gridcraft_core::CellRef, gridcraft_core::Value)],
+) -> Vec<umya_spreadsheet::ExternalCell> {
+    use gridcraft_core::Value;
+    use umya_spreadsheet::ExternalValue as V;
+    values
+        .iter()
+        .filter_map(|(sheet, at, v)| {
+            let value = match v {
+                Value::Number(n) => V::Number(*n),
+                Value::Bool(b) => V::Bool(*b),
+                Value::Error(e) => V::Error(e.to_string()),
+                Value::Text(s) => V::Text(s.to_string()),
+                _ => return None,
+            };
+            Some(umya_spreadsheet::ExternalCell {
+                sheet: *sheet,
+                col: at.col + 1,
+                row: at.row + 1,
+                value,
+            })
+        })
+        .collect()
 }
 
 /// The external links of the workbook file `data`, in the order of its `externalReferences`
 /// (`[1]` is the first). A link whose part cannot be read is there without a target.
 pub fn link_parts(data: &[u8]) -> Vec<LinkPart> {
-    let Ok(mut zr) = zip::ZipArchive::new(Cursor::new(data)) else {
-        return Vec::new();
-    };
-    let Some(book) = part(&mut zr, "xl/workbook.xml") else {
-        return Vec::new();
-    };
-    let rels = relationships(&mut zr, "xl/_rels/workbook.xml.rels");
-    let ids: Vec<String> = book
-        .child("externalReferences")
-        .map(|x| {
-            x.children("externalReference")
-                .filter_map(|r| r.attr("id").map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut out = Vec::new();
-    for id in ids {
-        let mut link = LinkPart {
-            rel_id: id.clone(),
-            ..LinkPart::default()
-        };
-        if let Some((_, target)) = rels.iter().find(|(i, _)| *i == id) {
-            link.part = package::resolve_target("xl/workbook.xml", target);
-        }
-        let node = part(&mut zr, &link.part);
-        if let Some(book) = node.as_ref().and_then(|n| n.child("externalBook")) {
-            let link_rels = typed_relationships(&mut zr, &package::rels_part_for(&link.part));
-            let target_of = |rid: Option<&str>| {
-                rid.and_then(|rid| link_rels.iter().find(|(i, _, _)| i == rid))
-                    .map(|(_, t, _)| t.clone())
-            };
-            link.target = target_of(book.attr("id"));
-            link.unsaved = book.attr("id").is_some_and(|rid| {
-                link_rels
-                    .iter()
-                    .any(|(i, _, ty)| i == rid && ty.eq_ignore_ascii_case(PATH_MISSING))
-            });
-            // The absolute path Excel 2021 writes beside the link is what it shows: a link
-            // saved as `/folder/…` is on that path's drive (`Z:`), not the workbook's.
-            link.absolute = target_of(
-                book.child("alternateUrls")
-                    .and_then(|a| a.child("absoluteUrl"))
-                    .and_then(|u| u.attr("id")),
-            );
-            link.sheets = book
-                .child("sheetNames")
-                .map(|s| {
-                    s.children("sheetName")
-                        .filter_map(|n| n.attr("val").map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(set) = book.child("sheetDataSet") {
-                for data in set.children("sheetData") {
-                    let Some(si) = data.attr("sheetId").and_then(|s| s.parse::<usize>().ok())
-                    else {
-                        continue;
-                    };
-                    for row in data.children("row") {
-                        for cell in row.children("cell") {
-                            if let Some(at) =
-                                cell.attr("r").and_then(gridcraft_core::CellRef::parse)
-                            {
-                                link.values.push((si, at, cached_value(cell)));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        out.push(link);
-    }
-    out
+    umya_spreadsheet::reader::xlsx::read_reader_without_cells(Cursor::new(data))
+        .map(|book| book.external_links().iter().map(link_part).collect())
+        .unwrap_or_default()
 }
 
 /// The workbooks the workbook file `data` links to, in the order of its external links, as

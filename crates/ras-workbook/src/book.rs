@@ -98,13 +98,14 @@ fn style_format_code(style: &umya_spreadsheet::Style) -> String {
 
 /// The number format of a style as a Japanese Excel shows it: a built-in format as Japanese
 /// Excel has it (`local_builtin`), the others as `local_format` spells them.
-/// `own`: the ids the file's `<numFmts>` defines, which Excel shows as the file has them
-/// (`"$"#,##0.00_);[Red]\("$"#,##0.00\)` for id 8 of a workbook made in the United States).
-fn style_shown_code(style: &umya_spreadsheet::Style, own: &HashSet<u32>) -> String {
+/// A format the file defines in its `<numFmts>`, even under a built-in id, Excel shows as the
+/// file has it (`"$"#,##0.00_);[Red]\("$"#,##0.00\)` for id 8 of a workbook made in the United
+/// States): `NumberingFormat::is_built_in`.
+fn style_shown_code(style: &umya_spreadsheet::Style) -> String {
     if let Some(code) = style
         .number_format()
+        .filter(|f| f.is_built_in())
         .map(|f| f.number_format_id())
-        .filter(|id| !own.contains(id))
         .and_then(local_builtin)
     {
         return code.to_string();
@@ -114,34 +115,6 @@ fn style_shown_code(style: &umya_spreadsheet::Style, own: &HashSet<u32>) -> Stri
         return code;
     }
     local_format(&code).to_string()
-}
-
-/// The ids of the number formats in the `<numFmts>` of the file's `xl/styles.xml` (not those of
-/// the conditional formats' `<dxf>`s).
-fn own_formats(data: &[u8]) -> HashSet<u32> {
-    use std::io::Read;
-    let mut xml = String::new();
-    let read = zip::ZipArchive::new(Cursor::new(data))
-        .ok()
-        .and_then(|mut z| {
-            z.by_name("xl/styles.xml")
-                .ok()
-                .and_then(|mut f| f.read_to_string(&mut xml).ok())
-        });
-    if read.is_none() {
-        return HashSet::new();
-    }
-    let Some(start) = xml.find("<numFmts") else {
-        return HashSet::new();
-    };
-    let end = xml[start..]
-        .find("</numFmts>")
-        .map_or(xml.len(), |e| start + e);
-    xml[start..end]
-        .split("numFmtId=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next()?.parse().ok())
-        .collect()
 }
 
 /// The built-in number formats (a `numFmtId` without a `numFmt` of the file) whose code a
@@ -446,6 +419,9 @@ pub struct Book {
     /// The formulas the references of an edit changed, as they were before, while they are
     /// kept ([`Book::keep_refs`]).
     refs_kept: Option<live::SavedFormulas>,
+    /// The cells the edits of objects wrote (those linked to controls), as they were before,
+    /// while they are kept ([`Book::keep_cells`]).
+    cells_kept: Option<Vec<live::Saved>>,
     /// The cells written to since [`Book::take_changes`] was last asked, when they are listed
     /// ([`Book::track_changes`]).
     touched: Option<Vec<(usize, CellRef)>>,
@@ -468,19 +444,8 @@ pub struct Book {
     /// The sheets (by their id in the model) whose rows `Range.AdvancedFilter` hid in place,
     /// with the rows of the list.
     advanced: HashMap<u64, RangeRef>,
-    /// The built-in number format ids the file defines itself (see `style_shown_code`).
-    own_formats: HashSet<u32>,
     /// The links to other workbooks (`ext_links`).
     links: ext_links::Links,
-    /// Edits of the file (`ras book edit`'s, as JSON without their sheet) made when the workbook
-    /// is saved, for what the stand-in keeps of a sheet (by its id in the model) outside this
-    /// workbook: the charts its program adds and changes (`charts`). (sheet, key, edit), in
-    /// the order they were first given.
-    saved_ops: Vec<(u64, String, serde_json::Value)>,
-    /// The values the edits of the controls ([`Book::edit_objects`]) give the cells they are
-    /// linked to, written on the file when the workbook is saved (`patch`'s `set`): (sheet, edit
-    /// as JSON without its sheet), in the order they were given.
-    deferred: Vec<(u64, serde_json::Value)>,
     /// Counts the edits made of the drawing objects and the controls (what is drawn of them
     /// changed when it did).
     drawn_rev: u64,
@@ -488,10 +453,6 @@ pub struct Book {
     /// its id in the model) other than the values of its controls: the sheets a page draws
     /// the objects of from the model ([`Book::objects_rev`]), the others from their file.
     objects_revs: HashMap<u64, u64>,
-    /// The pictures of the headers and footers of a sheet (by its id in the model): read from
-    /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
-    /// umya-spreadsheet keeps their drawing as it read it.
-    header_pictures: HashMap<u64, Vec<crate::patch::HeaderPicture>>,
     /// The program's `@udf` functions, which the formulas call (`udf`).
     udfs: Option<std::sync::Arc<udf::Udfs>>,
     /// A method of the program is being called ([`Book::method_begins`]): the formulas worked
@@ -516,11 +477,19 @@ impl Book {
     /// A new workbook with one sheet, as `Workbooks.Add` makes.
     pub fn new_book() -> Book {
         let mut file = umya_spreadsheet::new_file();
+        // The Normal font of Excel in Japanese, what the sizes of the cells come from: written
+        // and read again, it is the first font of the workbook (that of the cells without a
+        // font of their own).
+        file.set_default_font("游ゴシック", 11.0);
+        let mut bytes = Vec::new();
+        if umya_spreadsheet::writer::xlsx::write_writer(&file, &mut bytes).is_ok()
+            && let Ok(read) =
+                umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(&bytes))
+        {
+            file = read;
+        }
         if let Ok(ws) = file.sheet_mut(0) {
             ws.set_code_name("Sheet1");
-            // Excel's rows (umya-spreadsheet's new file has 13.5).
-            ws.sheet_format_properties_mut()
-                .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
         }
         Book::from_file(file, true)
     }
@@ -536,11 +505,6 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, true);
-        if let Ok(d) = std::fs::read(path) {
-            book.own_formats = own_formats(&d);
-            book.links = ext_links::Links::read(&d);
-            book.read_header_pictures(&d);
-        }
         if let Some(dir) = std::path::absolute(path)
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
@@ -567,11 +531,6 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, false);
-        if let Ok(d) = std::fs::read(path) {
-            book.own_formats = own_formats(&d);
-            book.links = ext_links::Links::read(&d);
-            book.read_header_pictures(&d);
-        }
         if let Some(dir) = std::path::absolute(path)
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
@@ -589,11 +548,7 @@ impl Book {
                 "Cannot open the workbook ({e})"
             )
         })?;
-        let mut book = Book::from_file(file, volatile);
-        book.own_formats = own_formats(data);
-        book.links = ext_links::Links::read(data);
-        book.read_header_pictures(data);
-        Ok(book)
+        Ok(Book::from_file(file, volatile))
     }
 
     fn from_file(mut file: umya_spreadsheet::Workbook, volatile: bool) -> Book {
@@ -607,18 +562,6 @@ impl Book {
         {
             for (i, ws) in file.sheet_collection_mut().iter_mut().enumerate() {
                 ws.set_code_name(format!("Sheet{}", i + 1));
-            }
-        }
-        // Column widths are kept as `ColumnWidth` has them (see `widths_for_file`).
-        for ws in file.sheet_collection_mut() {
-            let default = ws.sheet_format_properties().default_column_width();
-            if default > 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_column_width(format::width_from_file(default));
-            }
-            for c in ws.column_dimensions_mut() {
-                let w = format::width_from_file(c.width());
-                c.set_width(w);
             }
         }
         let date_system = if date1904 {
@@ -644,6 +587,7 @@ impl Book {
         // what the arrays filled is taken out of the cells (`spreadsheet_calc::load`).
         let mut shapes = gm::Shapes::default();
         let fresh = spreadsheet_calc::load(&mut file, &mut shapes, &SUPPORTS, FUNCTIONS);
+        let links = ext_links::Links::of(&file);
         let mut book = Book {
             file,
             shapes,
@@ -654,6 +598,7 @@ impl Book {
             rebuild: false,
             rebuild_quiet: false,
             refs_kept: None,
+            cells_kept: None,
             touched: None,
             marked: Vec::new(),
             marked_looks: 0,
@@ -663,13 +608,9 @@ impl Book {
             formats: HashMap::new(),
             graph_built: false,
             advanced: HashMap::new(),
-            own_formats: HashSet::new(),
-            links: ext_links::Links::default(),
-            saved_ops: Vec::new(),
-            deferred: Vec::new(),
+            links,
             drawn_rev: 0,
             objects_revs: HashMap::new(),
-            header_pictures: HashMap::new(),
             udfs,
             in_method: false,
             side_now: None,
@@ -837,11 +778,6 @@ impl Book {
 
     // ---- sheets
 
-    /// The theme of the workbook (its colors).
-    pub(crate) fn theme(&self) -> &umya_spreadsheet::drawing::Theme {
-        self.file.theme()
-    }
-
     pub fn sheet_count(&self) -> usize {
         self.sheets.len()
     }
@@ -860,6 +796,22 @@ impl Book {
 
     pub fn sheet_name(&self, si: usize) -> Option<&str> {
         self.file.sheet(si).ok().map(|ws| ws.name())
+    }
+
+    /// The workbook as the model has it.
+    pub(crate) fn workbook(&self) -> &umya_spreadsheet::Workbook {
+        &self.file
+    }
+
+    /// The drawing of sheet `si` (what the formulas do not read).
+    pub(crate) fn drawing_mut(
+        &mut self,
+        si: usize,
+    ) -> Option<&mut umya_spreadsheet::structs::drawing::spreadsheet::WorksheetDrawing> {
+        self.file
+            .sheet_mut(si)
+            .ok()
+            .map(umya_spreadsheet::Worksheet::worksheet_drawing_mut)
     }
 
     pub fn sheet_index(&self, name: &str) -> Option<usize> {
@@ -928,8 +880,28 @@ impl Book {
             )
             .into());
         }
+        let hidden = !matches!(state, S::Visible);
         if let Ok(ws) = self.file.sheet_mut(si) {
             ws.set_state(state);
+        }
+        if hidden {
+            // The active sheet (and the first tab shown) when it was this one: the next visible
+            // sheet, else the last before it.
+            let others: Vec<usize> = (0..self.sheet_count())
+                .filter(|i| *i != si && self.visible(*i) == -1)
+                .collect();
+            let next = others
+                .iter()
+                .copied()
+                .find(|i| *i > si)
+                .unwrap_or(others[others.len() - 1]) as u32;
+            let view = self.file.workbook_view_mut();
+            if view.active_tab() as usize == si {
+                view.set_active_tab(next);
+            }
+            if view.first_sheet() as usize == si && si > 0 {
+                view.set_first_sheet(next);
+            }
         }
         Ok(())
     }
@@ -1006,7 +978,7 @@ impl Book {
             .iter()
             .map(|ws| ws.sheet_format_properties().default_row_height())
             .find(|h| *h > 0.0)
-            .unwrap_or(format::DEFAULT_ROW_HEIGHT);
+            .unwrap_or(self.metrics().row_height);
         let ws = self.file.new_sheet(name.clone()).map_err(|e| {
             ras_i18n::trf!(
                 "シートを追加できません（{e}）",
@@ -1183,7 +1155,7 @@ impl Book {
             sheets[to..=from].rotate_right(1);
             self.sheets[to..=from].rotate_right(1);
         }
-        self.renumber_sheet_names(|i| {
+        let new_of = |i: usize| {
             if i == from {
                 to
             } else if from < to && i > from && i <= to {
@@ -1193,7 +1165,13 @@ impl Book {
             } else {
                 i
             }
-        });
+        };
+        self.renumber_sheet_names(new_of);
+        // The active sheet and the first tab shown move with their sheets.
+        let view = self.file.workbook_view_mut();
+        let (active, first) = (view.active_tab() as usize, view.first_sheet() as usize);
+        view.set_active_tab(new_of(active) as u32);
+        view.set_first_sheet(new_of(first) as u32);
         self.names = Names::default();
         self.rebuild_all();
         Ok(())
@@ -1223,6 +1201,13 @@ impl Book {
                 })
                 .collect();
             for (at, formula) in changes {
+                // (As it was, for who keeps them: [`Book::keep_refs`].)
+                if self.refs_kept.is_some()
+                    && let Some(old) = self.formula_at(si, at)
+                    && let Some(kept) = &mut self.refs_kept
+                {
+                    kept.cells.push((si, at, Some(old)));
+                }
                 self.set_parsed(si, at, Arc::new(formula));
             }
         }
@@ -1254,13 +1239,17 @@ impl Book {
             .filter_map(|n| n.scope)
             .collect();
         let host = scope.and_then(|s| self.sheet_name(s)).map(str::to_string);
-        let mut names = self.defined();
-        for n in &mut names {
-            if n.scope == scope && same(&n.name, old) {
-                n.name = new.to_string();
+        // (Renamed where it is: it keeps its comment and the rest.)
+        let sheets = self.file.sheet_count();
+        for d in self.file.defined_names_mut() {
+            let at = d
+                .has_local_sheet_id()
+                .then(|| d.local_sheet_id() as usize)
+                .filter(|s| *s < sheets);
+            if at == scope && same(d.name(), old) {
+                d.set_name(new);
             }
         }
-        self.set_defined(names);
         self.rewrite_formulas_in(|at, e| {
             let bare = match scope {
                 Some(s) => at == Some(s),
@@ -1286,6 +1275,36 @@ impl Book {
         self.defined()
             .iter()
             .map(|n| (n.name.clone(), n.scope, n.formula.clone()))
+            .collect()
+    }
+
+    /// The names as the grid lists them ("名前の管理", the name box; Excel's own, `_xlnm.` and
+    /// the like, and the hidden ones left out): `{ name, sheet (of a sheet's own), ref (without
+    /// `=`), comment }`, in the workbook's order.
+    pub fn names_listed(&self) -> Vec<serde_json::Value> {
+        let sheets = self.file.sheet_count();
+        self.file
+            .defined_names()
+            .iter()
+            .filter(|d| {
+                let n = d.name();
+                !n.starts_with("_xlnm.") && !n.starts_with("_Filter") && !d.hidden()
+            })
+            .map(|d| {
+                let refers = gridcraft_xlsx_formulas::fmla::from_file(d.text());
+                let mut j =
+                    serde_json::json!({ "name": d.name(), "ref": refers.trim_start_matches('=') });
+                if d.has_local_sheet_id()
+                    && (d.local_sheet_id() as usize) < sheets
+                    && let Some(s) = self.sheet_name(d.local_sheet_id() as usize)
+                {
+                    j["sheet"] = serde_json::json!(s);
+                }
+                if let Some(c) = d.comment().filter(|c| !c.is_empty()) {
+                    j["comment"] = serde_json::json!(ras_ovba::xml::decode_xstring(c));
+                }
+                j
+            })
             .collect()
     }
 
@@ -1326,7 +1345,8 @@ impl Book {
             };
             areas.push(r);
         }
-        let sheet = self.sheet_name(si).unwrap_or_default().replace('\'', "''");
+        // (Quoted only when it has to be, as Excel writes it.)
+        let sheet = gridcraft_core::quote_sheet(self.sheet_name(si).unwrap_or_default());
         let local = |d: &umya_spreadsheet::DefinedName| {
             d.name().eq_ignore_ascii_case(PRINT_AREA)
                 && d.has_local_sheet_id()
@@ -1341,7 +1361,7 @@ impl Book {
         d.set_text(
             areas
                 .iter()
-                .map(|r| format!("'{sheet}'!{}", absolute_a1(r)))
+                .map(|r| format!("{sheet}!{}", absolute_a1(r)))
                 .collect::<Vec<_>>()
                 .join(","),
         );
@@ -1380,6 +1400,206 @@ impl Book {
         self.set_defined(names);
         self.names = Names::default();
         self.rebuild_all();
+    }
+
+    /// Where the name `name` of the sheet `scope` (None: of the workbook) is among the names of
+    /// the file, Excel's own included (case ignored).
+    pub(crate) fn name_index(&self, name: &str, scope: Option<usize>) -> Option<usize> {
+        let name = name.to_lowercase();
+        self.file.defined_names().iter().position(|d| {
+            d.has_local_sheet_id().then(|| d.local_sheet_id() as usize) == scope
+                && d.name().to_lowercase() == name
+        })
+    }
+
+    /// The sheet of the `i`-th name of the file (None: of the workbook).
+    pub(crate) fn name_scope(&self, i: usize) -> Option<usize> {
+        let d = self.file.defined_names().get(i)?;
+        d.has_local_sheet_id().then(|| d.local_sheet_id() as usize)
+    }
+
+    /// The `i`-th name of the file (`at`; None: a new one, of the sheet `scope`) made `name`,
+    /// referring to `text` (as the file writes it, without `=`), with the comment `comment`
+    /// ("" for none): what it has besides (hidden, a function...) stays.
+    pub(crate) fn put_name(
+        &mut self,
+        at: Option<usize>,
+        name: &str,
+        scope: Option<usize>,
+        text: &str,
+        comment: &str,
+    ) {
+        let names = self.file.defined_names_mut();
+        let d = match at.filter(|i| *i < names.len()) {
+            Some(i) => &mut names[i],
+            None => {
+                let mut d = umya_spreadsheet::DefinedName::default();
+                if let Some(s) = scope {
+                    d.set_local_sheet_id(s as u32);
+                }
+                names.push(d);
+                names.last_mut().expect("pushed")
+            }
+        };
+        d.set_name(name);
+        d.set_text(text);
+        d.set_comment((!comment.is_empty()).then_some(comment));
+        self.names = Names::default();
+        // (Every formula is calculated again; the cells whose values change are listed.)
+        self.rebuild_values();
+    }
+
+    /// The `i`-th name of the file taken out.
+    pub(crate) fn remove_name_at(&mut self, i: usize) {
+        let names = self.file.defined_names_mut();
+        if i < names.len() {
+            names.remove(i);
+        }
+        self.names = Names::default();
+        self.rebuild_values();
+    }
+
+    /// The names of the file (Excel's own too), lowercase.
+    pub(crate) fn all_defined_names(&self) -> HashSet<String> {
+        self.file
+            .defined_names()
+            .iter()
+            .map(|d| d.name().to_lowercase())
+            .collect()
+    }
+
+    /// Makes the sheet's own name `name` (`_xlnm._FilterDatabase`, `_xlnm.Criteria`,
+    /// `_xlnm.Extract`) refer to the areas `to` of a sheet, or takes it away (None). `hidden`: a
+    /// new one is hidden (as Excel hides `_FilterDatabase`).
+    pub(crate) fn put_own_name(
+        &mut self,
+        si: usize,
+        name: &str,
+        to: Option<(usize, Vec<RangeRef>)>,
+        hidden: bool,
+    ) {
+        let text = to.map(|(on, areas)| {
+            let sheet = gridcraft_core::quote_sheet(self.sheet_name(on).unwrap_or_default());
+            areas
+                .iter()
+                .map(|r| {
+                    let a = |c: CellRef| {
+                        format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1)
+                    };
+                    if r.is_single() {
+                        format!("{sheet}!{}", a(r.start))
+                    } else {
+                        format!("{sheet}!{}:{}", a(r.start), a(r.end))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        });
+        let at = self.name_index(name, Some(si));
+        let names = self.file.defined_names_mut();
+        match (at, text) {
+            (None, None) => return,
+            (Some(i), None) => {
+                names.remove(i);
+            }
+            (Some(i), Some(text)) => {
+                if names[i].text() == text {
+                    return;
+                }
+                names[i].set_text(text);
+            }
+            (None, Some(text)) => {
+                let mut d = umya_spreadsheet::DefinedName::default();
+                d.set_name(name);
+                d.set_local_sheet_id(si as u32);
+                if hidden {
+                    d.set_hidden(true);
+                }
+                d.set_text(text);
+                names.push(d);
+            }
+        }
+        self.names = Names::default();
+        self.rebuild_values();
+    }
+
+    /// The cell style ハイパーリンク, added to the workbook's styles when it has none: its
+    /// number among the styles' formats.
+    pub(crate) fn hyperlink_style(&mut self) -> u32 {
+        self.file.hyperlink_style()
+    }
+
+    /// What the sheet's own name `name` refers to, as the file writes it.
+    pub(crate) fn own_name(&self, si: usize, name: &str) -> Option<&str> {
+        self.name_index(name, Some(si))
+            .map(|i| self.file.defined_names()[i].text())
+    }
+
+    /// The list an advanced filter filters in place on sheet `si` (the sheet in filter mode,
+    /// its `_FilterDatabase` without an AutoFilter), for "クリア".
+    pub(crate) fn advanced_list(&self, si: usize) -> Option<RangeRef> {
+        let ws = self.file.sheet(si).ok()?;
+        if !ws.filter_mode() || ws.auto_filter().is_some() {
+            return None;
+        }
+        let text = self.own_name(si, FILTER_DATABASE)?;
+        let area = text.rsplit_once('!').map_or(text, |(_, r)| r);
+        RangeRef::parse(&area.replace('$', ""))
+    }
+
+    /// Puts sheet `si` in filter mode (`sheetPr filterMode`) or takes it out.
+    pub(crate) fn set_filter_mode(&mut self, si: usize, on: bool) {
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            ws.set_filter_mode(on);
+        }
+    }
+
+    /// The table of sheet `si` named `name` (case ignored) changed by `edit`; the formulas are
+    /// worked out again (they may use its range). None when there is no such table.
+    pub(crate) fn edit_table<T>(
+        &mut self,
+        si: usize,
+        name: &str,
+        edit: impl FnOnce(&mut umya_spreadsheet::Table) -> T,
+    ) -> Result<Option<T>> {
+        self.check_sheet(si)?;
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        let Some(t) = ws.tables_mut().iter_mut().find(|t| {
+            let shown = if t.display_name().is_empty() {
+                t.name()
+            } else {
+                t.display_name()
+            };
+            shown.eq_ignore_ascii_case(name)
+        }) else {
+            return Ok(None);
+        };
+        let out = edit(t);
+        self.names = Names::default();
+        self.rebuild_values();
+        Ok(Some(out))
+    }
+
+    /// Puts the table `table` on sheet `si` (its cells as they are): the formulas are worked out
+    /// again (they may name it).
+    pub(crate) fn add_table(&mut self, si: usize, table: umya_spreadsheet::Table) -> Result<()> {
+        self.check_sheet(si)?;
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        ws.add_table(table);
+        self.names = Names::default();
+        self.rebuild_values();
+        Ok(())
+    }
+
+    /// The names of the tables of the workbook (`name` and `displayName`, lowercase).
+    pub(crate) fn all_table_names(&self) -> HashSet<String> {
+        self.file
+            .sheet_collection()
+            .iter()
+            .flat_map(|ws| ws.tables())
+            .flat_map(|t| [t.name().to_lowercase(), t.display_name().to_lowercase()])
+            .filter(|n| !n.is_empty())
+            .collect()
     }
 
     /// The range a reference or a name refers to, as `Range("...")` reads it on sheet `si`:
@@ -1437,8 +1657,8 @@ impl Book {
             return "General".into();
         };
         match ws.cell(coord(at)) {
-            Some(c) => style_shown_code(c.style(), &self.own_formats),
-            None => style_shown_code(&self.style_at(si, at), &self.own_formats),
+            Some(c) => style_shown_code(c.style()),
+            None => style_shown_code(&self.style_at(si, at)),
         }
     }
 
@@ -1958,8 +2178,8 @@ impl Book {
         }
         // Formatted cells count too, as in Excel.
         if let Ok(ws) = self.file.sheet(si) {
-            for c in ws.cells() {
-                let at = at_of(c);
+            for (col, row, _) in ws.cells() {
+                let at = at_of(col, row);
                 r = Some(r.map_or(RangeRef::cell(at), |x| x.union(&RangeRef::cell(at))));
             }
         }
@@ -2239,85 +2459,27 @@ impl Book {
         } else {
             path.to_path_buf()
         };
-        // (The edits of the objects are made on the drawings as the columns and rows are sized
-        // in the model.)
-        let ops = self.ops_for_file()?;
-        let kept = self.widths_for_file();
+        self.put_links();
         let mut buf = Vec::new();
-        let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
-        self.widths_back(kept);
-        written.map_err(|e| {
+        umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf).map_err(|e| {
             ras_i18n::trf!(
                 "{} に保存できません（{e}）",
                 "Cannot save to {} ({e})",
                 path.display()
             )
         })?;
-        let buf = Self::write_saved_ops(self.write_links(&buf)?, &ops)?;
         Ok((path, buf))
-    }
-
-    /// Makes the column widths what the file has, and returns what they were (`widths_back`).
-    /// A width of the file is the `ColumnWidth` of Excel and the padding of a cell, and
-    /// A column the program touched without giving it a width has the width of a new column
-    /// (8.38): written as it is, Excel would show it narrower than the others (7.75), and a
-    /// `ColumnWidth` of 20 as 19.38.
-    fn widths_for_file(&mut self) -> Vec<(f64, Vec<umya_spreadsheet::structs::Column>)> {
-        let mut kept = Vec::new();
-        for ws in self.file.sheet_collection_mut() {
-            let default = ws.sheet_format_properties().default_column_width();
-            let columns: Vec<umya_spreadsheet::structs::Column> =
-                ws.column_dimensions().into_iter().cloned().collect();
-            kept.push((default, columns.clone()));
-            // Without a default height of its own, umya-spreadsheet writes 14.25: the height
-            // the sheet is shown with (and Excel too, which ignores that) is the Normal font's.
-            if ws.sheet_format_properties().default_row_height() <= 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
-            }
-            if default > 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_column_width(format::width_to_file(default));
-            }
-            let untouched = |c: &umya_spreadsheet::structs::Column| {
-                default <= 0.0
-                    && c.width() == format::DEFAULT_COLUMN_WIDTH
-                    && !c.hidden()
-                    && !c.best_fit()
-                    && c.outline_level() == 0
-                    && !c.collapsed()
-                    && *c.style() == umya_spreadsheet::Style::default()
-            };
-            ws.set_column_dimensions(columns.into_iter().filter(|c| !untouched(c)).map(|mut c| {
-                let w = format::width_to_file(c.width());
-                c.set_width(w);
-                c
-            }));
-        }
-        kept
-    }
-
-    fn widths_back(&mut self, kept: Vec<(f64, Vec<umya_spreadsheet::structs::Column>)>) {
-        for (ws, (default, columns)) in self.file.sheet_collection_mut().iter_mut().zip(kept) {
-            if default > 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_column_width(default);
-            }
-            ws.set_column_dimensions(columns);
-        }
     }
 
     /// The bytes of the file as `save` would write them.
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         self.flush();
         self.store();
-        let ops = self.ops_for_file()?;
+        self.put_links();
         let mut buf = Vec::new();
-        let kept = self.widths_for_file();
-        let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
-        self.widths_back(kept);
-        written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        Self::write_saved_ops(self.write_links(&buf)?, &ops)
+        umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf)
+            .map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
+        Ok(buf)
     }
 
     /// Makes the formulas of the file what is saved (`spreadsheet_calc::save_formulas`): their
@@ -2526,19 +2688,18 @@ mod fit;
 mod grid;
 pub use fit::text_box_size;
 mod format;
-pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 pub mod live;
-mod meta;
 mod notes;
 mod outline;
 mod pages;
 pub use pages::{BreakMove, font_digit, set_font_digits};
 mod paste;
 mod print;
+mod project;
 pub mod rich;
-mod rules;
+pub(crate) mod rules;
 pub mod search;
 mod sheet_view;
 pub mod snapshot;
@@ -2552,7 +2713,6 @@ pub mod view;
 mod window;
 
 pub use columns::{FieldFormat, TextColumns};
-pub(crate) use edit::moved;
 pub use ext_links::LinkTo;
 pub use gridcraft_model::FilterCriterion;
 pub use inspect::{
@@ -2619,6 +2779,10 @@ fn has_date_part(code: &str) -> bool {
 
 /// The name Excel keeps the print area of a sheet in.
 const PRINT_AREA: &str = "_xlnm.Print_Area";
+
+/// The name Excel keeps the list of a sheet's filter in (its AutoFilter's, or the list an
+/// advanced filter filters in place).
+pub(crate) const FILTER_DATABASE: &str = "_xlnm._FilterDatabase";
 
 /// `$A$1:$B$2`, `$A$1`, `$1:$3`, `$A:$C`.
 fn absolute_a1(r: &RangeRef) -> String {

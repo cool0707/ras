@@ -196,19 +196,16 @@ impl Book {
         let Ok(ws) = self.file.sheet(si) else {
             return Vec::new();
         };
-        ws.cell_collection()
-            .iter_collection()
-            .filter_map(|c| Some((at_of(c), parsed_arc(c)?)))
+        ws.cells()
+            .filter_map(|(col, row, c)| Some((at_of(col, row), parsed_arc(c)?)))
             .collect()
     }
 
     /// Whether the engine calculates a formula on the sheet.
     pub(super) fn any_formula(&self, si: usize) -> bool {
-        self.file.sheet(si).is_ok_and(|ws| {
-            ws.cell_collection()
-                .iter_collection()
-                .any(|c| parsed(c).is_some())
-        })
+        self.file
+            .sheet(si)
+            .is_ok_and(|ws| ws.cells().any(|(_, _, c)| parsed(c).is_some()))
     }
 
     /// The smallest range that holds the stored cells of the sheet.
@@ -267,12 +264,12 @@ impl Book {
     /// shapes again.
     pub(super) fn share_again(&mut self) {
         for ws in self.file.sheet_collection_mut() {
-            for c in ws.cells_mut() {
+            for (col, row, c) in ws.cells_mut() {
                 let Some(mut f) = parsed_arc(c).filter(|f| f.shift.is_none() && f.expr.is_some())
                 else {
                     continue;
                 };
-                share(&mut self.shapes, &mut f, at_of(c));
+                share(&mut self.shapes, &mut f, at_of(col, row));
                 if !f.shift.is_none()
                     && let Some(formula) = c.cell_value_mut().formula_obj_mut()
                 {

@@ -1,29 +1,14 @@
 //! Charts put on a sheet (挿入 > グラフ) and changed (グラフの種類の変更, データの選択, the title,
-//! the legend): the chart's part written as Excel 2021 writes the charts its ribbon inserts
-//! (`Shapes.AddChart2`), with the values of its series' cells as they are now.
-//!
-//! A chart is kept here as what `ras book edit`, the grid and the stand-in say of one
-//! (spreadsheet-core's `ChartSpec`, which writes and reads the part): its kind (no stock,
-//! surface or combined charts), its series (the cells of their names, categories and values)
-//! and whether it has a title and a legend. A chart that is changed is written again from that: what else Excel was told about it (colors,
-//! fonts, axis options) goes back to what a new chart has.
-
-use std::collections::HashSet;
+//! the legend): what an edit says of one ([`ChartEdit`]), and the chart as `ras book edit`, the
+//! grid and the stand-in tell it (spreadsheet-core's `ChartSpec`, which writes and reads the
+//! part, as Excel 2021 writes the charts its ribbon inserts): its kind (no stock, surface or
+//! combined charts), its series (the cells of their names, categories and values) and whether it
+//! has a title and a legend.
 
 use serde_json::{Value as Json, json};
 
-use super::drawing;
-use super::insert::{Sheet, relative};
-use super::scan::{self, El};
-use super::{Place, Result};
+use super::{ObjectId, Place, Result};
 use crate::book::Book;
-
-const CHART_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
-const C_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-
-/// The size of a new chart (px): 12.7 cm × 7.62 cm, as Excel makes one.
-pub(crate) const CHART_SIZE: (f64, f64) = (480.0, 288.0);
 
 pub use umya_spreadsheet::drawingml::chart_spec::{
     Categories, ChartKind, ChartSeries, ChartSpec as Chart, ChartTitle, SeriesName,
@@ -40,7 +25,7 @@ pub struct ChartEdit {
     pub name: Option<String>,
     /// The number of a new chart in the drawing (its `cNvPr`'s id), when no object has it yet:
     /// the stand-in's, whose names of the charts go by it.
-    pub id: Option<u32>,
+    pub id: Option<ObjectId>,
     pub kind: Option<ChartKind>,
     /// The cells of its data (on a sheet; None: the sheet of the chart), read as Excel reads the
     /// source of a chart: their first row and column as names and categories.
@@ -191,7 +176,8 @@ impl ChartEdit {
                 .get("id")
                 .and_then(Json::as_u64)
                 .map(|i| i as u32)
-                .filter(|i| *i >= 2),
+                .filter(|i| *i >= 2)
+                .map(ObjectId),
             kind,
             source,
             by_rows,
@@ -255,175 +241,7 @@ pub(crate) fn chart_lang(japanese: bool) -> &'static str {
     if japanese { "ja-JP" } else { "en-US" }
 }
 
-fn find<'a, 'd>(el: &'a El<'d>, name: &str) -> Option<&'a El<'d>> {
-    el.children.iter().find_map(|c| {
-        if c.local() == name {
-            Some(c)
-        } else {
-            find(c, name)
-        }
-    })
-}
-
 // ---------------------------------------------------------------------------- the file
-
-/// The charts of the sheet's drawing: (the name of the chart's frame, the name VBA has for
-/// it, its chart part).
-fn charts_of(s: &mut Sheet, d: &drawing::Drawing) -> Result<Vec<(String, String, String)>> {
-    let rels = s.rels_of(&d.part)?;
-    let Some(root) = scan::tree(&d.doc, &[]) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for anchor in drawing::units(&root).into_iter().flat_map(|u| u.anchors) {
-        let Some(frame) = drawing::object_of(anchor).filter(|o| o.local() == "graphicFrame") else {
-            continue;
-        };
-        let Some(rid) =
-            find(frame, "chart").and_then(|c| super::insert::prefixed_attr(&d.doc, c, "id"))
-        else {
-            continue;
-        };
-        if let (Some(name), Some(rel)) = (
-            drawing::name_of(&d.doc, anchor),
-            rels.iter().find(|r| r.0 == rid),
-        ) {
-            let id = drawing::id_of(&d.doc, anchor).unwrap_or(0);
-            let vba = crate::view::default_names::vba_name("graphicFrame", "", false, id, &name);
-            out.push((name, vba, rel.2.clone()));
-        }
-    }
-    Ok(out)
-}
-
-/// The file with a chart put on the sheet `sheet`, or one of its charts changed, as `edit`
-/// says.
-pub(super) fn chart(bytes: &[u8], sheet: &str, edit: &ChartEdit) -> Result<Vec<u8>> {
-    let mut book = Book::open_bytes(bytes)?;
-    chart_on(bytes, sheet, edit, &mut book)
-}
-
-/// [`chart`], with `book` the workbook of the file `bytes` (kept open: the cells of the
-/// chart's data are read of it, with what was typed into them since).
-pub(super) fn chart_on(
-    bytes: &[u8],
-    sheet: &str,
-    edit: &ChartEdit,
-    book: &mut Book,
-) -> Result<Vec<u8>> {
-    let japanese = super::editing_japanese_book();
-    let si = book
-        .find_sheet(sheet)
-        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
-    let mut s = Sheet::open(bytes, sheet)?;
-    // The chart as it is (one changed), with what the edit says.
-    let existing = match &edit.chart {
-        None => None,
-        Some(name) => {
-            let d = drawing::drawing_of(&mut s, false)?;
-            // (By its name, else by the name VBA has for it, `Chart 1`.)
-            let found = match &d {
-                Some(d) => {
-                    let all = charts_of(&mut s, d)?;
-                    all.iter()
-                        .find(|c| c.0 == *name)
-                        .or_else(|| all.iter().find(|c| c.1.eq_ignore_ascii_case(name)))
-                        .cloned()
-                }
-                None => None,
-            };
-            let (found_name, _, part) = found.ok_or_else(|| {
-                ras_i18n::trf!(
-                    "シート `{sheet}` にグラフ `{name}` はありません",
-                    "The sheet `{sheet}` has no chart `{name}`"
-                )
-            })?;
-            let doc = s
-                .text(&part)?
-                .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
-            let model = Chart::read(&doc).ok_or_else(|| {
-                ras_i18n::trf!(
-                    "グラフ `{name}` は、ここでは変更できない種類です（複合グラフ・株価・等高線など。Excel で変更してください）",
-                    "The chart `{name}` is of a kind that cannot be changed here (combined, stock, surface charts and so on; change it in Excel)"
-                )
-            })?;
-            Some((part, model, found_name))
-        }
-    };
-    let doc = chart_doc(
-        book,
-        si,
-        existing.as_ref().map(|(_, m, _)| m),
-        edit,
-        japanese,
-    )?;
-    if let Some((part, _, name)) = existing {
-        s.put(&part, doc);
-        let bytes = s.finish(None)?;
-        return match &edit.place {
-            Some(place) => {
-                let change = super::ObjectChange {
-                    place: Some(place.clone()),
-                    ..Default::default()
-                };
-                drawing::object(&bytes, sheet, &name, &change)
-            }
-            None => Ok(bytes),
-        };
-    }
-    // A new chart: its part, and its frame in the sheet's drawing.
-    let sizes = drawing::sizes_of(bytes, sheet)?;
-    let place = edit.place.clone().unwrap_or(Place::At {
-        at: gridcraft_core::CellRef::new(0, 0),
-        dx: 0.0,
-        dy: 0.0,
-        width: None,
-        height: None,
-    });
-    let (x0, y0, x1, y1) = drawing::box_of(&sizes, &place, CHART_SIZE);
-    let d = drawing::drawing_of(&mut s, true)?.ok_or(ras_i18n::tr!(
-        "描画のパートを作れません",
-        "Cannot create the drawing part"
-    ))?;
-    if let Some(name) = &edit.name {
-        let taken: HashSet<String> = scan::tree(&d.doc, &[])
-            .map(|root| {
-                drawing::units(&root)
-                    .into_iter()
-                    .flat_map(|u| u.anchors)
-                    .filter_map(|a| drawing::name_of(&d.doc, a))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if name.trim().is_empty() || taken.contains(name) {
-            return Err(ras_i18n::trf!(
-                "名前 `{name}` は、シートのほかのオブジェクトが使っています",
-                "The name `{name}` is used by another object of the sheet"
-            ));
-        }
-    }
-    let part = s.free("xl/charts/chart", ".xml");
-    s.put(&part, doc);
-    s.content_type(Some(&part), None, CHART_TYPE)?;
-    let rid = s.add_rel_of(&d.part, "chart", &relative(&d.part, &part), false)?;
-    let own_id = edit.id.filter(|i| !drawing::has_id(&d.doc, *i));
-    let drawing_doc = drawing::append(&d.doc, |x, a_decl, id| {
-        let id = own_id.unwrap_or(id);
-        let name = match &edit.name {
-            Some(name) => name.clone(),
-            // (As Excel names it in the language it is shown in.)
-            None => format!("{} {}", ras_i18n::tr!("グラフ", "Chart"), id - 1),
-        };
-        format!(
-            "<{x}twoCellAnchor{a_decl}>{}{}<{x}graphicFrame macro=\"\"><{x}nvGraphicFramePr><{x}cNvPr id=\"{id}\" name=\"{}\"/><{x}cNvGraphicFramePr/></{x}nvGraphicFramePr><{x}xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></{x}xfrm><a:graphic><a:graphicData uri=\"{C_NS}\"><c:chart xmlns:c=\"{C_NS}\" xmlns:r=\"{R_NS}\" r:id=\"{rid}\"/></a:graphicData></a:graphic></{x}graphicFrame><{x}clientData/></{x}twoCellAnchor>",
-            drawing::marker_xml(x, "from", &sizes, x0, y0),
-            drawing::marker_xml(x, "to", &sizes, x1, y1),
-            scan::escape(&name)
-        )
-    })?;
-    s.put(&d.part, drawing_doc);
-    s.finish(d.sheet_doc)
-}
 
 /// The part of a chart (its XML) as `edit` makes it: of the chart `existing` changed, or a new
 /// one, on the sheet `si` of `book` (the cells of its data are read of it).

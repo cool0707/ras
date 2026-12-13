@@ -15,7 +15,7 @@ use umya_spreadsheet::drawingml::chart::{AutoColors, DataSource, paint};
 use umya_spreadsheet::drawingml::package::Package;
 
 use super::drawing::{Env, Parts};
-use super::xml::Node;
+use super::xml::Element;
 
 /// A cell as a chart reads it: its number (None for text and empty cells), what it shows, its
 /// number format.
@@ -24,7 +24,7 @@ pub use umya_spreadsheet::drawingml::chart_spec::ChartPoint as Point;
 /// The points of c:cat, c:val, c:xVal, c:yVal, c:bubbleSize or c:tx: from the cells they refer
 /// to (down a column or along a row; of an area more than one cell wide and tall, the innermost
 /// level of categories, its last column or row), else from the cache.
-fn source(n: &Node, env: &Env) -> Vec<Point> {
+fn source(n: Element<'_>, env: &Env) -> Vec<Point> {
     let Some(src) = DataSource::read(n) else {
         return Vec::new();
     };
@@ -70,12 +70,12 @@ fn source(n: &Node, env: &Env) -> Vec<Point> {
 }
 
 /// The text of a title or a series name (c:tx: rich text, a value or a cell).
-fn text_of(tx: &Node, env: &Env) -> Option<String> {
+fn text_of(tx: Element<'_>, env: &Env) -> Option<String> {
     if tx.find("rich").is_some() {
         return Some(tx.rich_text());
     }
     if let Some(v) = tx.child("v") {
-        return Some(v.text.clone());
+        return Some(v.text().into_owned());
     }
     let parts: Vec<String> = source(tx, env)
         .into_iter()
@@ -86,7 +86,7 @@ fn text_of(tx: &Node, env: &Env) -> Option<String> {
 }
 
 /// The size (pt) of the text of a title or the chart (`txPr`'s or the rich text's defRPr).
-fn text_size(n: Option<&Node>) -> Option<f64> {
+fn text_size(n: Option<Element<'_>>) -> Option<f64> {
     let d = n?.find("defRPr")?;
     d.attr("sz")
         .and_then(|v| v.parse::<f64>().ok())
@@ -94,7 +94,7 @@ fn text_size(n: Option<&Node>) -> Option<f64> {
 }
 
 /// Whether data labels show values, percentages, category names (c:dLbls).
-fn labels(d: Option<&Node>) -> Option<Json> {
+fn labels(d: Option<Element<'_>>) -> Option<Json> {
     let d = d?;
     let on = |k: &str| {
         d.child(k)
@@ -130,11 +130,12 @@ pub(crate) fn chart_spec(
     theme: &HashMap<String, String>,
     env: &Env,
 ) -> Option<Json> {
-    let root = parts.xml(part)?;
+    let tree = parts.xml(part)?;
+    let root = tree.top()?;
     let chart = root.child("chart")?;
     let auto = AutoColors::of_chart(parts, part, theme);
     let mut out = Map::new();
-    let on = |n: Option<&Node>| {
+    let on = |n: Option<Element<'_>>| {
         n.and_then(|c| c.attr("val"))
             .is_none_or(|v| v == "1" || v == "true")
     };
@@ -190,18 +191,14 @@ pub(crate) fn chart_spec(
         return None;
     }
     let mut groups = Vec::new();
-    for g in plot
-        .children
-        .iter()
-        .filter(|c| GROUPS.contains(&c.name.as_str()))
-    {
+    for g in plot.elements().filter(|c| GROUPS.contains(&c.name())) {
         let line = matches!(
-            g.name.as_str(),
+            g.name(),
             "lineChart" | "line3DChart" | "scatterChart" | "radarChart" | "stockChart"
         );
         let group_labels = labels(g.child("dLbls"));
         let mut series = Vec::new();
-        for (i, s) in g.all("ser").enumerate() {
+        for (i, s) in g.children("ser").enumerate() {
             let mut o = Map::new();
             o.insert(
                 "name".into(),
@@ -249,7 +246,7 @@ pub(crate) fn chart_spec(
                 o.insert("width".into(), json!(w / 12700.0));
             }
             let points: Vec<Json> = s
-                .all("dPt")
+                .children("dPt")
                 .filter_map(|p| {
                     let i = p.child("idx")?.attr("val")?.parse::<u32>().ok()?;
                     let (c, _) = paint(p.child("spPr"), false, theme);
@@ -302,7 +299,7 @@ pub(crate) fn chart_spec(
             series.push(Json::Object(o));
         }
         let mut o = Map::new();
-        let kind = match g.name.as_str() {
+        let kind = match g.name() {
             "barChart" | "bar3DChart" => "bar",
             "lineChart" | "line3DChart" | "stockChart" => "line",
             "pieChart" | "pie3DChart" | "ofPieChart" => "pie",
@@ -328,7 +325,7 @@ pub(crate) fn chart_spec(
             }
         }
         // Lines of a stock chart are its high-low lines: points only.
-        if g.name == "stockChart" {
+        if g.name() == "stockChart" {
             o.insert("stock".into(), json!(true));
         }
         o.insert(
@@ -338,7 +335,7 @@ pub(crate) fn chart_spec(
         o.insert(
             "axes".into(),
             json!(
-                g.all("axId")
+                g.children("axId")
                     .filter_map(|a| a.attr("val"))
                     .collect::<Vec<_>>()
             ),
@@ -357,13 +354,12 @@ pub(crate) fn chart_spec(
     );
     let mut axes = Vec::new();
     for a in plot
-        .children
-        .iter()
-        .filter(|c| matches!(c.name.as_str(), "catAx" | "dateAx" | "valAx" | "serAx"))
+        .elements()
+        .filter(|c| matches!(c.name(), "catAx" | "dateAx" | "valAx" | "serAx"))
     {
         let val = |k: &str| a.child(k).and_then(|c| c.attr("val"));
         let mut o = Map::new();
-        o.insert("kind".into(), json!(a.name.trim_end_matches("Ax")));
+        o.insert("kind".into(), json!(a.name().trim_end_matches("Ax")));
         o.insert("id".into(), json!(val("axId").unwrap_or("")));
         o.insert("pos".into(), json!(val("axPos").unwrap_or("")));
         o.insert(

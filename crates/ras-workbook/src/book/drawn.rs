@@ -7,11 +7,12 @@
 
 use umya_spreadsheet::drawingml::sizes::Sizes;
 use umya_spreadsheet::structs::drawing::spreadsheet::{
-    AddObject, EditAsValues, Effect as DrawnEffect, NewObject, ObjectEdit, ObjectName, ObjectPlace,
-    Order as DrawnOrder, Which, picture_info,
+    AddError, AddObject, EditAsValues, EditError, Effect as DrawnEffect, NewObject, ObjectEdit,
+    ObjectName, ObjectPlace, Order as DrawnOrder, Which, picture_info,
 };
 use umya_spreadsheet::structs::{
-    ControlDefaults, ControlEdit, ControlFormat, NewActiveX, NewFormControl,
+    ControlDefaults, ControlEdit, ControlError, ControlFormat, NewActiveX, NewFormControl,
+    ObjectId, ShapeId,
 };
 
 use super::{Book, Result};
@@ -37,42 +38,6 @@ impl Book {
             return serde_json::Value::Array(Vec::new());
         };
         serde_json::Value::Array(crate::view::model_controls(ws))
-    }
-
-    /// The drawing objects, the controls and the notes of the sheets taken from the workbook
-    /// file `bytes` (by the names of the sheets), in place of those of the model: a page edited
-    /// them on its file while the program runs.
-    pub fn read_drawings(&mut self, bytes: &[u8]) -> Result<()> {
-        let all: Vec<usize> = (0..self.file.sheet_count()).collect();
-        self.drawings_from(bytes, &all)?;
-        self.drawn_rev += 1;
-        Ok(())
-    }
-
-    /// The drawings, the controls and the notes of the sheets `sheets` taken from the workbook
-    /// file `bytes` (the sheets of the same names).
-    fn drawings_from(&mut self, bytes: &[u8], sheets: &[usize]) -> Result<()> {
-        let other = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes))
-            .map_err(|e| {
-                ras_i18n::trf!(
-                    "ブックを読めません（{e}）",
-                    "Cannot read the workbook ({e})"
-                )
-            })?;
-        for &si in sheets {
-            let Ok(ws) = self.file.sheet_mut(si) else {
-                continue;
-            };
-            let Ok(from) = other.sheet_by_name(ws.name()) else {
-                continue;
-            };
-            ws.set_worksheet_drawing(from.worksheet_drawing().clone());
-            *ws.sheet_controls_mut() = from.sheet_controls().clone();
-            *ws.vml_controls_mut() = from.vml_controls().to_vec();
-            ws.set_ole_objects(from.ole_objects().clone());
-            ws.set_comments(from.comments().to_vec());
-        }
-        Ok(())
     }
 
     /// How many edits of the drawing objects and the controls were made ([`Book::edit_objects`]):
@@ -142,8 +107,8 @@ impl Book {
     /// drawing objects and the controls of the sheet `si`: `object`, `shape`, `picture`,
     /// `duplicate`, `chart`, `control`, `activeX`, in their order. Each is made on the model by
     /// its edits, as Excel makes it (and as `patch` makes it on a file); none is made when one
-    /// is refused (with why, as `patch` refuses it). The cells the controls are linked to get
-    /// their values when the workbook is saved. Returns the ids of the objects the edits added
+    /// is refused (with why, as `patch` refuses it). The cells the controls are linked to get their
+    /// states and values at once, as the controls write them. Returns the ids of the objects the edits added
     /// (`cNvPr/@id`; a control's, its shape's number).
     pub fn edit_objects(
         &mut self,
@@ -151,7 +116,6 @@ impl Book {
         edits: &serde_json::Value,
     ) -> Result<serde_json::Value> {
         self.check_sheet(si)?;
-        let uid = self.uid(si);
         let name = self
             .file
             .sheet(si)
@@ -166,8 +130,29 @@ impl Book {
         for e in &list {
             let mut with = e.clone();
             with["sheet"] = serde_json::Value::String(name.clone());
-            ops.push(patch::parse_ops(&serde_json::Value::Array(vec![with]), None)?.remove(0));
+            let op = patch::parse_ops(&serde_json::Value::Array(vec![with]), None)?.remove(0);
+            ops.push((op, is_added(e), values_only(e)));
         }
+        let ids = self.edit_parsed(si, ops)?;
+        Ok(serde_json::json!({ "ids": ids }))
+    }
+
+    /// [`Book::edit_objects`] of edits already read (`patch::apply` makes them so): the
+    /// objects of the sheet `si` they name.
+    pub fn edit_object_ops(&mut self, si: usize, ops: &[Op]) -> Result<()> {
+        self.check_sheet(si)?;
+        let list = ops.iter().map(|op| (op.clone(), false, false)).collect();
+        self.edit_parsed(si, list).map(|_| ())
+    }
+
+    /// The edits `ops` of the objects of the sheet `si`, each with whether it adds an object
+    /// (its id is told) and whether it changes nothing but a control's value: the ids of the
+    /// objects added. Refused, the objects are as they were.
+    fn edit_parsed(
+        &mut self,
+        si: usize,
+        ops: Vec<(Op, bool, bool)>,
+    ) -> Result<Vec<serde_json::Value>> {
         let japanese = self
             .file
             .default_font()
@@ -180,9 +165,9 @@ impl Book {
                 ws.vml_controls().to_vec(),
             )
         });
-        let deferred = self.deferred.len();
+        let mut linked = Vec::new();
         let mut values = true;
-        for (edit, op) in list.into_iter().zip(ops) {
+        for (op, added, only_values) in ops {
             self.drawn_rev += 1;
             let made = match self.sizes(si).map(|s| s.to_drawing()) {
                 Some(s) => self.model_edit(si, &s, &op, japanese),
@@ -192,7 +177,6 @@ impl Book {
                 Ok(made) => made,
                 Err(e) => {
                     // (What the edits changed before it was refused.)
-                    self.deferred.truncate(deferred);
                     if let (Some((d, c, v)), Ok(ws)) = (before, self.file.sheet_mut(si)) {
                         ws.set_worksheet_drawing(d);
                         *ws.sheet_controls_mut() = c;
@@ -201,91 +185,65 @@ impl Book {
                     return Err(e);
                 }
             };
-            // The cells the controls are linked to: written on the file.
-            for op in cells {
-                if let Op::Set { range, text, .. } = op {
-                    let cell = serde_json::json!({ "op": "set", "range": range.to_string(), "text": text });
-                    self.deferred.push((uid, cell));
-                }
-            }
-            if is_added(&edit) {
-                ids.push(id.map_or(serde_json::Value::Null, |id| serde_json::json!(id)));
+            linked.extend(cells);
+            if added {
+                ids.push(id.map_or(serde_json::Value::Null, |a| serde_json::json!(a.number())));
             }
             // (The values of the controls alone: a page draws them from the state the
             // program gives of its controls, on the objects of the file.)
-            values &= values_only(&edit);
+            values &= only_values;
+        }
+        // The cells the controls are linked to get their states and values, as when the controls
+        // are used (once every edit is made).
+        for op in linked {
+            if let Op::Set { sheet, range, text } = op {
+                self.set_linked(&sheet, range, &text)?;
+            }
         }
         if !values {
             self.objects_changed(si);
         }
-        Ok(serde_json::json!({ "ids": ids }))
+        Ok(ids)
     }
 
-    /// The edits made on the bytes written: those [`Book::edit_objects`] left to the file, then
-    /// those of `set_saved_op` (by their keys: those of keys starting with `chart` first, those
-    /// starting with `order` last), those of sheets that are no longer there left out.
-    pub(super) fn ops_for_file(&self) -> Result<Vec<Op>> {
-        let name_of = |uid: u64| {
-            self.sheets
-                .iter()
-                .position(|s| s.uid == uid)
-                .and_then(|si| self.sheet_name(si))
-                .map(str::to_string)
+    /// The cell `range` of the sheet `sheet` linked to a control gets `text`, as a control
+    /// writes it (typed in, as plain text; nothing when the sheet is not there).
+    fn set_linked(
+        &mut self,
+        sheet: &str,
+        range: gridcraft_core::RangeRef,
+        text: &str,
+    ) -> Result<()> {
+        let Some(si) = self.sheet_index(sheet) else {
+            return Ok(());
         };
-        let with_sheet = |edit: &serde_json::Value, name: &str| -> Vec<serde_json::Value> {
-            let list = match edit {
-                serde_json::Value::Array(a) => a.clone(),
-                e => vec![e.clone()],
-            };
-            list.into_iter()
-                .map(|mut e| {
-                    e["sheet"] = serde_json::Value::String(name.to_string());
-                    e
-                })
-                .collect()
-        };
-        let mut all = Vec::new();
-        for (uid, edit) in &self.deferred {
-            if let Some(name) = name_of(*uid) {
-                all.extend(with_sheet(edit, &name));
+        // (As it was, for who keeps the cells written: [`Book::keep_cells`].)
+        if self.cells_kept.is_some() {
+            let saved = self.save_cells(si, range);
+            if let Some(kept) = &mut self.cells_kept {
+                kept.push(saved);
             }
         }
-        let mut first = Vec::new();
-        let mut rest = Vec::new();
-        let mut last = Vec::new();
-        for (uid, key, edit) in &self.saved_ops {
-            let Some(name) = name_of(*uid) else {
-                continue;
-            };
-            let to = if key.starts_with("chart") {
-                &mut first
-            } else if key.starts_with("order") {
-                &mut last
-            } else {
-                &mut rest
-            };
-            to.extend(with_sheet(edit, &name));
+        if text.is_empty() {
+            self.clear(si, range, false)?;
+        } else {
+            self.set_formulas(si, range, &[vec![super::Val::Text(text.to_string())]], true)?;
         }
-        all.extend(first);
-        all.extend(rest);
-        all.extend(last);
-        if all.is_empty() {
-            return Ok(Vec::new());
-        }
-        patch::parse_ops(&serde_json::Value::Array(all), None)
+        self.clear_rich(si, range);
+        Ok(())
     }
 
-    /// An edit made on the model of the sheet `si` (sized `s`), as `patch` makes it on the file;
-    /// the edits of the cells that go with it (the cell a control is linked to), and the id of
-    /// the object it added. None when the model's edits cannot make it (what it changed is then
-    /// put back by the caller).
+    /// An edit of the objects made on the model of the sheet `si` (sized `s`);
+    /// the edits of the cells that go with it (the cell a control is linked to), and what it
+    /// added. None when the model's edits cannot make it (what it changed is then put back by the
+    /// caller).
     pub(super) fn model_edit(
         &mut self,
         si: usize,
         s: &Sizes,
         op: &Op,
         japanese: bool,
-    ) -> Result<(Vec<Op>, Option<u32>)> {
+    ) -> Result<(Vec<Op>, Option<Added>)> {
         match op {
             Op::Object {
                 name, find, change, ..
@@ -306,16 +264,23 @@ impl Book {
                         .flatten()
                 });
                 if let Some(shape) = shape {
+                    let sheet = ws.name().to_string();
+                    let kind = control_kind(ws, shape);
+                    let who = if name.is_empty() {
+                        format!("_x0000_s{shape}")
+                    } else {
+                        name.clone()
+                    };
+                    let why = |e| control_failed(e, &sheet, &kind, &who, change);
                     let edit = control_edit(change, japanese, &name, shape)?;
                     // (The sheet's controls kept in VML alone written as Excel 2010 saves them
                     // first, as Excel does when it saves the sheet.)
                     if ws.has_controls_in_vml_alone() {
                         ws.complete_controls(s, &ui_font(japanese));
                     }
-                    let cell = ws.edit_control(s, shape, &edit).map_err(failed)?;
+                    let cell = ws.edit_control(s, shape, &edit).map_err(why)?;
                     // The cell it is linked to gets its state or value, as when the control is
                     // used (written on the bytes, as `patch` writes it).
-                    let sheet = ws.name().to_string();
                     return Ok((
                         cell.and_then(|(link, text)| {
                             let (sheet, range) = patch::controls::linked(&sheet, &link)?;
@@ -331,9 +296,10 @@ impl Book {
                     Some(id) => Which::Id(id),
                     None => Which::Name(&name),
                 };
+                let sheet = ws.name().to_string();
                 ws.worksheet_drawing_mut()
                     .edit_object(s, which, &edit)
-                    .map_err(failed)?;
+                    .map_err(|e| edit_failed(&e, &sheet, &name, change))?;
                 Ok((Vec::new(), None))
             }
             Op::Shape {
@@ -364,11 +330,12 @@ impl Book {
                     id: *id,
                 };
                 let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
+                let sheet = ws.name().to_string();
                 let id = ws
                     .worksheet_drawing_mut()
                     .add_object(s, &add)
-                    .map_err(failed)?;
-                Ok((Vec::new(), Some(id)))
+                    .map_err(|e| add_failed(&e, &sheet, name.as_deref().unwrap_or_default()))?;
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Picture {
                 place,
@@ -377,13 +344,8 @@ impl Book {
                 id,
                 ..
             } => {
-                let (ext, ..) = picture_info(data).ok_or_else(|| {
-                    ras_i18n::tr!(
-                        "PNG・JPEG・GIF・BMP の画像ではありません",
-                        "Not a picture of PNG, JPEG, GIF or BMP"
-                    )
-                    .to_string()
-                })?;
+                let (ext, ..) = picture_info(data)
+                    .ok_or_else(|| add_failed(&AddError::PictureFormat, "", ""))?;
                 let media = self.file.free_media_name(ext);
                 let add = AddObject {
                     object: NewObject::Picture {
@@ -397,15 +359,16 @@ impl Book {
                     id: *id,
                 };
                 let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
+                let sheet = ws.name().to_string();
                 let id = ws
                     .worksheet_drawing_mut()
                     .add_object(s, &add)
-                    .map_err(failed)?;
-                Ok((Vec::new(), Some(id)))
+                    .map_err(|e| add_failed(&e, &sheet, name.as_deref().unwrap_or_default()))?;
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Chart { edit, .. } => {
                 let id = self.chart_on_model(si, s, edit, japanese)?;
-                Ok((Vec::new(), Some(id)))
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Control { sheet, control: c } => {
                 let ui = ui_font(japanese);
@@ -430,10 +393,10 @@ impl Book {
                     name: c.name.clone(),
                     shape: c.shape,
                 };
-                let (id, _) = self
-                    .file
-                    .add_form_control(si, s, &new, &ui)
-                    .map_err(failed)?;
+                let named = c.name.as_deref().unwrap_or_default();
+                let (id, _) = self.file.add_form_control(si, s, &new, &ui).map_err(|e| {
+                    control_failed(e, sheet, &Kind::New, named, &ObjectChange::default())
+                })?;
                 // The linked cell gets the state or the value given: what the control shows is
                 // the cell's value (Excel writes it when the control is set so).
                 let text = match c.kind.as_str() {
@@ -450,10 +413,11 @@ impl Book {
                     cell.map(|(text, (sheet, range))| Op::Set { sheet, range, text })
                         .into_iter()
                         .collect(),
-                    Some(id),
+                    Some(Added::Control(id)),
                 ))
             }
             Op::ActiveX {
+                sheet,
                 control,
                 place,
                 name,
@@ -493,11 +457,14 @@ impl Book {
                         crate::activex::fresh(k.forms, caption, value, size, font.as_ref())
                     })
                 };
+                let named = name.as_deref().unwrap_or_default();
                 let (id, _) = self
                     .file
                     .add_activex_control(si, s, &new, &data, &ui_font(japanese))
-                    .map_err(failed)?;
-                Ok((Vec::new(), Some(id)))
+                    .map_err(|e| {
+                        control_failed(e, sheet, &Kind::New, named, &ObjectChange::default())
+                    })?;
+                Ok((Vec::new(), Some(Added::Control(id))))
             }
             Op::Duplicate {
                 name,
@@ -510,11 +477,7 @@ impl Book {
                     Some(f) => {
                         let found = self.found(si, f)?;
                         if found.shape.is_some() {
-                            let name = &found.name;
-                            return Err(ras_i18n::trf!(
-                                "`{name}` はコントロールのため、ここでは複製できません（Excel で行ってください）",
-                                "`{name}` is a control, so it cannot be duplicated here (do it in Excel)"
-                            ));
+                            return Err(control_not_copied(&found.name));
                         }
                         (found.name, found.id)
                     }
@@ -526,34 +489,44 @@ impl Book {
                 };
                 let base = |c: &umya_spreadsheet::structs::drawing::spreadsheet::CopyOf<'_>| {
                     crate::view::default_names::default_base(
-                        c.element, c.preset, c.text_box, c.id, c.name,
+                        c.element, c.preset, c.text_box, c.id.0, c.name,
                     )
                     .map(str::to_string)
                 };
                 let place = place.as_ref().map(place_of);
                 let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
+                let sheet = ws.name().to_string();
+                // (A control by its name: Excel copies it with its settings, not here.)
+                if id.is_none() && ws.control_named(&name).is_some() {
+                    return Err(control_not_copied(&name));
+                }
                 let id = ws
                     .worksheet_drawing_mut()
                     .duplicate_object(s, which, place.as_ref(), rename.as_deref(), &base)
-                    .map_err(failed)?;
-                Ok((Vec::new(), Some(id)))
+                    .map_err(|e| match e {
+                        // (The new name another object's.)
+                        AddError::NameTaken => {
+                            add_failed(&e, &sheet, rename.as_deref().unwrap_or_default())
+                        }
+                        e => add_failed(&e, &sheet, &name),
+                    })?;
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             _ => Err(failed("not a drawing edit")),
         }
     }
 
     /// The object of the sheet `si` that `find` says, on the workbook as the edits made on the
-    /// model so far left it (as `patch` finds it on the file).
+    /// model so far left it.
     fn found(&self, si: usize, find: &patch::Find) -> Result<patch::FoundObject> {
         let ws = self.file.sheet(si).map_err(|_| no_sheet())?;
         let all: Vec<patch::Candidate> = ws
             .listed_objects()
             .into_iter()
             .map(|o| patch::Candidate {
-                text: if o.control {
-                    ws.control_text(o.id).unwrap_or_default()
-                } else {
-                    o.text
+                text: match o.control {
+                    Some(shape) => ws.control_text(shape).unwrap_or_default(),
+                    None => o.text,
                 },
                 at: o.from.map(|(col, row)| crate::CellRef::new(row, col)),
                 name: o.name,
@@ -564,8 +537,8 @@ impl Book {
         patch::find_object_in(&all, ws.name(), find)
     }
 
-    /// A chart put on the sheet `si`, or one of its charts changed, on the model as `patch`
-    /// makes it on the file: its part written from what the edit says and what the chart has,
+    /// A chart put on the sheet `si`, or one of its charts changed, on the model: its part
+    /// written from what the edit says and what the chart has,
     /// with the values of its cells as they are now. Its id.
     fn chart_on_model(
         &mut self,
@@ -573,7 +546,7 @@ impl Book {
         s: &Sizes,
         edit: &ChartEdit,
         japanese: bool,
-    ) -> Result<u32> {
+    ) -> Result<ObjectId> {
         let existing = match &edit.chart {
             None => None,
             Some(name) => {
@@ -586,7 +559,7 @@ impl Book {
                     .find(|c| c.1 == *name)
                     .or_else(|| {
                         frames.iter().find(|(id, n)| {
-                            crate::view::default_names::vba_name("graphicFrame", "", false, *id, n)
+                            crate::view::default_names::vba_name("graphicFrame", "", false, id.0, n)
                                 .eq_ignore_ascii_case(name)
                         })
                     })
@@ -651,9 +624,333 @@ impl Book {
     }
 }
 
+/// What an edit put on a sheet: an object of its drawing (its id), or a control (the number of
+/// its shape).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Added {
+    Object(ObjectId),
+    Control(ShapeId),
+}
+
+impl Added {
+    /// Its number, as the edits tell it (`ids` of [`Book::edit_objects`]).
+    fn number(self) -> u32 {
+        match self {
+            Self::Object(id) => id.0,
+            Self::Control(id) => id.0,
+        }
+    }
+}
+
 /// The message of an edit the model's edits refused (as `patch` refuses it).
 fn failed(e: impl std::fmt::Display) -> String {
     ras_i18n::trf!("この編集はできません（{e}）", "Cannot make this edit ({e})")
+}
+
+/// What a control is, for the messages of its edits refused.
+enum Kind {
+    /// A form control of the object type (`Button`, `CheckBox`...).
+    Form(String),
+    /// An `ActiveX` control of the Microsoft Forms type (`CommandButton`...; empty: another).
+    ActiveX(&'static str),
+    /// One being put on the sheet.
+    New,
+}
+
+/// What the control whose shape is `shape` is.
+fn control_kind(ws: &umya_spreadsheet::Worksheet, shape: ShapeId) -> Kind {
+    umya_spreadsheet::drawingml::controls::controls_of(ws)
+        .into_iter()
+        .find(|c| c.shape_id == shape)
+        .map_or(Kind::New, |c| match &c.activex {
+            Some(a) => Kind::ActiveX(a.msforms_type()),
+            None => Kind::Form(c.kind),
+        })
+}
+
+/// The message of an edit of the control `name` (`kind`, of the sheet `sheet`) the model's
+/// edits refused, as `patch` refuses it (`change`: the edit).
+fn control_failed(
+    e: ControlError,
+    sheet: &str,
+    kind: &Kind,
+    name: &str,
+    change: &ObjectChange,
+) -> String {
+    let activex = matches!(kind, Kind::ActiveX(_));
+    let label = |what: &str| -> Option<&'static str> {
+        Some(match (what, activex) {
+            ("text", _) => ras_i18n::tr!("文字", "text"),
+            ("link", false) => ras_i18n::tr!("リンクするセル", "linked cell"),
+            ("link", true) => {
+                ras_i18n::tr!("リンクするセル（LinkedCell）", "linked cell (LinkedCell)")
+            }
+            ("items", false) => ras_i18n::tr!("入力範囲（items）", "input range (items)"),
+            ("items", true) => {
+                ras_i18n::tr!("入力範囲（ListFillRange）", "input range (ListFillRange)")
+            }
+            ("checked", false) => ras_i18n::tr!("チェックの状態", "checked state"),
+            ("checked", true) => ras_i18n::tr!("オン／オフ", "on/off"),
+            ("selected", _) => ras_i18n::tr!("選択している項目", "selected item"),
+            ("value", _) => ras_i18n::tr!(
+                "値・最小値・最大値・変化の増分",
+                "value, minimum, maximum and step"
+            ),
+            ("page", false) => ras_i18n::tr!("ページ単位の変化", "page change"),
+            ("page", true) => ras_i18n::tr!(
+                "ページ単位の変化（LargeChange）",
+                "page change (LargeChange)"
+            ),
+            ("font", false) => ras_i18n::tr!("フォント", "font"),
+            ("font", true) => ras_i18n::tr!("フォント（Font）", "font (Font)"),
+            ("text alignment", _) => ras_i18n::tr!("文字の配置", "text alignment"),
+            ("margins", _) => ras_i18n::tr!("余白", "margins"),
+            ("text locking", _) => ras_i18n::tr!("文字列のロック", "text locking"),
+            ("properties of ActiveX controls", _) => ras_i18n::tr!(
+                "背景の色・BackStyle・Enabled・WordWrap・AutoSize（ActiveX コントロールのプロパティ）",
+                "background color, BackStyle, Enabled, WordWrap, AutoSize (properties of ActiveX controls)"
+            ),
+            ("BackStyle", _) => ras_i18n::tr!(
+                "背景のスタイル（BackStyle）",
+                "background style (BackStyle)"
+            ),
+            ("WordWrap", _) => ras_i18n::tr!("折り返し（WordWrap）", "word wrap (WordWrap)"),
+            ("AutoSize", _) => ras_i18n::tr!("自動サイズ（AutoSize）", "auto size (AutoSize)"),
+            _ => return None,
+        })
+    };
+    match (e, kind) {
+        (ControlError::Lacks("selected"), Kind::ActiveX(forms)) => ras_i18n::trf!(
+            "ActiveX の {forms} では、選択する項目を `text`（値）で指定してください",
+            "For an ActiveX {forms}, give the item to select as `text` (its value)"
+        ),
+        (ControlError::Lacks("text locking, alignment and margins"), Kind::ActiveX(forms)) => {
+            ras_i18n::trf!(
+                "ActiveX の {forms} の文字列のロック・文字の配置・余白は、ここでは変えられません（フォーム コントロールのボタンにあります）",
+                "The text locking, text alignment and margins of an ActiveX {forms} cannot be changed here (form control buttons have them)"
+            )
+        }
+        (ControlError::Lacks(what), Kind::ActiveX(forms)) if label(what).is_some() => {
+            let label = label(what).unwrap_or_default();
+            ras_i18n::trf!("{forms} には{label}がありません", "{forms} has no {label}")
+        }
+        (ControlError::Lacks(what), Kind::Form(object)) if label(what).is_some() => {
+            let kind = patch::controls::kind_name(object);
+            let label = label(what).unwrap_or_default();
+            ras_i18n::trf!("{kind}には{label}がありません", "{kind} has no {label}")
+        }
+        (ControlError::OutOfRange("a number"), _) => {
+            let key = [
+                ("selected", change.selected),
+                ("value", change.value),
+                ("min", change.min),
+                ("max", change.max),
+                ("step", change.step),
+                ("page", change.page),
+            ]
+            .into_iter()
+            .find(|(_, n)| n.is_some_and(|n| !(0..=30000).contains(&n)))
+            .map_or("value", |(k, _)| k);
+            ras_i18n::trf!(
+                "`{key}` は 0〜30000 の整数で指定してください",
+                "`{key}` must be an integer from 0 to 30000"
+            )
+        }
+        (ControlError::OutOfRange("the step"), _) if change.step.is_none_or(|n| n >= 1) => {
+            ras_i18n::tr!(
+                "ページ単位の変化は 1 以上にしてください",
+                "The page change must be 1 or more"
+            )
+            .to_string()
+        }
+        (ControlError::OutOfRange("the step"), _) => {
+            ras_i18n::tr!("変化の増分は 1 以上にしてください", "The step must be 1 or more")
+                .to_string()
+        }
+        (ControlError::OutOfRange("the page"), _) => ras_i18n::tr!(
+            "ページ単位の変化は 1 以上にしてください",
+            "The page change must be 1 or more"
+        )
+        .to_string(),
+        (ControlError::MinAboveMax(min, max), _) => ras_i18n::trf!(
+            "最小値（{min}）は最大値（{max}）以下にしてください",
+            "The minimum ({min}) must not be greater than the maximum ({max})"
+        ),
+        (ControlError::ValueOutside(value, min, max), _) => ras_i18n::trf!(
+            "現在値（{value}）は最小値（{min}）から最大値（{max}）の間にしてください",
+            "The current value ({value}) must be between the minimum ({min}) and the maximum ({max})"
+        ),
+        (ControlError::ItemOutOfRange(0), kind) => {
+            let kind = match kind {
+                Kind::Form(object) => patch::controls::kind_name(object),
+                _ => patch::controls::kind_name(""),
+            };
+            ras_i18n::trf!(
+                "{kind}に入力範囲が無いため、項目を選べません",
+                "{kind} has no input range, so no item can be selected"
+            )
+        }
+        (ControlError::ItemOutOfRange(count), _) => ras_i18n::trf!(
+            "選択する項目は 0（なし）から {count} までにしてください",
+            "The selected item must be from 0 (none) to {count}"
+        ),
+        (ControlError::NotFound, _) => ras_i18n::trf!(
+            "シート `{sheet}` にコントロール `{name}` がありません",
+            "The sheet `{sheet}` has no control `{name}`"
+        ),
+        (ControlError::NotControl, _) => ras_i18n::trf!(
+            "`{name}` はフォーム コントロールではありません",
+            "`{name}` is not a form control"
+        ),
+        (ControlError::NotForms, _) => ras_i18n::tr!(
+            "この ActiveX コントロールは、ここでは変更できません（Microsoft Forms 2.0 のコントロールではありません。Excel で行ってください）",
+            "This ActiveX control cannot be changed here (it is not a Microsoft Forms 2.0 control; do it in Excel)"
+        )
+        .to_string(),
+        (ControlError::NoPosition, _) => ras_i18n::trf!(
+            "`{name}` の位置を読み取れません",
+            "Cannot read the position of `{name}`"
+        ),
+        (ControlError::NoSettings, _) => ras_i18n::tr!(
+            "このコントロールの設定（controlPr）がありません（Excel で行ってください）",
+            "This control has no settings (controlPr) (do it in Excel)"
+        )
+        .to_string(),
+        (ControlError::BadName, _) => {
+            let new = change.rename.as_deref().unwrap_or(name);
+            ras_i18n::trf!(
+                "ActiveX コントロールの名前 `{new}` は指定できません（VBA の名前になるので、文字で始まる英数字と `_` で指定してください）",
+                "The ActiveX control name `{new}` is not allowed (it becomes a VBA name: letters, digits and `_`, starting with a letter)"
+            )
+        }
+        (ControlError::NoName, _) => ras_i18n::trf!(
+            "コントロール `{name}` は名前がファイルに保存されていないため、名前を変えられません（Excel で行ってください）",
+            "The control `{name}` has no name saved in the file, so it cannot be renamed (do it in Excel)"
+        ),
+        (ControlError::NameTaken, _) => {
+            let name = change.rename.as_deref().unwrap_or(name);
+            name_taken(sheet, name)
+        }
+        (e, _) => failed(e),
+    }
+}
+
+/// The message of an edit of the object `name` of the sheet `sheet` the model's edits refused,
+/// as `patch` refuses it (`change`: the edit).
+fn edit_failed(e: &EditError, sheet: &str, name: &str, change: &ObjectChange) -> String {
+    match e {
+        EditError::NotFound => ras_i18n::trf!(
+            "シート `{sheet}` に図形・画像 `{name}` がありません",
+            "The sheet `{sheet}` has no shape or picture `{name}`"
+        ),
+        EditError::InGroup => ras_i18n::trf!(
+            "`{name}` はグループの中の図形のため、オブジェクトの位置関係・印刷・ロック・重なり順・代替テキストは変えられません（グループに対して行ってください）",
+            "`{name}` is a shape in a group, so its placement, printing, locking, order and alternative text cannot be changed (change them on the group)"
+        ),
+        EditError::NoPosition | EditError::NoTransform => ras_i18n::trf!(
+            "`{name}` の位置を読み取れません",
+            "Cannot read the position of `{name}`"
+        ),
+        EditError::NoText => ras_i18n::trf!(
+            "`{name}` には文字を入れられません（図形・テキスト ボックスに入れられます）",
+            "`{name}` cannot hold text (shapes and text boxes can)"
+        ),
+        EditError::NoTextBox
+            if change.lock_text.is_some()
+                && change.text_anchor.is_none()
+                && change.text_wrap.is_none()
+                && change.inset.is_none()
+                && change.horz_overflow.is_none()
+                && change.vert_overflow.is_none()
+                && change.text_auto_fit.is_none() =>
+        {
+            ras_i18n::trf!(
+                "`{name}` には文字がないため、テキストのロックはありません（図形・テキスト ボックスにあります）",
+                "`{name}` has no text, so it has no text locking (shapes and text boxes have it)"
+            )
+        }
+        EditError::NoTextBox => ras_i18n::trf!(
+            "`{name}` には文字がないため、テキスト ボックスの設定はありません（図形・テキスト ボックスにあります）",
+            "`{name}` has no text, so it has no text box settings (shapes and text boxes have them)"
+        ),
+        EditError::NoMacro => ras_i18n::trf!(
+            "`{name}` にはマクロを登録できません",
+            "A macro cannot be assigned to `{name}`"
+        ),
+        EditError::NotShape => ras_i18n::trf!(
+            "`{name}` は図形ではないため、調整ハンドル（`adjust`）はありません",
+            "`{name}` is not a shape, so it has no adjustment handles (`adjust`)"
+        ),
+        EditError::NotPreset => ras_i18n::trf!(
+            "`{name}` は既定の図形（prstGeom）ではないため、調整ハンドルはありません",
+            "`{name}` is not a preset shape (prstGeom), so it has no adjustment handles"
+        ),
+        EditError::Chart => ras_i18n::trf!(
+            "`{name}` はグラフのため、ここでは書式・回転を変えられません（Excel で行ってください）",
+            "`{name}` is a chart, so its format and rotation cannot be changed here (do it in Excel)"
+        ),
+        EditError::Group if change.fill.is_none() && change.line.is_none() => ras_i18n::trf!(
+            "`{name}` はグループのため、効果を変えられません（グループの中の図形ごとに Excel で行ってください）",
+            "`{name}` is a group, so its effects cannot be changed (do it for each shape of the group in Excel)"
+        ),
+        EditError::Group => ras_i18n::trf!(
+            "`{name}` はグループのため、塗りつぶし・線を変えられません（グループの中の図形ごとに Excel で行ってください）",
+            "`{name}` is a group, so its fill and line cannot be changed (do it for each shape of the group in Excel)"
+        ),
+        EditError::Line => ras_i18n::trf!(
+            "`{name}` は線のため、塗りつぶしはありません",
+            "`{name}` is a line, so it has no fill"
+        ),
+        EditError::NoFormat => ras_i18n::trf!(
+            "`{name}` の書式を読み取れません",
+            "Cannot read the format of `{name}`"
+        ),
+        EditError::EffectDag => ras_i18n::trf!(
+            "`{name}` の効果は組み合わせ（effectDag）で書かれているため、ここでは変えられません（Excel で行ってください）",
+            "The effects of `{name}` are written as a combination (effectDag), so they cannot be changed here (do it in Excel)"
+        ),
+        EditError::NameTaken => name_taken(sheet, change.rename.as_deref().unwrap_or(name)),
+        e => failed(e),
+    }
+}
+
+/// The message of an object put on the sheet `sheet`, or of the object `name` duplicated, the
+/// model's edits refused, as `patch` refuses it.
+fn add_failed(e: &AddError, sheet: &str, name: &str) -> String {
+    match e {
+        AddError::PictureFormat => ras_i18n::tr!(
+            "画像の形式が読み取れません（PNG・JPEG・GIF・BMP の画像を指定してください）",
+            "Cannot read the format of the picture (give a PNG, JPEG, GIF or BMP picture)"
+        )
+        .to_string(),
+        AddError::NameTaken => name_taken(sheet, name),
+        AddError::NotFound => ras_i18n::trf!(
+            "シート `{sheet}` に図形・画像 `{name}` がありません",
+            "The sheet `{sheet}` has no shape or picture `{name}`"
+        ),
+        AddError::NotCopied => ras_i18n::trf!(
+            "`{name}` はグラフ・SmartArt などのため、ここでは複製できません（Excel で行ってください）",
+            "`{name}` is a chart, SmartArt or the like, so it cannot be duplicated here (do it in Excel)"
+        ),
+        AddError::Place(e) => edit_failed(e, sheet, name, &ObjectChange::default()),
+        e => failed(e),
+    }
+}
+
+/// The message of the control `name` not duplicated.
+fn control_not_copied(name: &str) -> String {
+    ras_i18n::trf!(
+        "`{name}` はコントロールのため、ここでは複製できません（Excel で行ってください）",
+        "`{name}` is a control, so it cannot be duplicated here (do it in Excel)"
+    )
+}
+
+/// The message of the name `name` another object of the sheet `sheet` has.
+fn name_taken(sheet: &str, name: &str) -> String {
+    ras_i18n::trf!(
+        "シート `{sheet}` には、もう `{name}` という名前のオブジェクトがあります",
+        "The sheet `{sheet}` already has an object named `{name}`"
+    )
 }
 
 fn no_sheet() -> String {
@@ -742,7 +1039,7 @@ fn control_edit(
     change: &ObjectChange,
     japanese: bool,
     name: &str,
-    shape: u32,
+    shape: ShapeId,
 ) -> Result<ControlEdit> {
     let ObjectChange {
         shape: _,
@@ -1073,7 +1370,6 @@ mod tests {
                 ]),
             )
             .unwrap();
-        assert!(later.ops_for_file().unwrap().is_empty());
         assert_eq!(later.controls_state(0)[0]["macro"], "Module1.run");
         let names: Vec<String> = later
             .shapes_state(0)
@@ -1187,11 +1483,6 @@ mod tests {
             .unwrap();
             let mut b = Book::open_bytes(&sample).unwrap();
             b.edit_objects(0, &serde_json::json!([op])).unwrap();
-            let rest = b.ops_for_file().unwrap();
-            assert!(
-                rest.iter().all(|op| matches!(op, Op::Set { .. })),
-                "{edit}: {rest:?}"
-            );
             // (The state the model gives of them is what is read from the file it writes.)
             let state = b.controls_state(0);
             let by_model = b.to_bytes().unwrap();
@@ -1351,7 +1642,6 @@ mod tests {
             .unwrap();
             let mut b = Book::open_bytes(&base).unwrap();
             b.edit_objects(0, &edits).unwrap();
-            assert!(b.ops_for_file().unwrap().is_empty(), "{edits}");
             let by_model = b.to_bytes().unwrap();
             let made = shapes(&by_model);
             // (What the model gives of them is what is read from the file it writes.)
@@ -1401,89 +1691,6 @@ mod tests {
         }
         out.sort();
         out
-    }
-
-    #[test]
-    fn objects_are_found_on_the_model_as_patch_finds_them_on_the_file() {
-        // A workbook of shapes (one of lines and a field), form and ActiveX controls with text.
-        let mut made = Book::open_bytes(&crate::view::tests::sample()).unwrap();
-        made.edit_objects(
-            0,
-            &serde_json::json!([
-                { "op": "shape", "shape": "rect", "at": "B2", "width": 80, "height": 40, "text": "一行目\n二行目" },
-                { "op": "shape", "shape": "ellipse", "at": "B2", "width": 40, "height": 40, "text": "円" },
-                { "op": "control", "control": "button", "at": "D4", "text": "実行する" },
-                { "op": "control", "control": "checkBox", "at": "D6", "text": "済み" },
-                { "op": "activeX", "control": "commandButton", "at": "F4", "text": "押す" },
-                { "op": "activeX", "control": "label", "at": "F8" },
-            ]),
-        )
-        .unwrap();
-        let made = made.to_bytes().unwrap();
-        let bases = [
-            made,
-            crate::view::tests::sample(),
-            include_bytes!("../../tests/data/edit.xlsm").to_vec(),
-            include_bytes!("../../tests/data/excel-smartart-object.xlsx").to_vec(),
-        ];
-        let mut compared = 0;
-        for bytes in bases {
-            let mut b = Book::open_bytes(&bytes).unwrap();
-            // (As the model writes it: what the file has and the model has are the same.)
-            let bytes = b.to_bytes().unwrap();
-            for si in 0..b.file.sheet_count() {
-                let sheet = b.file.sheet(si).unwrap().name().to_string();
-                let shapes = b.shapes_state(si);
-                let controls = b.controls_state(si);
-                let mut finds = vec![patch::Find {
-                    nth: Some(1),
-                    ..Default::default()
-                }];
-                let listed = shapes.as_array().cloned().unwrap_or_default();
-                for o in listed
-                    .iter()
-                    .chain(controls.as_array().into_iter().flatten())
-                {
-                    let name = o["name"].as_str().unwrap_or_default().to_string();
-                    let text = o["text"]
-                        .as_str()
-                        .or_else(|| o["caption"].as_str())
-                        .unwrap_or_default();
-                    finds.push(patch::Find {
-                        name: Some(name.clone()),
-                        ..Default::default()
-                    });
-                    if let Some(part) = text.chars().next() {
-                        finds.push(patch::Find {
-                            text: Some(part.to_string()),
-                            nth: Some(1),
-                            ..Default::default()
-                        });
-                    }
-                    if let (Some(r), Some(c)) = (o["from"][0].as_u64(), o["from"][1].as_u64()) {
-                        finds.push(patch::Find {
-                            at: Some(crate::CellRef::new(r as u32, c as u32)),
-                            ..Default::default()
-                        });
-                    }
-                }
-                finds.push(patch::Find {
-                    text: Some("二行目".into()),
-                    ..Default::default()
-                });
-                finds.push(patch::Find {
-                    text: Some("押す".into()),
-                    ..Default::default()
-                });
-                for find in finds {
-                    let on_file = format!("{:?}", patch::find_object(&bytes, &sheet, &find));
-                    let on_model = format!("{:?}", b.found(si, &find));
-                    assert_eq!(on_model, on_file, "{sheet}: {find:?}");
-                    compared += 1;
-                }
-            }
-        }
-        assert!(compared > 20, "{compared}");
     }
 
     #[test]

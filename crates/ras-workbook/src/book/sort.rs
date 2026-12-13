@@ -11,7 +11,7 @@ use gridcraft_model as gm;
 use umya_spreadsheet::Style;
 
 use super::paste::{Paste, PasteOp, PasteWhat};
-use super::{Book, Result, coord};
+use super::{Book, FILTER_DATABASE, Result, coord};
 
 /// One key of a sort.
 #[derive(Clone, Debug, PartialEq)]
@@ -654,6 +654,7 @@ impl Book {
     /// (None). Rows a filter had hidden show again.
     pub fn set_auto_filter(&mut self, si: usize, r: Option<RangeRef>) -> Result<()> {
         self.check_sheet(si)?;
+        let was = self.filter(si).map(|f| f.range);
         self.show_all(si)?;
         self.put_filter(
             si,
@@ -662,6 +663,9 @@ impl Book {
                 criteria: Vec::new(),
             }),
         );
+        if was != r {
+            self.put_own_name(si, FILTER_DATABASE, r.map(|r| (si, vec![r])), true);
+        }
         Ok(())
     }
 

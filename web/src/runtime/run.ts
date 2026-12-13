@@ -21,12 +21,10 @@ export interface WasmBook {
     viewChanges(controls?: string, excel?: boolean): string | undefined;
     /** Undoes the edits `editCells` gave the number `undo` for (or makes them again): the number to make them again with (to undo them again). */
     restoreCells(undo: number): number;
-    /** Makes the page's edits `ops` (JSON) on the workbook when they are those made in place, as on the workbook the page keeps open without a program (`editLive`: cells typed, pasted, filled, merged, moved, given formats; rows and columns sized, hidden): the number to undo them with (`restoreCells`); undefined for other edits. Throws when one is refused (an input rule). */
+    /** Makes the page's edits `ops` (JSON) on the workbook itself when they are those made in place (cells typed into, pasted, filled, merged, moved, given formats; rows and columns sized or hidden; the objects drawn over the sheets), as on the workbook the page keeps open without a program (`editLive`): the number to undo them with (`restoreCells`). Undefined for other edits, made on the file. Throws when one is refused (an input rule), having changed nothing. */
     editCells(ops: string): number | undefined;
-    /** Makes the page's edits `ops` (JSON) on the file the workbook's objects are drawn from when they are edits of those objects only (a shape moved, sized, formatted, deleted, put): the number to undo them with (`restoreCells`); undefined for other edits. */
-    editObjects(ops: string): number | undefined;
-    /** That file, when `editObjects` (or `restoreCells` of its edits) made another one of it since this was last asked. */
-    takeDrawings(): Uint8Array | undefined;
+    /** Whether the page's edits (or undoing them) changed the objects drawn over the sheets since this was last asked: the program reads them again. */
+    takeObjectsEdited(): boolean;
 }
 export interface WasmBookClass {
     fromBytes(data: Uint8Array): WasmBook;
@@ -381,8 +379,6 @@ export function runJob(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "st
 const SERVE_DIR = "/tmp/ras-serve";
 /** Where the workbooks the page edited are put for the program (`ServeSession.put`). */
 const EDIT_DIR = "/tmp/ras-edit";
-/** The file of the workbook's objects as the page's edits of them left it (in `EDIT_DIR`): one, written again by each. */
-const OBJECTS_FILE = "objects.xlsm";
 /** What starts an answer of `ras-main.js --serve` on its standard output. */
 const SERVE_MARK = "\u001eRAS ";
 
@@ -570,29 +566,22 @@ export class ServeSession {
      * which a `restore` request `{ op: "restore", undo }` does (answering the number to make
      * them again with). `undo` is null when the program's handlers wrote to the workbook (no
      * step of the page takes that back). It answers `taken: false`, having done nothing, for
-     * other edits (made on the file, then `reload`), and `refused` for an edit refused (an
-     * input rule).
+     * other edits (cells inserted, sheets added, ...) and when it has no workbook of its own
+     * (the page makes the edits on the file, then `reload`), and `refused` for an edit refused
+     * (an input rule).
      *
-     * Edits of the objects drawn over the sheets only (a shape moved, sized, formatted, deleted;
-     * a shape or a picture put) are made on the file the objects are drawn from, without the
-     * workbook being written or read again: `file` is then that file as they left it (the
-     * page's from then on), and the program reads its shapes and controls of it again.
+     * Edits of the objects drawn over the sheets (a shape moved, sized, formatted, deleted; a
+     * shape or a picture put) are made on the workbook too: the program reads its shapes and
+     * controls of it again.
      */
-    request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null; undo?: number | null; file?: Uint8Array } {
+    request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null; undo?: number | null } {
         const ended = (description: string): { reply: ServeReply; snapshot: null } => ({ reply: { id: 0, ok: false, error: { code: 0, description, file: null, line: 0 } }, snapshot: null });
         if (this.exited !== null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         let undo: number | null = null;
         let edited = false;
         // The number that takes back the cells typed into, until their input rules allowed them.
         let typed: number | null = null;
-        // The file of the workbook's objects, when the edit made another one of it.
-        let file: Uint8Array | undefined;
         const own = this.view ? this.own() : null;
-        // (The objects edited on their file: the program reads its shapes and controls of it again.)
-        const objects = (own: WasmBook): string | null => {
-            file = own.takeDrawings();
-            return file ? this.put(OBJECTS_FILE, file) : null;
-        };
         if (own && m.op === "restore" && typeof m.undo === "number") {
             // (Put back on the workbook itself; the program is told that it changed.)
             try {
@@ -601,36 +590,22 @@ export class ServeSession {
                 return ended(String((e as Error).message || e));
             }
             edited = true;
-            const path = objects(own);
-            m = path ? { op: "refresh", objects: path } : { op: "refresh", formats: true };
+            m = { op: "refresh", formats: true, objects: own.takeObjectsEdited() };
         } else if (m.op === "edit") {
-            // (Made on the workbook itself when it takes them. Other edits are made on its file.)
-            const not = { reply: { id: 0, ok: true, taken: false }, snapshot: null };
-            if (!own || typeof m.edits !== "string") return not;
+            // (Made on the workbook itself.)
+            if (!own || typeof m.edits !== "string") return { reply: { id: 0, ok: true, taken: false }, snapshot: null };
             let made: number | undefined;
             try {
                 made = own.editCells(m.edits);
             } catch (e) {
                 return { reply: { id: 0, ok: true, taken: false, refused: String((e as Error).message || e) }, snapshot: null };
             }
-            if (made !== undefined) {
-                undo = made;
-                typed = made;
-                edited = true;
-                m = { op: "refresh", formats: true, changes: m.changes ?? [] };
-            } else {
-                // (Edits of the objects drawn over the sheets: made on their file, which is
-                // neither written of the workbook nor read again.)
-                try {
-                    made = own.editObjects(m.edits as string);
-                } catch (e) {
-                    return { reply: { id: 0, ok: true, taken: false, refused: String((e as Error).message || e) }, snapshot: null };
-                }
-                if (made === undefined) return not;
-                undo = made;
-                edited = true;
-                m = { op: "refresh", objects: objects(own) };
-            }
+            // (Other edits: made on the file, then `reload`.)
+            if (made === undefined || made === null) return { reply: { id: 0, ok: true, taken: false }, snapshot: null };
+            undo = made;
+            typed = made;
+            edited = true;
+            m = { op: "refresh", formats: true, changes: m.changes ?? [], objects: own.takeObjectsEdited() };
         }
         this.reply = null;
         const code = printing(this.print, () =>
@@ -658,7 +633,7 @@ export class ServeSession {
         if (!this.view) return { reply, snapshot };
         // (The edit is undone by its cells only when the handlers of its events wrote nothing.)
         if (edited && reply.refreshed !== reply.rev) undo = null;
-        return { reply, snapshot, undo, file };
+        return { reply, snapshot, undo };
     }
 
     /** The project's workbook as the program has it (the view mode), once the run time listed it. */
@@ -705,7 +680,7 @@ export class ServeSession {
         const file = `${EDIT_DIR}/${name}`;
         this.fs.mkdirSync(EDIT_DIR, { recursive: true });
         this.fs.writeFileSync(file, bytes);
-        // (The workbook is read again from it: its drawings are that file's from now on.)
+        // (The workbook is read again from it: drawn of that file from now on.)
         if (this.view) this.drawings = bytes;
         return file;
     }

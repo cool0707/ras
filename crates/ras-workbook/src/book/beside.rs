@@ -99,11 +99,33 @@ pub(super) fn set_names(file: &mut Workbook, names: Vec<gm::DefinedName>) {
         .filter(|d| builtin_name(d.name()))
         .cloned()
         .collect();
+    // (A name the file has keeps what it has besides: its comment, that it is a function, ...)
+    let mut had: Vec<umya_spreadsheet::DefinedName> = file
+        .defined_names()
+        .iter()
+        .filter(|d| !builtin_name(d.name()))
+        .cloned()
+        .collect();
+    let scope_of = |d: &umya_spreadsheet::DefinedName| {
+        d.has_local_sheet_id()
+            .then(|| d.local_sheet_id() as usize)
+            .filter(|s| *s < sheets)
+    };
     for n in names {
-        let mut d = umya_spreadsheet::DefinedName::default();
+        let mut d = match had
+            .iter()
+            .position(|d| scope_of(d) == n.scope && d.name().eq_ignore_ascii_case(&n.name))
+        {
+            Some(i) => had.remove(i),
+            None => umya_spreadsheet::DefinedName::default(),
+        };
+        d.remove_local_sheet_id();
         d.set_name(n.name);
         d.set_text(fmla::text_to_file(&n.formula));
-        d.set_hidden(n.hidden);
+        // (`hidden` only where it changes: Excel writes no `hidden="0"`.)
+        if d.hidden() != n.hidden {
+            d.set_hidden(n.hidden);
+        }
         if let Some(s) = n.scope.filter(|s| *s < sheets) {
             d.set_local_sheet_id(s as u32);
         }

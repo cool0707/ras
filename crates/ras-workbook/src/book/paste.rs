@@ -158,8 +158,7 @@ impl Book {
                 .collect();
         }
         ws.cells()
-            .iter()
-            .map(|c| (super::at_of(c), c))
+            .map(|(col, row, c)| (super::at_of(col, row), c))
             .filter(|(at, c)| r.contains(*at) && *c.style() != plain)
             .map(|(at, c)| (at, c.style().clone()))
             .collect()
@@ -457,7 +456,7 @@ impl Book {
             && let Some(dv) = ws.data_validations()
         {
             for v in dv.data_validation_list() {
-                let parts: Vec<RangeRef> = ranges(&v.sequence_of_references().get_sqref())
+                let parts: Vec<RangeRef> = ranges(&v.sequence_of_references().sqref())
                     .iter()
                     .filter_map(|r| r.intersection(&from))
                     .map(|r| {
@@ -597,8 +596,7 @@ impl Book {
                     ws.column_dimension_by_number_mut(col).set_width(w);
                 }
                 None if ws.column_dimension_by_number(col).is_some() => {
-                    ws.column_dimension_by_number_mut(col)
-                        .set_width(super::format::DEFAULT_COLUMN_WIDTH);
+                    ws.column_dimension_by_number_mut(col).remove_width();
                 }
                 None => {}
             }

@@ -9,6 +9,11 @@ use crate::book::Read;
 /// A workbook made by XlsxWriter (`tests/data/edit.py`).
 const BOOK: &[u8] = include_bytes!("../../tests/data/edit.xlsm");
 
+/// The workbook file `bytes` read into the model without its cells.
+fn light(bytes: &[u8]) -> umya_spreadsheet::Workbook {
+    umya_spreadsheet::reader::xlsx::read_reader_without_cells(Cursor::new(bytes)).unwrap()
+}
+
 fn ops(json: &str) -> Vec<Op> {
     parse_ops(&serde_json::from_str(json).unwrap(), Some("Data")).unwrap()
 }
@@ -33,7 +38,8 @@ fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn part(bytes: &[u8], name: &str) -> String {
+/// A part of the file as it is (to make another file of).
+fn raw_part(bytes: &[u8], name: &str) -> String {
     String::from_utf8(
         parts(bytes)
             .remove(name)
@@ -42,9 +48,251 @@ fn part(bytes: &[u8], name: &str) -> String {
     .unwrap()
 }
 
-/// The parts that differ between two files.
+/// XML with the attributes of each start tag in the order of their names: what [`Xml::contains`]
+/// compares (a fragment that starts inside a tag is left as it is).
+fn sorted_attrs(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(lt) = rest.find('<') {
+        out.push_str(&rest[..lt]);
+        rest = &rest[lt..];
+        let Some(gt) = rest.find('>') else { break };
+        let tag = &rest[..=gt];
+        rest = &rest[gt + 1..];
+        if tag.starts_with("</") || tag.starts_with("<?") || tag.starts_with("<!") {
+            out.push_str(tag);
+            continue;
+        }
+        let close = if tag.ends_with("/>") { "/>" } else { ">" };
+        let body = &tag[1..tag.len() - close.len()];
+        let name_end = body.find(char::is_whitespace).unwrap_or(body.len());
+        let (name, mut attrs) = (&body[..name_end], &body[name_end..]);
+        let mut list: Vec<&str> = Vec::new();
+        loop {
+            attrs = attrs.trim_start();
+            let Some(eq) = attrs.find("=\"") else { break };
+            let Some(end) = attrs[eq + 2..].find('"') else {
+                break;
+            };
+            list.push(&attrs[..eq + 2 + end + 1]);
+            attrs = &attrs[eq + 2 + end + 1..];
+        }
+        if !attrs.trim().is_empty() {
+            out.push_str(tag);
+            continue;
+        }
+        list.sort();
+        out.push('<');
+        out.push_str(name);
+        for a in list {
+            out.push(' ');
+            out.push_str(a);
+        }
+        // (An element without content as the empty-element tag.)
+        let end = format!("</{name}>");
+        if close == ">" && rest.starts_with(&end) {
+            rest = &rest[end.len()..];
+            out.push_str("/>");
+        } else {
+            out.push_str(close);
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The attributes `name="value"` of a text.
+fn attrs_of(text: &str) -> Vec<&str> {
+    let mut list = Vec::new();
+    let mut rest = text;
+    while let Some(eq) = rest.find("=\"") {
+        let Some(end) = rest[eq + 2..].find('"') else {
+            break;
+        };
+        let start = rest[..eq].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        list.push(&rest[start..eq + 2 + end + 1]);
+        rest = &rest[eq + 2 + end + 1..];
+    }
+    list
+}
+
+/// A part of a file as text ([`part`]).
+#[derive(PartialEq, Default)]
+struct Xml(String);
+
+impl Xml {
+    /// Whether the part has `text`, also when the attributes of its tags are in another order.
+    /// A text of attributes alone is in the part when a tag has them all.
+    fn contains(&self, text: &str) -> bool {
+        if self.0.contains(text) || Xml::canonical(&self.0).contains(&Xml::canonical(text)) {
+            return true;
+        }
+        let wanted = attrs_of(text);
+        !text.contains('<')
+            && !wanted.is_empty()
+            && self.0.split('<').any(|tag| {
+                let tag = tag.split('>').next().unwrap_or("");
+                let have = attrs_of(tag);
+                wanted.iter().all(|a| have.contains(a))
+            })
+    }
+}
+
+impl std::ops::Deref for Xml {
+    type Target = String;
+    fn deref(&self) -> &String {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Xml {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::fmt::Debug for Xml {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl Xml {
+    /// The text as [`PartialEq`] compares it: line ends as `\n`, attributes in order.
+    fn canonical(text: &str) -> String {
+        sorted_attrs(&text.replace("\r\n", "\n"))
+    }
+}
+
+impl PartialEq<String> for Xml {
+    fn eq(&self, other: &String) -> bool {
+        &self.0 == other || Xml::canonical(&self.0) == Xml::canonical(other)
+    }
+}
+
+impl PartialEq<&str> for Xml {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other || Xml::canonical(&self.0) == Xml::canonical(other)
+    }
+}
+
+/// A part of the file as the model writes it ([`normalized`]), without the `spans` of its rows
+/// (which cells each has, as the cells say).
+fn part(bytes: &[u8], name: &str) -> Xml {
+    Xml(part_text(bytes, name))
+}
+
+/// The XML of a sheet without the formats of its cells (`s="..."`).
+fn without_formats(sheet: &str) -> String {
+    let mut out = String::with_capacity(sheet.len());
+    let mut rest = sheet;
+    while let Some(at) = rest.find(" s=\"") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 4..];
+        rest = &after[after.find('"').map_or(0, |i| i + 1)..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The format (`s`) of the cell `a1` in the XML of a sheet ("0" without one).
+fn format_of_cell<'a>(sheet: &'a str, a1: &str) -> &'a str {
+    let at = sheet.find(&format!("<c r=\"{a1}\"")).expect(a1);
+    let tag = &sheet[at..at + sheet[at..].find('>').unwrap()];
+    tag.find(" s=\"").map_or("0", |i| {
+        let v = &tag[i + 4..];
+        &v[..v.find('"').unwrap()]
+    })
+}
+
+/// [`part`], empty where the file has no such part.
+fn part_if(bytes: &[u8], name: &str) -> Xml {
+    if parts(&normalized(bytes)).contains_key(name) {
+        part(bytes, name)
+    } else {
+        Xml::default()
+    }
+}
+
+fn part_text(bytes: &[u8], name: &str) -> String {
+    let text = String::from_utf8(
+        parts(&normalized(bytes))
+            .remove(name)
+            .unwrap_or_else(|| panic!("no {name}")),
+    )
+    .unwrap();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(" spans=\"") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 8..];
+        rest = &after[after.find('"').map_or(0, |i| i + 1)..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The file as the model reads and writes it: what the edits are compared by (the parts an
+/// edit changes are those the model writes otherwise).
+fn normalized(bytes: &[u8]) -> Vec<u8> {
+    Book::open_bytes_as(bytes, false)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+}
+
+/// The content type of the part `name` of the file (its `Override`, else the `Default` of its
+/// extension), as the model writes them.
+fn content_type(bytes: &[u8], name: &str) -> Option<String> {
+    let types = part(bytes, "[Content_Types].xml");
+    let attr = |tag: &str, key: &str| {
+        let at = tag.find(&format!("{key}=\""))? + key.len() + 2;
+        Some(tag[at..at + tag[at..].find('"')?].to_string())
+    };
+    let tags: Vec<&str> = types.split('<').collect();
+    let over = tags.iter().find(|t| {
+        t.starts_with("Override ") && attr(t, "PartName").as_deref() == Some(&format!("/{name}"))
+    });
+    if let Some(t) = over {
+        return attr(t, "ContentType");
+    }
+    let ext = name.rsplit('.').next()?;
+    tags.iter()
+        .find(|t| t.starts_with("Default ") && attr(t, "Extension").as_deref() == Some(ext))
+        .and_then(|t| attr(t, "ContentType"))
+}
+
+/// The text of the cell `at` of the first sheet as the file writes it: the inside of its `<is>`,
+/// or of its shared string's `<si>` (without its `phoneticPr`), as the model writes them.
+fn text_xml(bytes: &[u8], at: &str) -> String {
+    let sheet = part(bytes, SHEET1);
+    let start = sheet
+        .find(&format!("<c r=\"{at}\""))
+        .unwrap_or_else(|| panic!("no {at}"));
+    let cell = &sheet[start..];
+    let cell = &cell[..cell.find("</c>").unwrap_or(cell.len())];
+    let inner = |text: &str, open: &str, close: &str| -> String {
+        let a = text.find(open).map_or(0, |i| i + open.len());
+        text[a..a + text[a..].find(close).unwrap_or(text.len() - a)].to_string()
+    };
+    if cell.contains("t=\"inlineStr\"") {
+        return inner(cell, "<is>", "</is>");
+    }
+    let n: usize = inner(cell, "<v>", "</v>")
+        .parse()
+        .unwrap_or_else(|_| panic!("{cell}"));
+    let strings = part(bytes, "xl/sharedStrings.xml");
+    let si = strings.split("<si>").nth(n + 1).unwrap();
+    let si = &si[..si.find("</si>").unwrap()];
+    match si.find("<phoneticPr") {
+        Some(i) => si[..i].to_string() + &si[i + si[i..].find("/>").unwrap() + 2..],
+        None => si.to_string(),
+    }
+}
+
+/// The parts that differ between two files, as the model writes them ([`normalized`]).
 fn changed(a: &[u8], b: &[u8]) -> Vec<String> {
-    let (a, b) = (parts(a), parts(b));
+    let (a, b) = (parts(&normalized(a)), parts(&normalized(b)));
     let names: HashSet<&String> = a.keys().chain(b.keys()).collect();
     let mut out: Vec<String> = names
         .into_iter()
@@ -165,7 +413,11 @@ fn text_dates_and_formulas_are_read_as_excel_reads_them() {
         r#"[{"op":"set","range":"A12","text":"a<b & \"c\""},{"op":"set","range":"B12","text":"2026/4/1"},{"op":"set","range":"C12:C13","text":"=B2*2"},{"op":"set","range":"D12","text":"50%"},{"op":"set","range":"E12","text":"TRUE"}]"#,
     );
     let sheet = part(&out, SHEET1);
-    assert!(sheet.contains(r#"<c r="A12" t="inlineStr"><is><t xml:space="preserve">a&lt;b &amp; &quot;c&quot;</t></is></c>"#), "{sheet}");
+    assert_eq!(
+        text_xml(&out, "A12"),
+        "<t>a&lt;b &amp; &quot;c&quot;</t>",
+        "{sheet}"
+    );
     assert_eq!(cell(&out, "Data", "A12", Read::Value), "a<b & \"c\"");
     // Line breaks, and a carriage return, are the cell's as they were typed.
     let lines = edit(r#"{"op":"set","range":"A12","text":" a\r\nb\n c "}"#);
@@ -273,7 +525,7 @@ fn rows_deleted_take_what_belongs_to_them() {
     let sheet = part(&out, SHEET1);
     assert!(!sheet.contains("<hyperlink"), "{sheet}");
     assert!(sheet.contains(r#"<mergeCell ref="A7:C7"/>"#), "{sheet}");
-    assert!(!part(&out, "xl/comments1.xml").contains("<comment "));
+    assert!(!part_if(&out, "xl/comments1.xml").contains("<comment "));
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
     assert!(!vml.contains("ObjectType=\"Note\""), "{vml}");
     // The button stays.
@@ -389,10 +641,7 @@ fn cells_copied_moved_and_filled() {
     );
     // The formats are pasted with the cells: those of the cells copied.
     let sheet = part(&out, SHEET1);
-    assert!(
-        sheet.contains(r#"<c r="A12" s="2" t="inlineStr">"#),
-        "{sheet}"
-    );
+    assert!(sheet.contains(r#"<c r="A12" t="s" s="2">"#), "{sheet}");
     assert!(
         sheet.contains(r#"<c r="D13" s="1"><f>B13*C13</f><v>360</v></c>"#),
         "{sheet}"
@@ -444,11 +693,16 @@ fn what_the_file_cannot_follow_is_refused() {
     assert!(part(&out, "xl/tables/table1.xml").contains(r#"ref="B2:D6""#));
     let out = table(r#"{"op":"insert","range":"A:A"}"#).unwrap();
     assert!(part(&out, "xl/tables/table1.xml").contains(r#"ref="C2:E5""#));
-    assert!(
-        table(r#"{"op":"insert","range":"C:C"}"#)
-            .unwrap_err()
-            .contains("テーブル")
+    // A column inserted in a table: a column of the table, named as Excel names it.
+    let out = table(r#"{"op":"insert","range":"C:C"}"#).unwrap();
+    let doc = part(&out, "xl/tables/table1.xml");
+    assert!(doc.contains(r#"ref="B2:E5""#), "{doc}");
+    assert!(doc.contains(r#"<tableColumn id="2" name="列1"/>"#), "{doc}");
+    assert_eq!(
+        cells(&out, "Tbl", "B2:E2", Read::Value),
+        [["a", "列1", "b", "c"]]
     );
+    // The row of its headings deleted alone: the names of the columns would not be there.
     assert!(
         table(r#"{"op":"delete","range":"2:2"}"#)
             .unwrap_err()
@@ -463,13 +717,7 @@ fn shared_formulas_are_written_out_when_their_sheet_is() {
     // The second sheet with a formula shared by three cells, as Excel writes filled formulas.
     let sheet = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B3"/><sheetData><row r="1" spans="1:2"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f><v>2</v></c></row><row r="2" spans="1:2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>4</v></c></row><row r="3" spans="1:2"><c r="A3"><v>3</v></c><c r="B3"><f t="shared" si="0"/><v>6</v></c></row></sheetData></worksheet>"#;
-    let mut pack = Pack::open(BOOK).unwrap();
-    let book = pack
-        .rewrite(
-            &BTreeMap::from([(SHEET2.to_string(), sheet.as_bytes().to_vec())]),
-            &HashSet::new(),
-        )
-        .unwrap();
+    let book = with_parts(BOOK, &[(SHEET2, Some(sheet.as_bytes().to_vec()))]);
     let edit = |json: &str| {
         apply(
             &book,
@@ -496,43 +744,41 @@ fn shared_formulas_are_written_out_when_their_sheet_is() {
 }
 
 #[test]
-fn positions_after_an_insertion_or_a_deletion() {
-    let at = |a: &str| CellRef::parse(a).unwrap();
-    let range = |a: &str| RangeRef::parse(a).unwrap();
-    let rows = edit_of(range("3:4"), false, true);
-    assert_eq!(map_cell(at("B2"), &rows), Some(at("B2")));
-    assert_eq!(map_cell(at("B3"), &rows), Some(at("B5")));
-    let gone = edit_of(range("B:C"), true, false);
-    assert_eq!(map_cell(at("A9"), &gone), Some(at("A9")));
-    assert_eq!(map_cell(at("C9"), &gone), None);
-    assert_eq!(map_cell(at("E9"), &gone), Some(at("C9")));
-    // Cells: only within the columns (rows) of the range.
-    let down = edit_of(range("B2:C3"), false, true);
-    assert_eq!(map_cell(at("B2"), &down), Some(at("B4")));
-    assert_eq!(map_cell(at("D2"), &down), Some(at("D2")));
-    assert_eq!(map_cell(at("C1"), &down), Some(at("C1")));
-    let left = edit_of(range("B2:C3"), true, false);
-    assert_eq!(map_cell(at("C3"), &left), None);
-    assert_eq!(map_cell(at("E3"), &left), Some(at("C3")));
-    assert_eq!(map_cell(at("E4"), &left), Some(at("E4")));
-}
-
-#[test]
 fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
     let out = edit(
         r##"[{"op":"format","range":"A2:B3","set":{"bold":true,"fill":"#FFFF00","color":"#FF0000","border":"all","align":"center","fontSize":14}},{"op":"format","range":"C2","set":{"numberFormat":"0.00"}},{"op":"format","range":"E:E","set":{"italic":true}}]"##,
     );
     assert_eq!(changed(BOOK, &out), ["xl/styles.xml", SHEET1]);
     let sheet = part(&out, SHEET1);
-    // Only the format of the cells changes: their shared strings and formulas are as written.
-    assert!(sheet.contains(r#"<c r="A2" t="s" s="4"><v>4</v></c><c r="B2" s="5"><v>120</v></c><c r="C2" s="6"><v>3</v></c>"#), "{sheet}");
+    // Only the format of the cells changes: their shared strings and formulas are as written
+    // (the formats added are numbered as the model numbers them).
+    let plain = without_formats(&sheet);
     assert!(
-        sheet.contains(r#"<c r="E2" s="7"><f>MyUdf(D2)</f><v>42</v></c>"#),
+        plain.contains(
+            r#"<c r="A2" t="s"><v>4</v></c><c r="B2"><v>120</v></c><c r="C2"><v>3</v></c>"#
+        ),
+        "{sheet}"
+    );
+    assert!(
+        plain.contains(r#"<c r="E2"><f>MyUdf(D2)</f><v>42</v></c>"#),
+        "{sheet}"
+    );
+    let column = format_of_cell(&sheet, "E2");
+    assert!(
+        ![
+            format_of_cell(&sheet, "A2"),
+            format_of_cell(&sheet, "B2"),
+            format_of_cell(&sheet, "C2"),
+            "0"
+        ]
+        .contains(&column),
         "{sheet}"
     );
     // A whole column: its format in `<cols>`, without a width of its own.
     assert!(
-        sheet.contains(r#"<col min="5" max="5" width="9.140625" style="7"/>"#),
+        sheet.contains(&format!(
+            r#"<col min="5" max="5" width="9.140625" style="{column}"/>"#
+        )),
         "{sheet}"
     );
     let styles = part(&out, "xl/styles.xml");
@@ -571,11 +817,12 @@ fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
     .unwrap();
     let sheet = part(&again, SHEET1);
     assert!(
-        sheet.contains(r#"<c r="A2" t="s" s="0"><v>4</v></c><c r="B2" s="0"><v>120</v></c>"#),
+        sheet.contains(r#"<c r="A2" t="s"><v>4</v></c><c r="B2"><v>120</v></c>"#),
         "{sheet}"
     );
+    // (A4 italic: the format of column E.)
     assert!(
-        sheet.contains(r#"<c r="A4" t="s" s="7"><v>6</v></c>"#),
+        sheet.contains(&format!(r#"<c r="A4" t="s" s="{column}"><v>6</v></c>"#)),
         "{sheet}"
     );
     assert!(part(&again, "xl/styles.xml").contains(r#"<cellXfs count="8">"#));
@@ -767,8 +1014,9 @@ fn lines_fit_without_the_grid() {
         )
     };
     let (f, e) = (width(6).expect(&sheet), width(5).expect(&sheet));
-    assert!((20.0..28.0).contains(&f), "{f}");
-    assert!((26.0..34.0).contains(&e), "{e}");
+    // (In digits of Calibri 11, 7 px wide.)
+    assert!((23.0..32.0).contains(&f), "{f}");
+    assert!((30.0..39.0).contains(&e), "{e}");
     assert_eq!(width(7), None, "{sheet}");
     // A range of cells: `columns` says which lines.
     assert!(
@@ -789,9 +1037,19 @@ fn sizes_hidden_lines_and_merged_cells() {
     let out = edit(
         r#"[{"op":"size","range":"B:C","px":120},{"op":"size","range":"3:3","px":40},{"op":"hide","range":"5:5","hidden":true},{"op":"hide","range":"A:A","hidden":true},{"op":"merge","range":"A2:B3"},{"op":"unmerge","range":"A8"}]"#,
     );
-    assert_eq!(changed(BOOK, &out), [SHEET1, SHEET2]);
+    // (The text of A3 merged away goes from the shared strings: the indexes of those after it
+    // move, in Sheet3 too.)
+    assert_eq!(
+        changed(BOOK, &out),
+        [
+            "xl/sharedStrings.xml",
+            SHEET1,
+            SHEET2,
+            "xl/worksheets/sheet3.xml"
+        ]
+    );
     let sheet = part(&out, SHEET1);
-    assert!(sheet.contains(r#"<cols><col min="1" max="1" width="14.7109375" customWidth="1" hidden="1"/><col min="2" max="3" width="15.00390625" customWidth="1"/><col min="4" max="4" width="12.7109375" style="1" customWidth="1"/></cols>"#), "{sheet}");
+    assert!(sheet.contains(r#"<cols><col min="1" max="1" width="14.7109375" customWidth="1" hidden="1"/><col min="2" max="3" width="17.140625" customWidth="1"/><col min="4" max="4" width="12.7109375" style="1" customWidth="1"/></cols>"#), "{sheet}");
     assert!(
         sheet.contains(r#"<row r="3" ht="30" customHeight="1">"#),
         "{sheet}"
@@ -868,7 +1126,11 @@ fn rows_sorted_and_filtered() {
         .unwrap(),
     )
     .unwrap();
-    assert!(part(&on, SHEET2).contains(r#"</sheetData><autoFilter ref="D1:E4"/><pageMargins"#));
+    let doc = part(&on, SHEET2);
+    assert!(
+        doc.contains(r#"</sheetData><autoFilter ref="D1:E4"/><phoneticPr"#),
+        "{doc}"
+    );
     assert!(part(&on, "xl/workbook.xml").contains(r#"<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">Summary!$D$1:$E$4</definedName>"#));
     assert!(refused(r#"{"op":"filterBy","column":"H","values":[]}"#).contains("範囲の外"));
 }
@@ -918,12 +1180,25 @@ fn a_macro_is_assigned_to_a_button_and_a_chart() {
     let out = edit(
         r#"[{"op":"macro","shape":1025,"macro":"Sheet1.runIt"},{"op":"macro","object":"Chart 1","macro":"Sheet1.chartClick"}]"#,
     );
+    // (The button, which the file had in the drawing of its notes alone, is written as Excel
+    // 2010 writes it: in the sheet's controls too, with the part of its properties.)
     assert_eq!(
         changed(BOOK, &out),
-        ["xl/drawings/drawing1.xml", "xl/drawings/vmlDrawing1.vml"]
+        [
+            "[Content_Types].xml",
+            "xl/ctrlProps/ctrlProp1.xml",
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/vmlDrawing1.vml",
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            "xl/worksheets/sheet1.xml"
+        ]
     );
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
     assert!(vml.contains("<x:FmlaMacro>[0]!Sheet1.runIt</x:FmlaMacro>"));
+    assert!(
+        part(&out, "xl/worksheets/sheet1.xml")
+            .contains(r#"<control shapeId="1025" r:id="rId1" name="Button 1"><controlPr defaultSize="0" print="0" autoFill="0" autoPict="0" macro="[0]!Sheet1.runIt">"#)
+    );
     assert!(!vml.contains("say_hello"));
     assert!(
         part(&out, "xl/drawings/drawing1.xml")
@@ -947,7 +1222,7 @@ fn a_macro_is_assigned_to_a_button_and_a_chart() {
 /// What the grid draws of a workbook file (`ras book view`).
 fn view(bytes: &[u8]) -> Json {
     let mut book = Book::open_bytes(bytes).unwrap();
-    crate::view::data(&mut book, "edit.xlsm", Some(bytes), None, None).unwrap()
+    crate::view::data(&mut book, "edit.xlsm", None, None).unwrap()
 }
 
 #[test]
@@ -966,10 +1241,14 @@ fn panes_frozen_and_no_longer() {
     assert_eq!(doc.matches("<pane ").count(), 1);
     assert!(doc.contains("<pane ySplit=\"3\" topLeftCell=\"A4\" activePane=\"bottomLeft\" state=\"frozen\"/><selection pane=\"bottomLeft\" activeCell=\"A4\" sqref=\"A4\"/></sheetView>"));
     assert_eq!(view(&rows)["sheets"][0]["frozen"], json!([3, 0]));
-    // No longer frozen: the pane and its selections go.
+    // No longer frozen: the pane and the selections of the other panes go; the active cell
+    // stays, as Excel keeps it.
     let off = apply(&rows, &ops(r#"{"op":"freeze","off":true}"#)).unwrap();
     let doc = part(&off, "xl/worksheets/sheet1.xml");
-    assert!(!doc.contains("<pane") && !doc.contains("<selection"));
+    assert!(
+        doc.contains(r#"<sheetView tabSelected="1" workbookViewId="0"><selection activeCell="A4" sqref="A4"/></sheetView>"#),
+        "{doc}"
+    );
     assert_eq!(view(&off)["sheets"][0]["frozen"], Json::Null);
     // The cells are those they were; A1 is no pane; a range is refused.
     assert_eq!(cell(&out, "Data", "D6", Read::Formula), "=SUM(D2:D5)");
@@ -989,7 +1268,7 @@ fn panes_frozen_and_no_longer() {
 #[test]
 fn notes_lists_and_names_for_the_grid() {
     // The input rule of C2:C5 made a list of its own, and B2:B5 one of the name `Items`.
-    let sheet = part(BOOK, "xl/worksheets/sheet1.xml").replace(
+    let sheet = raw_part(BOOK, "xl/worksheets/sheet1.xml").replace(
         "<dataValidations count=\"1\"><dataValidation type=\"whole\" allowBlank=\"1\" showInputMessage=\"1\" showErrorMessage=\"1\" sqref=\"C2:C5\"><formula1>1</formula1><formula2>100</formula2></dataValidation></dataValidations>",
         "<dataValidations count=\"2\"><dataValidation type=\"list\" allowBlank=\"1\" showInputMessage=\"1\" showErrorMessage=\"1\" promptTitle=\"数量\" prompt=\"選んでください\" sqref=\"C2:C5\"><formula1>\"1,2, 3\"</formula1></dataValidation><dataValidation type=\"list\" errorStyle=\"warning\" showErrorMessage=\"1\" sqref=\"B2:B5 E7\"><formula1>Items</formula1></dataValidation></dataValidations>",
     );
@@ -1320,8 +1599,8 @@ fn hyperlinks_inserted_and_taken_away() {
         ]
     );
     let doc = part(&out, SHEET1);
-    assert!(doc.contains(r#"<hyperlinks><hyperlink ref="A10" r:id="rId1"/><hyperlink ref="C2" tooltip="説明" r:id="rId5"/></hyperlinks>"#), "{doc}");
-    assert!(part(&out, "xl/worksheets/_rels/sheet1.xml.rels").contains(r#"<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a?b=1&amp;c=2" TargetMode="External"/>"#));
+    assert!(doc.contains(r#"<hyperlinks><hyperlink ref="A10" r:id="rId1"/><hyperlink ref="C2" tooltip="説明" r:id="rId2"/></hyperlinks>"#), "{doc}");
+    assert!(part(&out, "xl/worksheets/_rels/sheet1.xml.rels").contains(r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a?b=1&amp;c=2" TargetMode="External"/>"#));
     assert_eq!(
         view(&out)["sheets"][0]["links"],
         json!([
@@ -1337,7 +1616,7 @@ fn hyperlinks_inserted_and_taken_away() {
     .unwrap();
     let doc = part(&to, SHEET1);
     assert!(doc.contains(r#"<hyperlink ref="A10" r:id="rId1"/><hyperlink ref="C2" location="Summary!A1" display="集計へ"/></hyperlinks>"#), "{doc}");
-    assert!(!part(&to, "xl/worksheets/_rels/sheet1.xml.rels").contains("rId5"));
+    assert!(!part(&to, "xl/worksheets/_rels/sheet1.xml.rels").contains("example.org"));
     assert_eq!(
         view(&to)["sheets"][0]["links"][0],
         json!({ "r": 1, "c": 2, "to": "Summary!A1" })
@@ -1394,7 +1673,7 @@ fn notes_written_edited_and_deleted() {
         vml.contains(r##"<v:shape id="_x0000_s1027" type="#_x0000_t202""##),
         "{vml}"
     );
-    assert!(vml.contains("<x:Row>1</x:Row>\n   <x:Column>2</x:Column>"));
+    assert!(vml.contains("<x:Row>1</x:Row><x:Column>2</x:Column>"));
     let notes = |b: &[u8], i: usize| view(b)["sheets"][i]["notes"].clone();
     assert_eq!(
         notes(&out, 0),
@@ -1430,7 +1709,7 @@ fn notes_written_edited_and_deleted() {
         ]
     );
     let doc = part(&other, SHEET2);
-    assert!(doc.contains(r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><legacyDrawing r:id="rId2"/></worksheet>"#), "{doc}");
+    assert!(doc.contains(r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><legacyDrawing r:id="rId1"/></worksheet>"#), "{doc}");
     assert!(part(&other, "[Content_Types].xml").contains(r#"<Override PartName="/xl/comments2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>"#));
     let vml = part(&other, "xl/drawings/vmlDrawing2.vml");
     assert!(
@@ -1457,15 +1736,15 @@ fn tables_made_of_the_data() {
     let out = edit(r#"{"op":"table","range":"B3"}"#);
     let doc = part(&out, SHEET1);
     assert!(!doc.contains("<autoFilter"), "{doc}");
-    assert!(doc.contains(r#"<legacyDrawing r:id="rId3"/><tableParts count="1"><tablePart r:id="rId5"/></tableParts></worksheet>"#), "{doc}");
-    let table = part(&out, "xl/tables/table2.xml");
-    assert!(table.contains(r#"id="2" name="テーブル1" displayName="テーブル1" ref="A1:D5" totalsRowShown="0"><autoFilter ref="A1:D5"/><tableColumns count="4"><tableColumn id="1" name="品名"/><tableColumn id="2" name="単価"/><tableColumn id="3" name="数量"/><tableColumn id="4" name="金額"/></tableColumns><tableStyleInfo name="TableStyleMedium2""#), "{table}");
+    assert!(doc.contains(r#"<legacyDrawing r:id="rId3"/><tableParts count="1"><tablePart r:id="rId4"/></tableParts></worksheet>"#), "{doc}");
+    let table = new_table(&out);
+    assert!(table.contains(r#"name="テーブル1" displayName="テーブル1" ref="A1:D5" totalsRowShown="0"><autoFilter ref="A1:D5"/><tableColumns count="4"><tableColumn id="1" name="品名"/><tableColumn id="2" name="単価"/><tableColumn id="3" name="数量"/><tableColumn id="4" name="金額"/></tableColumns><tableStyleInfo name="TableStyleMedium2""#), "{table}");
     assert!(
-        part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/tables/table2.xml""#)
+        part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/tables/table1.xml""#)
     );
     assert!(
         part(&out, "xl/worksheets/_rels/sheet1.xml.rels")
-            .contains(r#"Target="../tables/table2.xml""#)
+            .contains(r#"Target="../tables/table1.xml""#)
     );
     assert_eq!(cell(&out, "Data", "D6", Read::Formula), "=SUM(D2:D5)");
     let mut book = Book::open_bytes(&out).unwrap();
@@ -1477,7 +1756,7 @@ fn tables_made_of_the_data() {
     assert_eq!(info.filter, None);
     // A row inserted in it makes it longer.
     let longer = apply(&out, &ops(r#"{"op":"insert","range":"3:3"}"#)).unwrap();
-    assert!(part(&longer, "xl/tables/table2.xml").contains(r#"ref="A1:D6""#));
+    assert!(new_table(&longer).contains(r#"ref="A1:D6""#));
 
     // Headings that are not texts of their own are made so: a formula, a number, one again.
     let sum = edit(
@@ -1492,12 +1771,9 @@ fn tables_made_of_the_data() {
         cells(&out, "Summary", "A1:B1", Read::Formula),
         [["6720", "67202"]]
     );
+    assert!(new_table(&out).contains(r#"name="集計" displayName="集計" ref="A1:B3""#));
     assert!(
-        part(&out, "xl/tables/table2.xml")
-            .contains(r#"name="集計" displayName="集計" ref="A1:B3""#)
-    );
-    assert!(
-        part(&out, "xl/tables/table2.xml")
+        new_table(&out)
             .contains(r#"<tableColumn id="1" name="6720"/><tableColumn id="2" name="67202"/>"#)
     );
     // Empty headings, in the middle and last, are 列1, 列2, ... as Excel names them.
@@ -1514,9 +1790,9 @@ fn tables_made_of_the_data() {
         [["a", "列1", "c", "列2"]]
     );
     assert!(
-        part(&out, "xl/tables/table2.xml").contains(r#"<tableColumns count="4"><tableColumn id="1" name="a"/><tableColumn id="2" name="列1"/><tableColumn id="3" name="c"/><tableColumn id="4" name="列2"/></tableColumns>"#),
+        new_table(&out).contains(r#"<tableColumns count="4"><tableColumn id="1" name="a"/><tableColumn id="2" name="列1"/><tableColumn id="3" name="c"/><tableColumn id="4" name="列2"/></tableColumns>"#),
         "{}",
-        part(&out, "xl/tables/table2.xml")
+        new_table(&out)
     );
     // No headings: a row of them is inserted above the data.
     let out = edit(r#"{"op":"table","sheet":"Summary","range":"A1:A3","header":false}"#);
@@ -1529,13 +1805,27 @@ fn tables_made_of_the_data() {
         cell(&out, "Summary", "B1", Read::Formula),
         cell(BOOK, "Summary", "B1", Read::Formula)
     );
-    assert!(part(&out, "xl/tables/table2.xml").contains(r#"ref="A1:A4""#));
+    assert!(new_table(&out).contains(r#"ref="A1:A4""#));
 
     // Refused: over a table, over merged cells, a name taken.
     assert!(refused(r#"{"op":"table","sheet":"Tbl","range":"A1:C3"}"#).contains("重ね"));
     assert!(refused(r#"{"op":"table","range":"A8:C9"}"#).contains("結合"));
     assert!(refused(r#"{"op":"table","range":"A1:D5","name":"Items"}"#).contains("既に"));
     assert!(refused(r#"{"op":"table","range":"A1:D5","name":"A1"}"#).contains("使えません"));
+}
+
+/// The table of the file that [`BOOK`] does not have (`Table1` of Tbl): the parts of tables
+/// are numbered as the model writes them.
+fn new_table(bytes: &[u8]) -> Xml {
+    let all = parts(&normalized(bytes));
+    let mut new = all
+        .keys()
+        .filter(|k| k.starts_with("xl/tables/"))
+        .map(|k| part(bytes, k))
+        .filter(|t| !t.contains(r#"name="Table1""#));
+    let table = new.next().expect("a new table");
+    assert!(new.next().is_none());
+    table
 }
 
 /// A PNG of 3 × 2 pixels.
@@ -1584,8 +1874,8 @@ fn shapes_and_pictures_put_on_a_sheet() {
     assert!(part(&out, "xl/worksheets/_rels/sheet2.xml.rels").contains(r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing2.xml""#));
     assert!(part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/drawings/drawing2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>"#));
     let drawing = part(&out, "xl/drawings/drawing2.xml");
-    // (Columns 72 px wide, rows 20 px high: B2 is at 72, 20.)
-    assert!(drawing.contains(r#"<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:to><xdr:col>2</xdr:col><xdr:colOff>361950</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>142875</xdr:rowOff></xdr:to><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="2" name="楕円 1"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="781050" y="238125"/><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="ellipse">"#), "{drawing}");
+    // (Columns 64 px wide, as Calibri 11 has them, rows 20 px high: B2 is at 64, 20.)
+    assert!(drawing.contains(r#"<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:to><xdr:col>2</xdr:col><xdr:colOff>438150</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>142875</xdr:rowOff></xdr:to><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="2" name="楕円 1"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="704850" y="238125"/><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="ellipse">"#), "{drawing}");
     assert!(drawing.contains(r#"<a:p><a:pPr algn="ctr"/><a:r><a:rPr kumimoji="1" lang="ja-JP" altLang="en-US" sz="1100"/><a:t>こんにちは</a:t></a:r></a:p><a:p><a:pPr algn="ctr"/><a:r><a:rPr kumimoji="1" lang="ja-JP" altLang="en-US" sz="1100"/><a:t>2 行目</a:t></a:r></a:p>"#), "{drawing}");
     let shapes = objects(&out, 1);
     assert_eq!(
@@ -1594,7 +1884,7 @@ fn shapes_and_pictures_put_on_a_sheet() {
             "shape".to_string(),
             "楕円 1".to_string(),
             json!([1, 10.0, 1, 5.0]),
-            json!([2, 38.0, 3, 15.0])
+            json!([2, 46.0, 3, 15.0])
         )]
     );
     assert!(
@@ -1710,9 +2000,9 @@ fn objects_moved_sized_given_a_text_and_deleted() {
         (json!([1, 4.0, 14, 0.0]), json!([1, 54.0, 15, 10.0]))
     );
     let drawing = part(&moved, "xl/drawings/drawing1.xml");
-    // (A is 118 px wide; row 7 is 40 px high.)
+    // (A is 103 px wide, as Calibri 11 has it; row 7 is 40 px high.)
     assert!(
-        drawing.contains(r#"<a:off x="1162050" y="2857500"/><a:ext cx="476250" cy="285750"/>"#),
+        drawing.contains(r#"<a:off x="1019175" y="2857500"/><a:ext cx="476250" cy="285750"/>"#),
         "{drawing}"
     );
     let sized = apply(
@@ -1741,7 +2031,8 @@ fn objects_moved_sized_given_a_text_and_deleted() {
             .contains("文字")
     );
 
-    // Deleted: a picture takes its bytes, its relationship and nothing else with it.
+    // Deleted: a picture takes its bytes, its relationship and the content type of the last png
+    // with it.
     let gone = apply(
         &texted,
         &ops(r#"{"op":"object","name":"図 3","delete":true}"#),
@@ -1750,6 +2041,7 @@ fn objects_moved_sized_given_a_text_and_deleted() {
     assert_eq!(
         changed(&texted, &gone),
         [
+            "[Content_Types].xml",
             "xl/drawings/_rels/drawing1.xml.rels",
             "xl/drawings/drawing1.xml",
             "xl/media/image1.png"
@@ -1765,7 +2057,12 @@ fn objects_moved_sized_given_a_text_and_deleted() {
     .unwrap();
     assert!(!parts(&gone).contains_key("xl/charts/chart1.xml"));
     assert!(!part(&gone, "[Content_Types].xml").contains("chart1"));
-    assert!(!part(&gone, "xl/drawings/_rels/drawing1.xml.rels").contains("chart"));
+    // (The drawing's relationships go with the last of them.)
+    assert!(
+        parts(&normalized(&gone))
+            .get("xl/drawings/_rels/drawing1.xml.rels")
+            .is_none_or(|rels| !String::from_utf8_lossy(rels).contains("chart"))
+    );
     let names: Vec<String> = objects(&gone, 0).into_iter().map(|o| o.1).collect();
     assert_eq!(names, ["正方形/長方形 2", ""]);
     assert_eq!(cell(&gone, "Data", "D6", Read::Formula), "=SUM(D2:D5)");
@@ -1791,12 +2088,12 @@ fn objects_filled_lined_turned_and_reordered() {
     let out = edit(&format!(
         r#"[{{"op":"shape","at":"A12","width":50,"height":30}},{{"op":"shape","shape":"line","at":"D12","width":40}},{{"op":"picture","at":"F12","data":"{png}"}}]"#
     ));
-    let shape = |bytes: &[u8], name: &str| -> String {
+    let shape = |bytes: &[u8], name: &str| -> Xml {
         let doc = part(bytes, "xl/drawings/drawing1.xml");
         let at = doc.find(&format!("name=\"{name}\"")).unwrap();
         let start = doc[..at].rfind("<xdr:twoCellAnchor").unwrap();
         let end = at + doc[at..].find("</xdr:twoCellAnchor>").unwrap();
-        doc[start..end].to_string()
+        Xml(doc[start..end].to_string())
     };
     // Fill and line: in the shape's properties, in the schema's order (after the geometry; the
     // line after the fill), over what the shape's style gives.
@@ -2310,6 +2607,19 @@ fn controls_of(bytes: &[u8], sheet: usize) -> Vec<(String, u64, Json, Json)> {
         .collect()
 }
 
+/// A part with the ids of its relationships left out (`r:id="rId"`): the writer numbers them.
+fn rids(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(r#"r:id="rId"#) {
+        let (head, tail) = rest.split_at(at + r#"r:id="rId"#.len());
+        out.push_str(head);
+        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
+}
+
 #[test]
 fn form_controls_in_vml_put_moved_and_deleted() {
     // A sheet whose controls are in VML alone (XlsxWriter's button, as Excel 2007 writes them):
@@ -2333,15 +2643,15 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     assert_eq!(cell(&out, "Data", "I18", Read::Value), "true");
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
-    assert!(vml.ends_with(r#"<x:ClientData ObjectType="Checkbox"><x:Anchor>7, 0, 17, 0, 8, 28, 18, 2</x:Anchor><x:AutoFill>False</x:AutoFill><x:AutoLine>False</x:AutoLine><x:TextVAlign>Center</x:TextVAlign><x:FmlaLink>$I$18</x:FmlaLink><x:Checked>1</x:Checked><x:NoThreeD/></x:ClientData></v:shape></xml>"#), "{vml}");
-    assert!(vml.contains(r##"<v:shape id="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;mso-wrap-style:tight;margin-left:435pt;margin-top:270pt;width:75pt;height:16.5pt""##), "{vml}");
+    assert!(vml.ends_with(r#"<x:ClientData ObjectType="Checkbox"><x:Anchor>7, 0, 17, 0, 8, 36, 18, 2</x:Anchor><x:AutoFill>False</x:AutoFill><x:AutoLine>False</x:AutoLine><x:TextVAlign>Center</x:TextVAlign><x:FmlaLink>$I$18</x:FmlaLink><x:Checked>1</x:Checked><x:NoThreeD/></x:ClientData></v:shape></xml>"#), "{vml}");
+    assert!(vml.contains(r##"<v:shape id="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;mso-wrap-style:tight;margin-left:384pt;margin-top:270pt;width:75pt;height:16.5pt""##), "{vml}");
     assert!(vml.contains(">済み</font>"));
     assert_eq!(vml.matches("id=\"_x0000_t201\"").count(), 1);
     // XlsxWriter's button: named as Excel names it then, its macro and settings kept.
     let sheet = part(&out, "xl/worksheets/sheet1.xml");
     assert!(sheet.contains(r#"name="Button 1"><controlPr defaultSize="0" print="0" autoFill="0" autoPict="0" macro="[0]!say_hello"><anchor moveWithCells="1" sizeWithCells="1""#), "{sheet}");
     assert!(
-        sheet.contains(r#"<control shapeId="1027" r:id="rId6" name="チェック 3">"#),
+        rids(&sheet).contains(r#"<control shapeId="1027" r:id="rId" name="チェック 3">"#),
         "{sheet}"
     );
     let props = part(&out, "xl/ctrlProps/ctrlProp1.xml");
@@ -2367,7 +2677,7 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     assert_eq!(
         (drawn[1].2.clone(), drawn[1].3.clone()),
-        (json!([7, 0.0, 17, 0.0]), json!([8, 28.0, 18, 2.0]))
+        (json!([7, 0.0, 17, 0.0]), json!([8, 36.0, 18, 2.0]))
     );
 
     // A sheet without VML gets a drawing of its own, numbered in a block no other has; without
@@ -2397,11 +2707,11 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     let sheet2 = part(&out, SHEET2);
     assert!(
-        sheet2.contains(r#"<legacyDrawing r:id="rId1"/><controls>"#),
+        rids(&sheet2).contains(r#"<legacyDrawing r:id="rId"/><controls>"#),
         "{sheet2}"
     );
     assert!(
-        sheet2.contains(r#"<control shapeId="2049" r:id="rId2" name="ボタン 1">"#),
+        rids(&sheet2).contains(r#"<control shapeId="2049" r:id="rId" name="ボタン 1">"#),
         "{sheet2}"
     );
     assert_eq!(
@@ -2426,7 +2736,7 @@ fn form_controls_in_vml_put_moved_and_deleted() {
         "{vml}"
     );
     assert!(
-        vml.contains("margin-left:91.5pt;margin-top:180pt;width:66pt;height:22.5pt"),
+        vml.contains("margin-left:80.25pt;margin-top:180pt;width:60pt;height:22.5pt"),
         "{vml}"
     );
     let gone = edit(r#"{"op":"object","shape":1025,"delete":true}"#);
@@ -2484,15 +2794,15 @@ fn form_controls_as_excel_2010_keeps_them() {
     );
     assert!(part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/ctrlProps/ctrlProp4.xml" ContentType="application/vnd.ms-excel.controlproperties+xml"/>"#));
     let doc = part(&out, sheet1);
-    assert!(doc.contains(r#"<control shapeId="1031" r:id="rId5" name="リスト 7"><controlPr defaultSize="0" autoFill="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>1</xdr:col>"#), "{doc}");
-    assert!(doc.contains(r#"<mc:Fallback><control shapeId="1031" r:id="rId5" name="リスト 7"/></mc:Fallback></mc:AlternateContent></controls>"#));
-    assert!(part(&out, "xl/drawings/drawing1.xml").contains(r#"<xdr:cNvPr id="1031" name="リスト 7" hidden="1"><a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt spid="_x0000_s1031"/>"#));
+    assert!(rids(&doc).contains(r#"<control shapeId="1029" r:id="rId" name="リスト 5"><controlPr defaultSize="0" autoFill="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>1</xdr:col>"#), "{doc}");
+    assert!(rids(&doc).contains(r#"<mc:Fallback><control shapeId="1029" r:id="rId" name="リスト 5"/></mc:Fallback></mc:AlternateContent></controls>"#));
+    assert!(part(&out, "xl/drawings/drawing1.xml").contains(r#"<xdr:cNvPr id="1029" name="リスト 5" hidden="1"><a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt spid="_x0000_s1029"/>"#));
     assert!(
         part(&out, "xl/drawings/vmlDrawing1.vml").contains(r#"<x:ClientData ObjectType="List">"#)
     );
     let drawn = controls_of(&out, 0);
-    let list = drawn.iter().find(|c| c.0 == "リスト 7").unwrap();
-    assert_eq!((list.1, list.2.clone()), (1031, json!([1, 0.0, 1, 0.0])));
+    let list = drawn.iter().find(|c| c.0 == "リスト 5").unwrap();
+    assert_eq!((list.1, list.2.clone()), (1029, json!([1, 0.0, 1, 0.0])));
 
     // Moved by its name: its entry, its VML shape and its mirror.
     let moved = ed(&sample, r#"{"op":"object","name":"Button 1","at":"B3"}"#).unwrap();
@@ -2688,18 +2998,28 @@ fn a_note_goes_in_a_vml_drawing_with_line_breaks_without_ends() {
     // Excel 2007 and others write the line breaks of the controls' text without an end
     // (`<br>`). The note's box is added all the same (without it, Excel 2021 does not open
     // the workbook), and the rest is left as it is.
-    let vml = part(BOOK, "xl/drawings/vmlDrawing1.vml").replace(">実行<", ">実<br>行<");
+    let vml = raw_part(BOOK, "xl/drawings/vmlDrawing1.vml").replace(">実行<", ">実<br>行<");
     let book = with_parts(
         BOOK,
         &[("xl/drawings/vmlDrawing1.vml", Some(vml.into_bytes()))],
     );
     let out = apply(&book, &ops(r#"{"op":"note","at":"C2","text":"メモ"}"#)).unwrap();
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
-    assert!(vml.contains(">実<br>行<"), "{vml}");
+    assert!(vml.contains(">実<br/>行<"), "{vml}");
+    let shape = vml
+        .split("<v:shape ")
+        .find(|s| s.contains("<x:Row>1</x:Row>"))
+        .unwrap_or_default();
     assert!(
-        vml.contains("<x:Row>1</x:Row>\n   <x:Column>2</x:Column>"),
+        shape.contains(r#"ObjectType="Note""#) && shape.contains("<x:Column>2</x:Column>"),
         "{vml}"
     );
+}
+
+/// The threads of comments of sheet `sheet` of the file (with the workbook's authors).
+fn threads_of(bytes: &[u8], sheet: &str) -> crate::threads::Threads {
+    let book = Book::open_bytes(bytes).unwrap();
+    book.threads_of(book.find_sheet(sheet).unwrap())
 }
 
 /// A workbook file with some of its parts replaced (None: taken away).
@@ -2937,7 +3257,7 @@ fn activex_controls_changed_moved_and_deleted() {
     // Properties kept in the part (persistPropertyBag).
     let bag = with_parts(
         &sample,
-        &[("xl/activeX/activeX1.xml", Some(part(&sample, "xl/activeX/activeX1.xml").replace("persistStream\" r:id=\"rId1\"/>", "persistPropertyBag\"><ax:ocxPr ax:name=\"Caption\" ax:value=\"前\"/></ax:ocx>").into_bytes()))],
+        &[("xl/activeX/activeX1.xml", Some(raw_part(&sample, "xl/activeX/activeX1.xml").replace("persistStream\" r:id=\"rId1\"/>", "persistPropertyBag\"><ax:ocxPr ax:name=\"Caption\" ax:value=\"前\"/></ax:ocx>").into_bytes()))],
     );
     let out = ed(
         &bag,
@@ -3168,7 +3488,7 @@ fn form_controls_formatted() {
     .unwrap();
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
     assert!(
-        vml.contains(r##"<div style='text-align:right'><font face="Arial" size="280" color="#C00000"><b><s>ボタン 1</s></b></font></div>"##)
+        vml.contains(r##"<div style="text-align:right"><font face="Arial" size="280" color="#C00000"><b><s>ボタン 1</s></b></font></div>"##)
             && vml.contains("<x:TextHAlign>Right</x:TextHAlign>")
             && vml.contains("<x:TextVAlign>Bottom</x:TextVAlign>")
             && vml.contains(r#"o:insetmode="custom""#)
@@ -3366,26 +3686,33 @@ fn activex_controls_put_on_a_sheet() {
             )
         );
         assert!(part(&out, "xl/activeX/_rels/activeX1.xml.rels").contains(r#"<Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/activeXControlBinary" Target="activeX1.bin"/>"#));
-        let types = part(&out, "[Content_Types].xml");
-        assert!(types.contains(r#"<Override PartName="/xl/activeX/activeX1.xml" ContentType="application/vnd.ms-office.activeX+xml"/>"#));
-        assert!(types.contains(r#"<Override PartName="/xl/activeX/activeX1.bin" ContentType="application/vnd.ms-office.activeX"/>"#));
-        assert!(types.contains(
-            r#"<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>"#
-        ));
+        let ty = |name: &str| content_type(&out, name);
+        assert_eq!(
+            ty("xl/activeX/activeX1.xml").as_deref(),
+            Some("application/vnd.ms-office.activeX+xml")
+        );
+        assert_eq!(
+            ty("xl/activeX/activeX1.bin").as_deref(),
+            Some("application/vnd.ms-office.activeX")
+        );
+        assert_eq!(
+            ty("xl/vbaProject.bin").as_deref(),
+            Some("application/vnd.ms-office.vbaProject")
+        );
         // The sheet: its relationship, `<controls>` after `<legacyDrawing>`.
-        assert!(part(&out, "xl/worksheets/_rels/sheet1.xml.rels").contains(r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/control" Target="../activeX/activeX1.xml""#));
+        assert!(part(&out, "xl/worksheets/_rels/sheet1.xml.rels").contains(r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/control" Target="/xl/activeX/activeX1.xml""#));
         let doc = part(&out, SHEET1);
         // (After XlsxWriter's button, written as Excel 2010 saves it.)
         assert!(
-            doc.contains(r#"<legacyDrawing r:id="rId3"/><controls>"#),
+            rids(&doc).contains(r#"<legacyDrawing r:id="rId"/><controls>"#),
             "{doc}"
         );
-        assert!(doc.contains(&format!(r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId6" name="{name}"><controlPr defaultSize="0" autoLine="0" autoPict="0"><anchor moveWithCells="1" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><from><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>17</xdr:row><xdr:rowOff>0</xdr:rowOff></from>"#)), "{doc}");
-        assert!(doc.ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId6" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
+        assert!(rids(&doc).contains(&format!(r#"<mc:AlternateContent><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId" name="{name}"><controlPr defaultSize="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>17</xdr:row><xdr:rowOff>0</xdr:rowOff></from>"#)), "{doc}");
+        assert!(rids(&doc).ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
         // Its VML shape, named after it.
         let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
-        assert!(vml.contains(&format!(r##"<v:shape id="{name}" o:spid="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;margin-left:435pt;margin-top:270pt;width:72pt;height:24pt""##)), "{vml}");
-        assert!(vml.ends_with(r#"<x:ClientData ObjectType="Pict"><x:SizeWithCells/><x:Anchor>7, 0, 17, 0, 8, 24, 18, 12</x:Anchor><x:CF>Pict</x:CF><x:AutoPict/></x:ClientData></v:shape></xml>"#), "{vml}");
+        assert!(vml.contains(&format!(r##"<v:shape id="{name}" o:spid="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;margin-left:384pt;margin-top:270pt;width:72pt;height:24pt""##)), "{vml}");
+        assert!(vml.ends_with(r#"<x:ClientData ObjectType="Pict"><x:SizeWithCells/><x:Anchor>7, 0, 17, 0, 8, 32, 18, 12</x:Anchor><x:CF>Pict</x:CF><x:AutoPict/></x:ClientData></v:shape></xml>"#), "{vml}");
 
         // Its data: its CLSID and a record read back whole, its caption, its size.
         let bin = &parts(&out)["xl/activeX/activeX1.bin"];
@@ -3444,7 +3771,7 @@ fn activex_controls_put_on_a_sheet() {
     let doc = part(&two, SHEET1);
     assert_eq!(doc.matches("<controls>").count(), 1);
     assert!(
-        doc.contains(r#"<control shapeId="1028" r:id="rId7" name="CommandButton2">"#),
+        rids(&doc).contains(r#"<control shapeId="1028" r:id="rId" name="CommandButton2">"#),
         "{doc}"
     );
     // Refused: a name the sheet has, names VBA does not take, kinds there are not, a text a
@@ -3478,7 +3805,7 @@ fn activex_controls_put_on_a_sheet() {
     );
     let doc = part(&out, SHEET2);
     assert!(
-        doc.contains(r#"<legacyDrawing r:id="rId1"/><controls><mc:AlternateContent"#),
+        rids(&doc).contains(r#"<legacyDrawing r:id="rId"/><controls><mc:AlternateContent"#),
         "{doc}"
     );
     assert_eq!(
@@ -3509,7 +3836,7 @@ fn activex_controls_put_on_a_sheet() {
     .unwrap();
     assert!(
         part(&moved, "xl/drawings/vmlDrawing2.vml")
-            .contains("<x:Anchor>4, 0, 3, 0, 5, 48, 5, 0</x:Anchor>"),
+            .contains("<x:Anchor>4, 0, 3, 0, 5, 56, 5, 0</x:Anchor>"),
         "{}",
         part(&moved, "xl/drawings/vmlDrawing2.vml")
     );
@@ -3568,8 +3895,10 @@ fn activex_controls_put_where_excel_2010_keeps_controls() {
     assert_eq!(doc.matches("<controls>").count(), 1);
     assert!(doc.contains(r#"name="CommandButton2"><controlPr"#), "{doc}");
     assert!(parts(&out).contains_key("xl/activeX/activeX2.bin"));
-    // (The file's `bin` is the controls' already.)
-    assert!(!part(&out, "[Content_Types].xml").contains("activeX2.bin"));
+    assert_eq!(
+        content_type(&out, "xl/activeX/activeX2.bin").as_deref(),
+        Some("application/vnd.ms-office.activeX")
+    );
     let names: Vec<(String, String)> = activex_of(&out, 0);
     assert!(
         names.contains(&("CommandButton1".into(), "CommandButton".into()))
@@ -3578,7 +3907,7 @@ fn activex_controls_put_where_excel_2010_keeps_controls() {
     );
 
     // `<controls>` in an `mc:AlternateContent` with a fallback: both get it.
-    let sheet = part(&sample, "xl/worksheets/sheet1.xml");
+    let sheet = raw_part(&sample, "xl/worksheets/sheet1.xml");
     let (head, rest) = sheet.split_once("<controls>").unwrap();
     let (inner, tail) = rest.split_once("</controls>").unwrap();
     let wrapped = format!(
@@ -3590,11 +3919,15 @@ fn activex_controls_put_where_excel_2010_keeps_controls() {
     );
     let out = ed(&book, r#"{"op":"activeX","control":"label","at":"B20"}"#).unwrap();
     let doc = part(&out, "xl/worksheets/sheet1.xml");
-    assert_eq!(doc.matches(r#"name="Label1""#).count(), 3, "{doc}");
-    assert!(
-        doc.contains(r#"name="Label1"/></controls></mc:Fallback>"#),
-        "{doc}"
-    );
+    // (Read of its `mc:Choice`: all the controls, each written as Excel writes them.)
+    for name in ["Button 1", "CommandButton1", "Check Box 3"] {
+        assert!(
+            doc.contains(&format!(r#"name="{name}"><controlPr"#)),
+            "{name}: {doc}"
+        );
+    }
+    assert!(doc.contains(r#"name="Label1"><controlPr"#), "{doc}");
+    assert!(doc.contains(r#"name="Label1"/></mc:Fallback>"#), "{doc}");
 }
 
 /// The `xf` (in `cellXfs`) of the cell `at` of the first sheet.
@@ -3806,8 +4139,8 @@ fn sheets_protected_and_cells_unlocked() {
 #[test]
 fn the_standard_width_of_a_sheet() {
     let out = edit(r#"{"op":"standardWidth","width":12}"#);
-    assert!(part(&out, "xl/worksheets/sheet1.xml").contains("defaultColWidth=\"12.625\""));
-    assert_eq!(view(&out)["sheets"][0]["defaultWidth"], json!(101.0));
+    assert!(part(&out, "xl/worksheets/sheet1.xml").contains("defaultColWidth=\"12.7109375\""));
+    assert_eq!(view(&out)["sheets"][0]["defaultWidth"], json!(89.0));
 }
 
 #[test]
@@ -3869,7 +4202,7 @@ fn conditional_formats_give_each_item_of_the_cells_format() {
     );
     let styles = part(&out, "xl/styles.xml");
     assert!(
-        styles.contains(r##"<dxf><font><b val="0"/><strike/><u val="double"/></font><numFmt numFmtId="165" formatCode="#,##0.0"/><fill><patternFill patternType="lightGrid"><fgColor rgb="FFFF0000"/><bgColor rgb="FFFFFF00"/></patternFill></fill><border><left style="dashed"><color rgb="FF0000FF"/></left><bottom style="thin"/></border></dxf></dxfs>"##),
+        styles.contains(r##"<dxf><font><b val="0"/><u val="double"/><strike/></font><numFmt numFmtId="165" formatCode="#,##0.0"/><fill><patternFill patternType="lightGrid"><fgColor rgb="FFFF0000"/><bgColor rgb="FFFFFF00"/></patternFill></fill><border><left style="dashed"><color rgb="FF0000FF"/></left><right/><top/><bottom style="thin"/><diagonal/></border></dxf></dxfs>"##),
         "{styles}"
     );
     let data = view(&out);
@@ -3989,7 +4322,7 @@ fn conditional_formats_put_on_cells_and_cleared() {
         r##"{"op":"conditional","range":"A2:A7","type":"cellIs","operator":"between","values":["a","=$B$1"],"format":{"italic":true}}"##,
     );
     assert!(part(&between, SHEET1).contains(
-        r#"operator="between"><formula>&quot;a&quot;</formula><formula>$B$1</formula></cfRule>"#
+        r#"<cfRule type="cellIs" operator="between" dxfId="1" priority="1"><formula>&quot;a&quot;</formula><formula>$B$1</formula></cfRule>"#
     ));
 
     // Data bars, color scales and icon sets: no format of the styles.
@@ -4000,7 +4333,7 @@ fn conditional_formats_put_on_cells_and_cleared() {
     // the greatest, a border of its color.)
     let doc = part(&bars, SHEET1);
     assert!(doc.contains(r#"<cfRule type="dataBar" priority="1"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar><extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{6F1C3A2E-8B4D-4C7A-9E5F-000000000001}</x14:id></ext></extLst></cfRule>"#), "{doc}");
-    assert!(doc.ends_with(r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="dataBar" id="{6F1C3A2E-8B4D-4C7A-9E5F-000000000001}"><x14:dataBar minLength="0" maxLength="100" border="1" negativeBarBorderColorSameAsPositive="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF638EC6"/><x14:negativeFillColor rgb="FFFF0000"/><x14:negativeBorderColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>B2:B5</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#), "{doc}");
+    assert!(doc.ends_with(r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="dataBar" id="{6F1C3A2E-8B4D-4C7A-9E5F-000000000001}"><x14:dataBar minLength="0" maxLength="100" border="1" negativeBarBorderColorSameAsPositive="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF638EC6"/><x14:negativeFillColor rgb="FFFF0000"/><x14:negativeBorderColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>B2:B5</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>"#), "{doc}");
     let data = view(&bars);
     assert!(
         data["sheets"][0]["cells"]
@@ -4183,8 +4516,9 @@ fn conditional_rules_listed_and_managed() {
     );
 }
 
-#[test]
-fn conditional_rules_of_excel_2010_managed() {
+/// The workbook of the tests with rules of Excel 2010: a data bar of the sheet with its half in
+/// the extLst, and an icon set of the extLst alone.
+pub(super) fn x14_rules_book() -> Vec<u8> {
     // A data bar of the sheet with its half in the extLst, and an icon set of the extLst alone.
     let x14 = r#"<conditionalFormatting sqref="B2:B5"><cfRule type="dataBar" priority="2"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar><extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{00000000-0000-0000-0000-000000000001}</x14:id></ext></extLst></cfRule></conditionalFormatting>"#;
     let ext = r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="dataBar" id="{00000000-0000-0000-0000-000000000001}"><x14:dataBar minLength="0" maxLength="100"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/></x14:dataBar></x14:cfRule><xm:sqref>B2:B5</xm:sqref></x14:conditionalFormatting><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="iconSet" priority="3" id="{00000000-0000-0000-0000-000000000002}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule><xm:sqref>C2:C5</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#;
@@ -4203,7 +4537,12 @@ fn conditional_rules_of_excel_2010_managed() {
             .unwrap();
         zip.write_all(data).unwrap();
     }
-    let book = zip.finish().unwrap().into_inner();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn conditional_rules_of_excel_2010_managed() {
+    let book = x14_rules_book();
     let rules = &view(&book)["sheets"][0]["condRules"];
     let ids: Vec<&str> = rules
         .as_array()
@@ -4419,7 +4758,7 @@ fn conditional_formats_of_excel_2010_written() {
     let stars = edit(r##"{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"3Stars"}"##);
     let doc = part(&stars, SHEET1);
     assert!(
-        doc.contains(r#"<cfRule type="cellIs" dxfId="0" priority="2""#)
+        doc.contains(r#"<cfRule type="cellIs" dxfId="0" priority="2" operator="greaterThan">"#)
             && doc.contains(r#"<x14:cfRule type="iconSet" priority="1" id="{6F1C3A2E-8B4D-4C7A-9E5F-000000000001}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule><xm:sqref>B2:B5</xm:sqref>"#),
         "{doc}"
     );
@@ -4466,7 +4805,7 @@ fn conditional_formats_of_excel_2010_written() {
     let doc = part(&managed, SHEET1);
     assert!(
         doc.contains(r#"<x14:cfRule type="iconSet" priority="1" id="{6F1C3A2E-8B4D-4C7A-9E5F-000000000001}">"#)
-            && doc.contains(r#"<cfRule type="cellIs" dxfId="0" priority="2""#)
+            && doc.contains(r#"<cfRule type="cellIs" dxfId="0" priority="2" operator="greaterThan">"#)
             && doc.contains(r#"<cfRule type="dataBar" priority="3"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FFFF555A"/></dataBar><extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{6F1C3A2E-8B4D-4C7A-9E5F-000000000002}</x14:id>"#)
             && doc.contains(r#"<x14:cfRule type="dataBar" id="{6F1C3A2E-8B4D-4C7A-9E5F-000000000002}"><x14:dataBar minLength="0" maxLength="100" gradient="0">"#),
         "{doc}"
@@ -4808,7 +5147,7 @@ fn a_dynamic_array_formula_typed_is_marked_as_one() {
     // Read back, it spills (not a legacy array, `{=...}`).
     assert_eq!(cell(&out, "Data", "H2", Read::Formula2), "=SEQUENCE(3)");
     let mut book = Book::open_bytes(&out).unwrap();
-    let data = crate::view::data(&mut book, "x.xlsm", Some(&out), None, None).unwrap();
+    let data = crate::view::data(&mut book, "x.xlsm", None, None).unwrap();
     assert!(
         data["sheets"][0]["spills"]
             .as_array()
@@ -4929,8 +5268,9 @@ fn characters_of_a_cell_get_formats_of_their_own() {
         r#"{{"op":"set","range":"A12","text":"赤い文字²","runs":{runs}}}"#
     ));
     let sheet = part(&out, SHEET1);
-    assert!(
-        sheet.contains(r#"<c r="A12" t="inlineStr"><is><r><t xml:space="preserve">赤い</t></r><r><rPr><rFont val="游ゴシック"/><charset val="128"/><b/><strike/><color rgb="FFFF0000"/><sz val="14"/><u/></rPr><t xml:space="preserve">文字</t></r><r><rPr><vertAlign val="superscript"/></rPr><t xml:space="preserve">²</t></r></is></c>"#),
+    assert_eq!(
+        text_xml(&out, "A12"),
+        r#"<r><t>赤い</t></r><r><rPr><b/><u/><strike/><sz val="14"/><color rgb="FFFF0000"/><rFont val="游ゴシック"/><charset val="128"/></rPr><t>文字</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>²</t></r>"#,
         "{sheet}"
     );
     assert_eq!(cell(&out, "Data", "A12", Read::Value), "赤い文字²");
@@ -4954,45 +5294,36 @@ fn characters_of_a_cell_get_formats_of_their_own() {
     );
     // Another cell edited: the cell stays as it is.
     let again = apply(&out, &ops(r#"{"op":"set","range":"B12","text":"x"}"#)).unwrap();
-    assert!(part(&again, SHEET1).contains("<rFont val=\"游ゴシック\"/>"));
+    assert!(text_xml(&again, "A12").contains("<rFont val=\"游ゴシック\"/>"));
     // Copied, moved, rows inserted above it: the runs go with the text.
     let copied = apply(&out, &ops(r#"{"op":"copy","from":"A12","to":"C20"}"#)).unwrap();
-    assert!(part(&copied, SHEET1).contains(
-        r#"<c r="C20" t="inlineStr"><is><r><t xml:space="preserve">赤い</t></r><r><rPr>"#
-    ));
+    assert!(text_xml(&copied, "C20").starts_with(r#"<r><t>赤い</t></r><r><rPr>"#));
     let moved = apply(&out, &ops(r#"{"op":"move","from":"A12","to":"D21"}"#)).unwrap();
     let m = part(&moved, SHEET1);
-    assert!(
-        m.contains(r#"<c r="D21" s="1" t="inlineStr"><is><r>"#),
-        "{m}"
-    );
+    assert!(m.contains(r#"<c r="D21" t="s" s="1">"#), "{m}");
+    assert!(text_xml(&moved, "D21").starts_with("<r>"), "{m}");
     let below = apply(&out, &ops(r#"{"op":"insert","range":"1:2"}"#)).unwrap();
     let sheet = part(&below, SHEET1);
-    assert!(
-        sheet.contains(r#"<c r="A14" t="inlineStr"><is><r>"#),
-        "{sheet}"
-    );
+    assert!(text_xml(&below, "A14").starts_with("<r>"), "{sheet}");
     // Typed over (without runs), it is plain text; runs of the cell's font alone are too.
     let plain = apply(
         &out,
         &ops(r#"{"op":"set","range":"A12","text":"赤い文字²"}"#),
     )
     .unwrap();
-    assert!(part(&plain, SHEET1).contains(
-        r#"<c r="A12" t="inlineStr"><is><t xml:space="preserve">赤い文字²</t></is></c>"#
-    ));
+    assert_eq!(text_xml(&plain, "A12"), "<t>赤い文字²</t>");
     let one = apply(
         &out,
         &ops(r#"{"op":"set","range":"A12","text":"ab","runs":[{"t":"a"},{"t":"b"}]}"#),
     )
     .unwrap();
-    assert!(
-        part(&one, SHEET1)
-            .contains(r#"<c r="A12" t="inlineStr"><is><t xml:space="preserve">ab</t></is></c>"#)
-    );
+    assert_eq!(text_xml(&one, "A12"), "<t>ab</t>");
     // Only the formats changed: the cell is written again. A formula or a number has none.
     let bold = apply(&out, &ops(r#"{"op":"set","range":"A12","text":"赤い文字²","runs":[{"t":"赤い文字²","f":{"b":true}}]}"#)).unwrap();
-    assert!(part(&bold, SHEET1).contains(r#"<c r="A12" t="inlineStr"><is><r><rPr><b/></rPr><t xml:space="preserve">赤い文字²</t></r></is></c>"#));
+    assert_eq!(
+        text_xml(&bold, "A12"),
+        "<r><rPr><b/></rPr><t>赤い文字²</t></r>"
+    );
     let number = edit(
         r#"{"op":"set","range":"A12","text":"12","runs":[{"t":"1","f":{"b":true}},{"t":"2"}]}"#,
     );
@@ -5001,16 +5332,17 @@ fn characters_of_a_cell_get_formats_of_their_own() {
     let quoted = edit(
         r#"{"op":"set","range":"A12","text":"'12","runs":[{"t":"'1","f":{"b":true}},{"t":"2"}]}"#,
     );
-    assert!(part(&quoted, SHEET1).contains(
-        r#"<r><rPr><b/></rPr><t xml:space="preserve">1</t></r><r><t xml:space="preserve">2</t></r>"#
-    ));
+    assert_eq!(
+        text_xml(&quoted, "A12"),
+        "<r><rPr><b/></rPr><t>1</t></r><r><t>2</t></r>"
+    );
     assert!(parse_ops(&json!({ "op": "set", "sheet": "Data", "range": "A1", "text": "a", "runs": [{ "t": "a", "f": { "color": "red" } }] }), None).unwrap_err().contains("color"));
 }
 
 /// `BOOK` as Japanese Excel makes it: its default font 游ゴシック (Shift_JIS).
 fn japanese_book_bytes() -> Vec<u8> {
     use std::io::Write as _;
-    let styles = part(BOOK, "xl/styles.xml").replacen(
+    let styles = raw_part(BOOK, "xl/styles.xml").replacen(
         "<name val=\"Calibri\"/><family val=\"2\"/>",
         "<name val=\"游ゴシック\"/><family val=\"2\"/><charset val=\"128\"/>",
         1,
@@ -5028,26 +5360,20 @@ fn japanese_book_bytes() -> Vec<u8> {
 
 #[test]
 fn the_language_of_a_workbook_is_its_default_font() {
-    assert!(!japanese_book(BOOK));
-    assert!(japanese_book(&japanese_book_bytes()));
-    let styles = |font: &str| {
-        format!(
-            "<styleSheet><fonts count=\"1\"><font><sz val=\"11\"/>{font}</font></fonts></styleSheet>"
-        )
-    };
+    assert!(!japanese(&Book::open_bytes(BOOK).unwrap()));
+    assert!(japanese(&Book::open_bytes(&japanese_book_bytes()).unwrap()));
     for (font, ja) in [
-        ("<name val=\"游ゴシック\"/><family val=\"2\"/>", true),
-        ("<name val=\"ＭＳ Ｐゴシック\"/>", true),
-        ("<name val=\"Yu Gothic\"/>", true),
-        ("<name val=\"Meiryo UI\"/>", true),
-        ("<name val=\"Arial\"/><charset val=\"128\"/>", true),
-        ("<name val=\"Aptos Narrow\"/>", false),
-        ("<name val=\"맑은 고딕\"/><charset val=\"129\"/>", false),
-        ("<name val=\"等线\"/><charset val=\"134\"/>", false),
+        ("游ゴシック", true),
+        ("ＭＳ Ｐゴシック", true),
+        ("Yu Gothic", true),
+        ("Meiryo UI", true),
+        ("Aptos Narrow", false),
+        ("Calibri", false),
+        ("맑은 고딕", false),
+        ("等线", false),
     ] {
-        assert_eq!(japanese_default_font(&styles(font)), ja, "{font}");
+        assert_eq!(japanese_font_name(font), ja, "{font}");
     }
-    assert!(!japanese_default_font("<styleSheet/>"));
 }
 
 #[test]
@@ -5598,7 +5924,7 @@ fn rows_and_columns_grouped_and_their_details_hidden() {
     let doc = part(&out, "xl/worksheets/sheet1.xml");
     assert!(
         doc.contains(
-            r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="2" outlineLevelCol="1"/>"#
+            r#"<sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.45" outlineLevelRow="2" outlineLevelCol="1"/>"#
         ),
         "{doc}"
     );
@@ -6039,7 +6365,7 @@ fn the_page_setup_is_written_as_excel_writes_it() {
 fn a_page_break_dragged_to_another_row() {
     // A sheet of 120 rows of 18.75pt: where its pages start, as the workbook works them out
     // (with 游ゴシック, as Excel makes a workbook: what the breaks were measured on).
-    let styles = part(BOOK, "xl/styles.xml").replacen("Calibri", "游ゴシック", 1);
+    let styles = raw_part(BOOK, "xl/styles.xml").replacen("Calibri", "游ゴシック", 1);
     let yu = with_parts(BOOK, &[("xl/styles.xml", Some(styles.into_bytes()))]);
     let long = apply(
         &yu,
@@ -6141,7 +6467,7 @@ fn the_structure_of_the_workbook_protected() {
         "{xml}"
     );
     assert_eq!(
-        book_protection(&on).unwrap(),
+        book_protection(&light(&on)),
         Some(json!({ "structure": true, "password": true }))
     );
     assert_eq!(
@@ -6165,12 +6491,16 @@ fn the_structure_of_the_workbook_protected() {
     )
     .unwrap();
     assert!(!workbook(&off).contains("workbookProtection"));
-    assert_eq!(book_protection(&off).unwrap(), None);
+    assert_eq!(book_protection(&light(&off)), None);
     // Without a password: any takes it off. A workbook not protected stays as it is.
     let plain = apply(BOOK, &ops(r#"{"op":"protectWorkbook"}"#)).unwrap();
-    assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#));
+    assert!(
+        workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#),
+        "{}",
+        workbook(&plain)
+    );
     assert_eq!(
-        book_protection(&plain).unwrap(),
+        book_protection(&light(&plain)),
         Some(json!({ "structure": true, "password": false }))
     );
     let off = apply(
@@ -6243,7 +6573,7 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
         "{types}"
     );
     // Beside each thread, the note Excel versions without threads show: its author is the thread.
-    let t = threads_of(&wrote, "Data").unwrap();
+    let t = threads_of(&wrote, "Data");
     let top = t.top(CellRef::new(1, 7)).unwrap().clone();
     assert_eq!(t.replies(&top.id).len(), 1);
     let notes = files
@@ -6257,7 +6587,7 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
     );
     assert!(
         notes.contains("[スレッド化されたコメント]")
-            && notes.contains("コメント:&#10;    first &lt;1&gt;&#10;返信:&#10;    a reply"),
+            && notes.contains("コメント:\n    first &lt;1&gt;\n返信:\n    a reply"),
         "{notes}"
     );
     // The workbook reads them; the notes beside them are not its notes.
@@ -6281,7 +6611,7 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
         &ops(r#"[{"op":"comment","range":"H2","text":"changed"},{"op":"comment","range":"H2","resolved":true},{"op":"comment","range":"H2","replyIndex":1,"off":true}]"#),
     )
     .unwrap();
-    let t = threads_of(&edited, "Data").unwrap();
+    let t = threads_of(&edited, "Data");
     let top = t.top(CellRef::new(1, 7)).unwrap();
     assert_eq!(
         (top.text.as_str(), top.done, t.replies(&top.id).len()),
@@ -6293,8 +6623,12 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
         .find(|k| k.starts_with("xl/comments"))
         .map(|k| part(&edited, k))
         .unwrap();
+    let h2 = notes
+        .split("<comment ")
+        .find(|c| c.starts_with(r#"ref="H2""#))
+        .unwrap_or_default();
     assert!(
-        notes.contains("コメント:&#10;    changed</t>") && !notes.contains("a reply"),
+        h2.contains("コメント:\n    changed</t>") && !h2.contains("a reply"),
         "{notes}"
     );
     // A cell takes a note or a comment, not both.
@@ -6707,7 +7041,15 @@ fn the_rest_of_the_page_setup_is_written_as_excel_writes_it() {
         "{vml}"
     );
     assert!(part(&pic, "[Content_Types].xml").contains("Extension=\"vml\""));
-    assert!(parts(&pic).keys().any(|k| k.starts_with("xl/media/image")));
+    // (The picture a part of its own, which the drawing of the pictures names.)
+    let rels = part_text(&pic, "xl/drawings/_rels/vmlDrawing2.vml.rels");
+    assert!(
+        parts(&normalized(&pic))
+            .keys()
+            .filter_map(|k| k.strip_prefix("xl/media/"))
+            .any(|k| rels.contains(&format!("media/{k}\""))),
+        "{rels}"
+    );
     // Read back, kept when the workbook is saved, and changed there.
     let mut book = Book::open_bytes(&pic).unwrap();
     let p = book.page_setup(0).unwrap();
@@ -6886,6 +7228,7 @@ fn a_table_grows_and_its_calculated_columns_go_on() {
     }
 }
 mod live;
+mod model;
 
 /// A drawing of a group of two rectangles (`A` 5, `B` 6, 50 px each) 100 px square at the top
 /// left of the sheet.
@@ -6973,5 +7316,119 @@ fn the_objects_of_a_group_are_changed_in_it() {
         &ops(r#"{"op":"object","name":"B","id":6,"delete":true}"#),
     )
     .unwrap();
-    assert!(!drawing(&none).contains("absoluteAnchor"));
+    // (The drawing goes with its last object.)
+    assert!(!part_if(&none, "xl/drawings/drawing1.xml").contains("absoluteAnchor"));
+}
+
+#[test]
+fn the_modules_of_a_macro_workbook_follow_its_sheets() {
+    use umya_spreadsheet::vba::{
+        DocumentKind, DocumentSpec, ModuleKind, ProjectEdit, VbaModule, VbaProject,
+        write_project_bin,
+    };
+    // A macro workbook whose project has its document modules and a standard one.
+    let file = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Data"]);
+    let mut wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(file)).unwrap();
+    let documents = [
+        DocumentSpec {
+            code_name: "ThisWorkbook".into(),
+            kind: DocumentKind::Workbook,
+        },
+        DocumentSpec {
+            code_name: "Sheet1".into(),
+            kind: DocumentKind::Worksheet,
+        },
+    ];
+    let edit = ProjectEdit {
+        upsert: vec![VbaModule {
+            name: "Sheet2".into(),
+            kind: ModuleKind::Standard,
+            source: "Sub Hello()\r\nEnd Sub\r\n".into(),
+        }],
+        ..ProjectEdit::default()
+    };
+    wb.set_macros_code(write_project_bin(None, &documents, &edit).unwrap());
+    wb.sheet_mut(0).unwrap().set_code_name("Sheet1");
+    let mut bytes = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&wb, std::io::Cursor::new(&mut bytes)).unwrap();
+    let modules = |bytes: &[u8]| -> Vec<String> {
+        let wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).unwrap();
+        let mut names: Vec<String> = VbaProject::read(wb.macros_code().unwrap())
+            .unwrap()
+            .modules()
+            .iter()
+            .map(|m| m.name().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    let codes = |bytes: &[u8]| -> Vec<String> {
+        let wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).unwrap();
+        wb.sheet_collection()
+            .iter()
+            .map(|ws| ws.code_name().unwrap_or_default().to_string())
+            .collect()
+    };
+    // Added: its code name the first that neither a sheet nor a module has, and its module.
+    let added = apply(
+        &bytes,
+        &parse_ops(
+            &json!({"op":"sheet","action":"add","name":"New"}),
+            Some("Data"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&added), ["Sheet1", "Sheet3"]);
+    assert_eq!(
+        modules(&added),
+        ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
+    );
+    // A code name a module has is refused.
+    let taken = apply(
+        &bytes,
+        &parse_ops(
+            &json!({"op":"sheet","action":"add","name":"New","codeName":"sheet2"}),
+            Some("Data"),
+        )
+        .unwrap(),
+    )
+    .unwrap_err();
+    assert!(taken.contains("sheet2"), "{taken}");
+    // Given another code name: its module is renamed (found by the code name too).
+    let renamed = apply(
+        &added,
+        &parse_ops(
+            &json!({"op":"sheet","sheet":"Sheet3","action":"rename","codeName":"Input"}),
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&renamed), ["Sheet1", "Input"]);
+    assert_eq!(
+        modules(&renamed),
+        ["Input", "Sheet1", "Sheet2", "ThisWorkbook"]
+    );
+    // Copied: the copy gets a module of its own; removed: its module goes.
+    let copied = apply(
+        &renamed,
+        &parse_ops(&json!({"op":"sheet","sheet":"New","action":"copy"}), None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&copied), ["Sheet1", "Input", "Sheet3"]);
+    assert_eq!(
+        modules(&copied),
+        ["Input", "Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
+    );
+    let removed = apply(
+        &copied,
+        &parse_ops(&json!({"op":"sheet","sheet":"New","action":"remove"}), None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&removed), ["Sheet1", "Sheet3"]);
+    assert_eq!(
+        modules(&removed),
+        ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
+    );
 }

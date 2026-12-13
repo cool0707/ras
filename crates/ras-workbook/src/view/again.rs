@@ -122,7 +122,6 @@ fn plain_key(key: &str) -> bool {
 /// calculated again, objects to draw without the file they are read from.
 pub fn patch(
     book: &mut Book,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     cache: &mut SheetCache,
     changes: &Changes,
@@ -132,6 +131,42 @@ pub fn patch(
     if changes.all {
         return Ok(None);
     }
+    let name = |book: &Book, si: &usize| book.sheet_name(*si).unwrap_or_default().to_string();
+    // (The sheets whose objects the edit changed, with those the caller tells.)
+    let mut redrawn: Vec<String> = redraw.to_vec();
+    redrawn.extend(changes.objects.iter().map(|si| name(book, si)));
+    let redraw = &redrawn[..];
+    // (What the conditional formats of the sheets whose rules changed give the cells: taken
+    // again.)
+    let cond: Vec<String> = changes.cond.iter().map(|si| name(book, si)).collect();
+    cache.cond_taken(&cond);
+    let Some(mut patch) = cells_patch(book, limits, cache, changes, controls, redraw)? else {
+        return Ok(None);
+    };
+    // What the page has of the sheets besides their cells, and of the workbook itself.
+    if !changes.heads.is_empty() {
+        let heads = super::heads_of(book, &changes.heads);
+        put_heads(&mut patch, cache, &heads);
+    }
+    if changes.names {
+        patch["book"]["names"] = super::names_of(book);
+    }
+    if changes.book {
+        let protection = crate::patch::book_protection(book.workbook());
+        patch["book"]["protection"] = protection.unwrap_or(Json::Null);
+    }
+    Ok(Some(patch))
+}
+
+/// [`patch`] of the cells that changed (and of the objects drawn again).
+fn cells_patch(
+    book: &mut Book,
+    limits: Option<(u32, u32)>,
+    cache: &mut SheetCache,
+    changes: &Changes,
+    controls: Option<&Json>,
+    redraw: &[String],
+) -> Result<Option<Json>, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
     let looks = changes.looks;
     let most = if looks { LOOKS_MOST } else { MOST };
@@ -230,15 +265,12 @@ pub fn patch(
             objects.insert(si);
         }
     }
-    if !objects.is_empty() && source.is_none() {
-        return Ok(None);
-    }
     for si in &objects {
         by_sheet.entry(*si).or_default();
     }
     // What the conditional formats give the cells now: a rule may read any cell, of any sheet
-    // (what the cells hold, not how they look).
-    if !changes.cells.is_empty() && !looks {
+    // (what the cells hold, not how they look), and the rules may be others.
+    if (!changes.cells.is_empty() && !looks) || !changes.cond.is_empty() {
         let limit = RangeRef::new(CellRef::new(0, 0), CellRef::new(rows - 1, cols - 1));
         for si in 0..book.sheet_count() {
             let name = book.sheet_name(si).unwrap_or_default().to_string();
@@ -269,12 +301,8 @@ pub fn patch(
     }
     let mut out: Vec<Json> = Vec::new();
     let mut done: HashSet<String> = HashSet::new();
-    // (What the objects are drawn with: the drawings of the file, the numbers of the pictures and
-    // of the markers the page has.)
-    let drawings = match source {
-        Some(s) if !objects.is_empty() => Some(cache.drawings_of(s)),
-        _ => None,
-    };
+    // (What the objects are drawn with: the numbers of the pictures and of the markers the
+    // page has.)
     let parted = cache.parted.clone();
     for (si, cells) in &by_sheet {
         let name = book.sheet_name(*si).unwrap_or_default().to_string();
@@ -301,15 +329,11 @@ pub fn patch(
             cond: shape.meta.cond.as_ref(),
             looks,
         };
-        let drawing = match (&drawings, with_objects) {
-            (Some(drawings), true) => Some(crate::book::view::Drawing {
-                controls,
-                file: drawings,
-                ids: &parted.ids,
-                images: &parted.images,
-            }),
-            _ => None,
-        };
+        let drawing = with_objects.then(|| crate::book::view::Drawing {
+            controls,
+            ids: &parted.ids,
+            images: &parted.images,
+        });
         let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again))?;
         let meta = with_objects.then(|| Meta::of(&mut drawn, false));
         let Json::Object(mut sheet) = drawn.sheet else {
@@ -423,26 +447,26 @@ pub fn patch(
     // What the input rules give of the cells, of any sheet (a list may be on another one): the
     // values of their lists, the cells they do not allow.
     if !by_sheet.is_empty() && !looks {
-        if cache.rules.is_none() {
-            cache.rules = Some(
-                source
-                    .and_then(|b| crate::patch::validation_rules(b).ok())
-                    .unwrap_or_default(),
-            );
-        }
-        let rules = cache.rules.as_ref().filter(|r| !r.is_empty());
+        let rules = crate::book::rules::validations_by_sheet(book.workbook());
+        let rules = Some(&rules).filter(|r| !r.is_empty());
         for si in 0..book.sheet_count() {
             let name = book.sheet_name(si).unwrap_or_default().to_string();
-            let (Some(list), Some(shape)) = (
-                rules.and_then(|r| r.get(&name)),
-                cache.shapes.get_mut(&name),
-            ) else {
+            let Some(shape) = cache.shapes.get_mut(&name) else {
                 continue;
+            };
+            // (A sheet whose rules were all taken away: no lists any more.)
+            let (lists, invalid) = match rules.and_then(|r| r.get(&name)) {
+                Some(list) => (
+                    book.rules_view(si, &name, list),
+                    book.invalid_cells(si, list),
+                ),
+                None if shape.head.contains_key("lists") => (Vec::new(), Vec::new()),
+                None => continue,
             };
             let mut head = Map::new();
             for (key, value) in [
-                ("lists", Json::Array(book.rules_view(si, &name, list))),
-                ("invalid", Json::Array(book.invalid_cells(si, list))),
+                ("lists", Json::Array(lists)),
+                ("invalid", Json::Array(invalid)),
             ] {
                 if shape.head.get(key) != Some(&value) {
                     shape.head.insert(key.into(), value.clone());
@@ -471,11 +495,11 @@ pub fn patch(
     Ok(Some(patch))
 }
 
-/// Puts into `patch` (what [`patch`] gave after an edit made on the parts of the file) what
-/// the page has of the sheets from the file itself that the edit changed (`back`, read back of
-/// the file): told in `head` as what else differs of them is.
-pub fn put_heads(patch: &mut Json, cache: &mut SheetCache, back: &crate::patch::live::ReadBack) {
-    for (name, now) in &back.heads {
+/// Puts into `patch` (what [`patch`] gave after an edit) what the page has of the sheets
+/// besides their cells that the edit changed (`heads`, [`crate::view::heads_of`]): told in
+/// `head` as what else differs of them is.
+pub fn put_heads(patch: &mut Json, cache: &mut SheetCache, heads: &[(String, Map<String, Json>)]) {
+    for (name, now) in heads {
         let Some(shape) = cache.shapes.get_mut(name) else {
             continue;
         };
@@ -616,7 +640,6 @@ fn restyle_cells(all: &mut Vec<Json>, restyled: &[Json], gone: &[(u32, u32)]) {
 pub fn live_data(
     book: &mut Book,
     file: &str,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     controls: Option<&Json>,
     cache: &mut SheetCache,
@@ -628,6 +651,8 @@ pub fn live_data(
         .map(|(si, _)| si)
         .chain(&changes.sized)
         .chain(&changes.styled)
+        .chain(&changes.objects)
+        .chain(&changes.heads)
         .filter_map(|si| book.sheet_name(*si).map(str::to_string))
         .collect();
     cache.reuse = if changes.all {
@@ -640,5 +665,5 @@ pub fn live_data(
             .cloned()
             .collect()
     };
-    super::data_cached(book, file, source, limits, None, controls, Some(cache))
+    super::data_cached(book, file, limits, None, controls, Some(cache))
 }
