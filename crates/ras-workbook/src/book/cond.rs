@@ -280,7 +280,7 @@ fn sheet_rules(ws: &Worksheet, css: Css) -> Vec<Placed> {
     ) -> Vec<(&ConditionalFormattingRule, Vec<RangeRef>)> {
         let mut out = Vec::new();
         for cf in cfs {
-            let rs = ranges(&cf.sequence_of_references().get_sqref());
+            let rs = ranges(&cf.sequence_of_references().sqref());
             for r in cf.conditional_collection() {
                 out.push((r, rs.clone()));
             }
@@ -1552,7 +1552,7 @@ impl Book {
         ) -> Vec<(&ConditionalFormattingRule, String)> {
             cfs.iter()
                 .flat_map(|cf| {
-                    let sqref = cf.sequence_of_references().get_sqref();
+                    let sqref = cf.sequence_of_references().sqref();
                     cf.conditional_collection()
                         .iter()
                         .map(move |r| (r, sqref.clone()))

@@ -456,7 +456,7 @@ impl Book {
             && let Some(dv) = ws.data_validations()
         {
             for v in dv.data_validation_list() {
-                let parts: Vec<RangeRef> = ranges(&v.sequence_of_references().get_sqref())
+                let parts: Vec<RangeRef> = ranges(&v.sequence_of_references().sqref())
                     .iter()
                     .filter_map(|r| r.intersection(&from))
                     .map(|r| {

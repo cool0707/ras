@@ -54,7 +54,7 @@ fn rule_of(v: &DataValidation) -> Validation {
         error_title: ras_ovba::xml::decode_xstring(v.error_title()),
         error: ras_ovba::xml::decode_xstring(v.error_message()),
         ime: v.ime_mode().value_string().to_string(),
-        ranges: ranges(&v.sequence_of_references().get_sqref()),
+        ranges: ranges(&v.sequence_of_references().sqref()),
     };
     if !rule.compares() {
         rule.operator.clear();
@@ -251,10 +251,10 @@ impl Book {
         if let Some(d) = ws.data_validations_mut() {
             let list = d.data_validation_list_mut();
             for v in list.iter_mut() {
-                let left = left_of(&v.sequence_of_references().get_sqref());
+                let left = left_of(&v.sequence_of_references().sqref());
                 v.set_sequence_of_references(refs(&left));
             }
-            list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
+            list.retain(|v| !v.sequence_of_references().sqref().trim().is_empty());
             if list.is_empty() {
                 ws.remove_data_validations();
             }
@@ -436,7 +436,7 @@ impl Book {
         let keep = |list: &mut Vec<ConditionalFormatting>| {
             list.retain(|cf| {
                 !cf.conditional_collection().is_empty()
-                    && !cf.sequence_of_references().get_sqref().trim().is_empty()
+                    && !cf.sequence_of_references().sqref().trim().is_empty()
             })
         };
         keep(&mut main);
@@ -579,7 +579,7 @@ impl Book {
     pub fn delete_conditions(&mut self, si: usize, r: RangeRef) -> Result<()> {
         self.change_conditions(si, |main, ext, _| {
             for cf in main.iter_mut().chain(ext.iter_mut()) {
-                let left: Vec<RangeRef> = ranges(&cf.sequence_of_references().get_sqref())
+                let left: Vec<RangeRef> = ranges(&cf.sequence_of_references().sqref())
                     .into_iter()
                     .flat_map(|x| subtract(x, &r))
                     .collect();

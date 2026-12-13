@@ -335,7 +335,7 @@ impl Book {
         let Some(rule) = rule else {
             return self.change_conditions(si, |main, ext, _| {
                 for cf in main.iter_mut().chain(ext.iter_mut()) {
-                    if let Some(left) = cleared(&cf.sequence_of_references().get_sqref(), on) {
+                    if let Some(left) = cleared(&cf.sequence_of_references().sqref(), on) {
                         cf.set_sequence_of_references(refs(&left));
                     }
                 }
@@ -440,7 +440,7 @@ impl Book {
             };
             let sqref_now = match (&rule.ranges, found) {
                 (Some(r), _) => sqref(r),
-                (None, Some(f)) => at(f).0.sequence_of_references().get_sqref(),
+                (None, Some(f)) => at(f).0.sequence_of_references().sqref(),
                 (None, None) => unreachable!("checked"),
             };
             if let Some(edited) = &rule.rule {
