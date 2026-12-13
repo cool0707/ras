@@ -214,7 +214,7 @@ const EN: &[(&str, &str)] = &[
     ("作った HTML を既定のブラウザーで開く", "Open the HTML page in the default browser"),
     ("行数・列数の上限（500 行 × 100 列）を付けずに表示する", "Show without the limits on rows and columns (500 rows × 100 columns)"),
     ("表示するブックの名前（省略時はファイル名）", "The name of the workbook to show (the file name when omitted)"),
-    ("図形・画像・コントロールを読むブック（省略時は対象ブック）。実行で保存されたブックを、実行前のブックの図形と重ねて表示するときに指定する", "The workbook to read the shapes, pictures and controls from (the workbook itself when omitted). Used to show a workbook saved by a run with the shapes of the workbook before the run"),
+    ("使われない（以前の版との互換のため受け付ける。図形・画像・コントロールは表示するブックのモデルから読む）", "Not used (accepted for compatibility with earlier versions: the shapes, pictures and controls are read from the model of the workbook shown)"),
     ("最初に表示するシート（コード名かシート名。両方に当たるときはコード名。例: Sheet1）", "The sheet to show first (a code name or a sheet name; the code name when both match; e.g. Sheet1)"),
     ("エディタのパネルで、セルの編集を受け付けるページにする（編集は `ras book edit` が行う）", "Make a page that accepts cell edits in the editor's panel (`ras book edit` makes the edits)"),
     ("--editable のページを実行モード（操作でプログラムのイベントを起こす）で開く", "Open the --editable page in run mode (actions raise the program's events)"),

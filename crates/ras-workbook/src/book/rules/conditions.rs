@@ -49,7 +49,7 @@ fn icon_steps(n: usize) -> Vec<Threshold> {
 }
 
 fn kind_of(rule: &CondRule) -> Result<ConditionalFormatValues> {
-    ConditionalFormatValues::from_str(&rule.kind).map_err(|_| rule.kind.clone().into())
+    ConditionalFormatValues::from_str(&rule.kind).map_err(|_| rule.kind.clone())
 }
 
 /// The rule as one of the sheet, on cells whose first is `first`; `x14`: the id of its half of

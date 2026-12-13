@@ -4,9 +4,7 @@
 //! `ras-ovba` does on a file when it edits the sheets ([`ras_ovba::edit_sheet_bytes`]), on the
 //! project the model holds.
 
-use umya_spreadsheet::vba::{
-    DocumentKind, DocumentSpec, ProjectEdit, VbaProject, build_project,
-};
+use umya_spreadsheet::vba::{DocumentKind, DocumentSpec, ProjectEdit, VbaProject, build_project};
 
 use super::{Book, Result};
 

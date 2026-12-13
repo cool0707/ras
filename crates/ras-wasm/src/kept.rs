@@ -15,65 +15,52 @@ use crate::{UNDOS, controls_changed, err, keep_undo};
 
 /// A workbook edited in place: its edits ([`Editing`]) made on it as it is.
 pub(crate) trait InPlace {
-    fn takes(&mut self, ops: &[Op]) -> bool;
     fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes), String>;
-    fn undo(&mut self, undo: Undo) -> (Undo, Changes);
+    fn undo(&mut self, undo: Undo) -> Result<(Undo, Changes), String>;
 }
 
 impl InPlace for Live {
-    fn takes(&mut self, ops: &[Op]) -> bool {
-        self.takes_now(ops)
-    }
     fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes), String> {
         Live::edit(self, ops)
     }
-    fn undo(&mut self, undo: Undo) -> (Undo, Changes) {
+    fn undo(&mut self, undo: Undo) -> Result<(Undo, Changes), String> {
         Live::undo(self, undo)
     }
 }
 
-/// The workbook a program has open, with the file its input rules are read from (that of its
-/// drawings, [`Drawn::bytes`]).
+/// The workbook a program has open.
 pub(crate) struct Programs<'a> {
     pub book: &'a mut book::Book,
     pub editing: &'a mut Editing,
-    pub base: &'a [u8],
 }
 
 impl InPlace for Programs<'_> {
-    fn takes(&mut self, ops: &[Op]) -> bool {
-        self.editing.takes(self.book, ops)
-    }
     fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes), String> {
-        self.editing.edit(self.book, self.base, ops)
+        self.editing.edit(self.book, ops)
     }
-    fn undo(&mut self, undo: Undo) -> (Undo, Changes) {
+    fn undo(&mut self, undo: Undo) -> Result<(Undo, Changes), String> {
         self.editing.undo(self.book, undo)
     }
 }
 
-/// Makes the page's edits `ops` (JSON, as `editBook` takes them; `first`: the first sheet, for
-/// those that name none) on `on` when they are made in place (cells typed into, pasted, filled,
-/// merged, moved, given formats; rows and columns sized or hidden): the number to undo them
-/// with ([`undo`]) and what they changed. None when they are other edits, made on the file
-/// (which tells what cannot be read). An edit refused (an input rule) is an error, having
-/// changed nothing.
-pub(crate) fn edit(
-    on: &mut impl InPlace,
-    ops: &str,
-    first: Option<&str>,
-) -> Result<Option<(u32, Changes)>, JsError> {
-    let Some(ops) = serde_json::from_str::<Json>(ops)
-        .ok()
-        .and_then(|json| ras_workbook::patch::parse_ops(&json, first).ok())
-    else {
-        return Ok(None);
-    };
-    if !on.takes(&ops) {
-        return Ok(None);
-    }
-    let (undo, changes) = on.edit(&ops).map_err(err)?;
-    Ok(Some((keep_undo(undo), changes)))
+/// The page's edits `ops` (JSON, as `editBook` takes them; `first`: the first sheet, for those
+/// that name none). Edits that cannot be read are an error.
+pub(crate) fn parse(ops: &str, first: Option<&str>) -> Result<Vec<Op>, JsError> {
+    let json: Json = serde_json::from_str(ops).map_err(|e| {
+        err(ras_i18n::trf!(
+            "編集の JSON を読み取れません: {e}",
+            "Cannot read the JSON of the edits: {e}"
+        ))
+    })?;
+    ras_workbook::patch::parse_ops(&json, first).map_err(err)
+}
+
+/// Makes the page's edits `ops` ([`parse`]) on `on`: the number to undo them with ([`undo`])
+/// and what they changed. An edit refused (an input rule, one that cannot be made) is an
+/// error, having changed nothing.
+pub(crate) fn edit(on: &mut impl InPlace, ops: &[Op]) -> Result<(u32, Changes), JsError> {
+    let (undo, changes) = on.edit(ops).map_err(err)?;
+    Ok((keep_undo(undo), changes))
 }
 
 /// Undoes the edits [`edit`] gave the number `id` for (or makes again those this gave it
@@ -85,7 +72,7 @@ pub(crate) fn undo(on: &mut impl InPlace, id: u32) -> Result<(u32, Changes), JsE
             "This step can no longer be undone."
         )));
     };
-    let (again, changes) = on.undo(step);
+    let (again, changes) = on.undo(step).map_err(err)?;
     Ok((keep_undo(again), changes))
 }
 
@@ -102,6 +89,19 @@ pub(crate) fn merge(held: &mut Changes, more: Changes) {
         held.looks && more.looks
     };
     held.all |= more.all;
+    held.names |= more.names;
+    held.book |= more.book;
+    for (list, more) in [
+        (&mut held.objects, more.objects),
+        (&mut held.heads, more.heads),
+        (&mut held.cond, more.cond),
+    ] {
+        for si in more {
+            if !list.contains(&si) {
+                list.push(si);
+            }
+        }
+    }
     held.cells.extend(more.cells);
     held.written.extend(more.written);
     held.sized.extend(more.sized);
@@ -114,10 +114,10 @@ pub(crate) fn merge(held: &mut Changes, more: Changes) {
     }
 }
 
-/// The sheets a page drew of a workbook, and what they were drawn with: the file their
-/// drawings (and the workbook's input rules) are read from, the rows and columns, the state of
-/// the controls (a program's); and what changed that was not given in part ([`Drawn::patch`]),
-/// to give when the workbook is given whole again ([`Drawn::data`]).
+/// The sheets a page drew of a workbook, and what they were drawn with: the file of the
+/// workbook drawn, the rows and columns, the state of the controls (a program's); and what
+/// changed that was not given in part ([`Drawn::patch`]), to give when the workbook is given
+/// whole again ([`Drawn::data`]).
 pub(crate) struct Drawn {
     pub bytes: Vec<u8>,
     pub key: String,
@@ -153,13 +153,11 @@ impl Drawn {
         objects: &[String],
     ) -> Result<Option<Json>, JsError> {
         let mut redraw = controls_changed(self.controls.as_ref(), controls.as_ref());
-        // (The sheets whose objects are others in the file.)
+        // (The sheets whose objects are others.)
         redraw.extend(objects.iter().cloned());
-        let source = &self.bytes;
         let patch = if self.key == drawn_key(limits, None) {
             view::patch(
                 b,
-                Some(source),
                 Some(self.limits),
                 &mut self.cache,
                 &changes,
@@ -202,11 +200,9 @@ impl Drawn {
     ) -> Result<Json, JsError> {
         self.keep(more);
         let changes = self.left.take().unwrap_or_default();
-        let source = &self.bytes;
         let data = view::live_data(
             b,
             name,
-            Some(source),
             Some(self.limits),
             controls.as_ref(),
             &mut self.cache,
@@ -226,17 +222,6 @@ impl Drawn {
                 });
                 Err(err(e))
             }
-        }
-    }
-
-    /// The file the sheets are drawn with is `bytes` from now on: `was` with the objects of the
-    /// sheets `sheets` edited ([`ras_workbook::patch::live::Live::edit_parts`]).
-    pub fn file_edited(&mut self, bytes: &[u8], sheets: &[String]) {
-        self.bytes = bytes.to_vec();
-        self.cache.file_changed();
-        // (With objects now, maybe: not taken again as drawn.)
-        for name in sheets {
-            self.cache.sheets.remove(name);
         }
     }
 

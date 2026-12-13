@@ -274,17 +274,36 @@ impl Book {
         if whole_cols || whole_rows {
             // What an array spills into a cell the file does not store is a cell of the saved
             // file: it is made first, with the format it has now (its row's or its column's),
-            // and gets the format with the cells.
+            // and gets the format with the cells. So is one stored that holds nothing and has
+            // no format of its own (formats cleared): the file is written with its row's or its
+            // column's.
+            let plain = Style::default();
+            let bare = |ws: &umya_spreadsheet::Worksheet, at: CellRef| {
+                ws.cell(coord(at)).is_none_or(|c| {
+                    *c.style() == plain
+                        && matches!(c.raw_value(), umya_spreadsheet::CellRawValue::Empty)
+                        && c.formula_obj().is_none()
+                })
+            };
             let spilled: Vec<CellRef> = ws
                 .spills()
                 .values()
                 .iter()
                 .filter(|(at, v)| r.contains(**at) && !v.is_empty())
                 .map(|(at, _)| *at)
-                .filter(|at| ws.cell(coord(*at)).is_none())
+                .filter(|at| bare(ws, *at))
                 .collect();
             for at in spilled {
-                ws.cell_mut(coord(at));
+                let line = ws
+                    .row_dimension(at.row + 1)
+                    .map(|x| x.style())
+                    .filter(|s| **s != plain)
+                    .or_else(|| ws.column_dimension_by_number(at.col + 1).map(|c| c.style()))
+                    .cloned();
+                let cell = ws.cell_mut(coord(at));
+                if let Some(line) = line {
+                    cell.set_style(line);
+                }
             }
         }
         if whole_cols {

@@ -206,6 +206,17 @@ type Sources = HashMap<usize, Option<Book>>;
 const MAX_READ: u64 = 1 << 20;
 
 impl Book {
+    /// The links read again of the workbook's file (its parts put back as they were): the
+    /// folder of the file and the workbooks open stay.
+    pub(crate) fn links_read_again(&mut self) {
+        let mut links = Links::of(&self.file);
+        links.folder = self.links.folder.take();
+        links.open = std::mem::take(&mut self.links.open);
+        self.links = links;
+    }
+}
+
+impl Book {
     /// Tells the workbook the folder of its file: the links relative to it are there.
     pub fn set_folder(&mut self, dir: &str) {
         self.links.folder = (!dir.is_empty()).then(|| dir.to_string());
@@ -262,7 +273,6 @@ impl Book {
                 unsaved: !to.saved,
                 sheets: data.sheets,
                 values: data.values,
-                ..LinkPart::default()
             },
             fresh: Some(to.clone()),
             ..ExtLink::default()
@@ -969,20 +979,6 @@ impl Book {
         for (l, m) in self.links.list.iter_mut().zip(self.file.external_links()) {
             l.model = Some(m);
         }
-    }
-
-    /// The file `bytes` (the file the workbook was read from, edited) with the links as the
-    /// workbook has them.
-    pub(crate) fn write_links(&self, bytes: &[u8]) -> Result<Vec<u8>> {
-        if !self.links.changed {
-            return Ok(bytes.to_vec());
-        }
-        let mut wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes))
-            .map_err(|e| e.to_string())?;
-        wb.set_external_links(&self.links_for_file());
-        let mut out = Vec::new();
-        umya_spreadsheet::writer::xlsx::write_writer(&wb, &mut out).map_err(|e| e.to_string())?;
-        Ok(out)
     }
 }
 

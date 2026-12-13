@@ -476,7 +476,6 @@ pub const METHODS: &[&str] = &[
     "drawnRev",
     "objectsEdited",
     "markObjects",
-    "readDrawings",
     "groupLines",
     "outlineLevel",
     "setOutlineLevel",
@@ -741,8 +740,8 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         // (Edits of the file made when it is saved.)
         // (Made on the model's drawings: the page draws the objects of a sheet again when the
         // workbook's count of its edits is another, `Book::objects_rev`.)
-        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "readDrawings"
-        | "objectsEdited" | "markObjects" => Effect::None,
+        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "objectsEdited"
+        | "markObjects" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
@@ -1039,11 +1038,6 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 .unwrap_or_default();
             b.mark_objects(&names);
             Ok(Json::Null)
-        }
-        "readDrawings" => {
-            let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, a.s(0))
-                .map_err(|e| e.to_string())?;
-            b.read_drawings(&data).map(|()| Json::Null)
         }
         // The outline: lines (rows, or columns with `columns`) numbered from 1.
         "groupLines" => {

@@ -1448,7 +1448,8 @@ fn describe(
         "dataBar" => {
             let bar = r.data_bar();
             let color = bar.and_then(|b| {
-                rgb_hash(b.color_collection().first(), css).or_else(|| rgb_hash(b.fill_color(), css))
+                rgb_hash(b.color_collection().first(), css)
+                    .or_else(|| rgb_hash(b.fill_color(), css))
             });
             j["colors"] = json!(color.iter().collect::<Vec<_>>());
             if let Some(b) = bar {
@@ -1507,7 +1508,11 @@ fn describe(
         "iconSet" => {
             if let Some(is) = r.icon_set() {
                 let set = is.icon_set();
-                j["icons"] = json!(if set.is_empty() { "3TrafficLights1" } else { set });
+                j["icons"] = json!(if set.is_empty() {
+                    "3TrafficLights1"
+                } else {
+                    set
+                });
                 j["reverse"] = json!(is.reverse());
                 j["iconOnly"] = json!(!is.show_value());
                 j["thresholds"] = thresholds_json(is.cfvo_collection());
@@ -1570,12 +1575,18 @@ impl Book {
         let mut out: Vec<(i64, Json)> = Vec::new();
         for (i, ((r, range), half)) in main.iter().zip(&halves).enumerate() {
             let half = half.map(|h| ext[h].0);
-            out.push((priority(r), describe(&format!("m{i}"), range, r, half, &css)));
+            out.push((
+                priority(r),
+                describe(&format!("m{i}"), range, r, half, &css),
+            ));
         }
         let taken: std::collections::HashSet<usize> = halves.iter().flatten().copied().collect();
         for (i, (x, range)) in ext.iter().enumerate() {
             if !taken.contains(&i) {
-                out.push((priority(x), describe(&format!("x{i}"), range, x, None, &css)));
+                out.push((
+                    priority(x),
+                    describe(&format!("x{i}"), range, x, None, &css),
+                ));
             }
         }
         out.sort_by_key(|(p, _)| *p);

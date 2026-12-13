@@ -288,11 +288,16 @@ impl Book {
         if whole && !insert && matches!(axis, Axis::Rows) {
             // The row of a table's headings, deleted with only some of its rows: the names of
             // its columns would not be the cells above them any more.
-            let headed = self.file.sheet_collection().get(si).into_iter().flat_map(|ws| {
-                spreadsheet_calc::tables(ws)
-                    .filter(|(_, t)| t.header_row_count() > 0)
-                    .map(|(_, t)| spreadsheet_calc::table_range(t))
-            });
+            let headed = self
+                .file
+                .sheet_collection()
+                .get(si)
+                .into_iter()
+                .flat_map(|ws| {
+                    spreadsheet_calc::tables(ws)
+                        .filter(|(_, t)| t.header_row_count() > 0)
+                        .map(|(_, t)| spreadsheet_calc::table_range(t))
+                });
             for t in headed {
                 let head = t.start.row;
                 if at <= head && head <= end && !(at <= head && end >= t.end.row) {

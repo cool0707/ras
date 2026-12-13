@@ -1,7 +1,6 @@
-//! Edits of a workbook made on umya-spreadsheet's model ([`Book`]) and written by it, instead of
-//! on the bytes of the file: the edits of the cells, of the rows and the columns, that the
-//! stand-in makes itself (`run`), as `ras book edit` makes them. What the stand-in does not
-//! make itself is still made on the file (`apply`).
+//! Edits of a workbook made on umya-spreadsheet's model ([`Book`]) and written by it, as
+//! `ras book edit` makes them (`apply`): the edits of the cells, of the rows and the columns that
+//! the stand-in makes itself (`run`), and the others.
 
 use gridcraft_core::{CellRef, RangeRef};
 
@@ -13,62 +12,8 @@ use super::{
 };
 use crate::book::{Book, FILTER_DATABASE, Val};
 
-/// Whether the edit `op` is made on the model ([`edit_book`]).
-pub fn on_model(op: &Op) -> bool {
-    match op {
-        Op::Outline { .. } => true,
-        Op::FilterBy { .. } => true,
-        Op::Filter { .. } => true,
-        op => {
-            op.cells_only()
-                || matches!(
-                    op,
-                    Op::Insert { .. }
-                        | Op::Delete { .. }
-                        | Op::Sort { .. }
-                        | Op::RemoveDuplicates { .. }
-                        | Op::TextToColumns { .. }
-                        | Op::StandardWidth { .. }
-                        | Op::Group { .. }
-                        | Op::TabColor { .. }
-                        | Op::SheetVisible { .. }
-                        | Op::MoveSheet { .. }
-                        | Op::PrintArea { .. }
-                        | Op::PageSetup { .. }
-                        | Op::PageBreak { .. }
-                        | Op::Protect { .. }
-                        | Op::ProtectWorkbook { .. }
-                        | Op::Freeze { .. }
-                        | Op::Split { .. }
-                        | Op::View { .. }
-                        | Op::Name { .. }
-                        | Op::Validation { .. }
-                        | Op::Note { .. }
-                        | Op::Link { .. }
-                        | Op::Table { .. }
-                        | Op::TableResize { .. }
-                        | Op::AdvancedFilter { .. }
-                        | Op::ShowAll { .. }
-                        | Op::Comment { .. }
-                        | Op::ExternalLink { .. }
-                        | Op::Macro { .. }
-                        | Op::Conditional { .. }
-                        | Op::ConditionalRules { .. }
-                        | Op::Shape { .. }
-                        | Op::Picture { .. }
-                        | Op::Object { .. }
-                        | Op::Duplicate { .. }
-                        | Op::Control { .. }
-                        | Op::ActiveX { .. }
-                        | Op::Chart { .. }
-                        | Op::Sheet { .. }
-                )
-        }
-    }
-}
-
-/// The names changed as "名前の管理" changes them (as [`names::change`] does on the file); a
-/// renamed one is followed by the formulas that use it.
+/// The names changed as "名前の管理" changes them; a renamed one is followed by the formulas
+/// that use it.
 fn name(book: &mut Book, change: &NameChange) -> Result<()> {
     let change = &names::builtin(change);
     let index = |book: &Book, scope: &Option<String>| -> Result<Option<usize>> {
@@ -265,24 +210,31 @@ fn sheet(book: &mut Book, edit: &ras_ovba::SheetEdit) -> Result<()> {
     book.project_follows_sheets(rename)
 }
 
-/// Makes the edits `ops` (each [`on_model`]) on `book`, in order: none is made on the file. An
-/// input rule (`validate`) is checked against the rules the workbook has.
+/// Makes the edits `ops` on `book`, in order. An input rule (`validate`) is checked against the
+/// rules the workbook has.
 pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
-    let (mut written, mut moved) = (Vec::new(), None);
-    for op in ops {
-        // (Rows and columns inserted and deleted move the objects themselves.)
-        let lines = matches!(op, Op::Insert { .. } | Op::Delete { .. } | Op::Table { .. });
-        let placed = if lines { Vec::new() } else { placed_by_sizes(book) };
-        edit_one(book, op, &mut written, &mut moved)?;
-        place_again(book, placed);
-    }
-    Ok(())
+    // (What they add, controls and notes, has the default fonts of the workbook's language.)
+    super::as_japanese(super::japanese(book), || {
+        let (mut written, mut moved) = (Vec::new(), None);
+        for op in ops {
+            // (Rows and columns inserted and deleted move the objects themselves.)
+            let lines = matches!(op, Op::Insert { .. } | Op::Delete { .. } | Op::Table { .. });
+            let placed = if lines {
+                Vec::new()
+            } else {
+                placed_by_sizes(book)
+            };
+            edit_one(book, op, &mut written, &mut moved)?;
+            place_again(book, placed);
+        }
+        Ok(())
+    })
 }
 
 /// The sheets whose drawings have objects that do not size with the cells (`editAs` absolute
 /// or oneCell), with the sizes of their rows and columns: where they go again when the sizes
 /// change ([`place_again`]).
-fn placed_by_sizes(book: &Book) -> Vec<(usize, crate::book::view::Sizes)> {
+pub(super) fn placed_by_sizes(book: &Book) -> Vec<(usize, crate::book::view::Sizes)> {
     use umya_spreadsheet::structs::drawing::spreadsheet::{DrawingAnchor, EditAsValues};
     (0..book.sheet_count())
         .filter(|&si| {
@@ -298,16 +250,22 @@ fn placed_by_sizes(book: &Book) -> Vec<(usize, crate::book::view::Sizes)> {
 }
 
 /// The objects of [`placed_by_sizes`] placed again as Excel places them when the rows and
-/// columns of their sheets changed their sizes.
-fn place_again(book: &mut Book, placed: Vec<(usize, crate::book::view::Sizes)>) {
+/// columns of their sheets changed their sizes: the sheets whose objects moved.
+pub(super) fn place_again(
+    book: &mut Book,
+    placed: Vec<(usize, crate::book::view::Sizes)>,
+) -> Vec<usize> {
+    let mut moved = Vec::new();
     for (si, was) in placed {
         let Some(now) = book.sizes(si).filter(|now| *now != was) else {
             continue;
         };
         if let Some(d) = book.drawing_mut(si) {
             d.keep_placed(&was.to_drawing(), &now.to_drawing());
+            moved.push(si);
         }
     }
+    moved
 }
 
 /// [`edit_book`] of one edit.
@@ -318,13 +276,6 @@ fn edit_one(
     moved: &mut Option<(usize, gridcraft_formula::adjust::Edit)>,
 ) -> Result<()> {
     {
-        if !on_model(op) {
-            return Err(ras_i18n::tr!(
-                "この編集はブックのモデルでは行えません",
-                "This edit cannot be made on the workbook's model"
-            )
-            .to_string());
-        }
         if let Op::Validate { sheet, range } = op {
             let si = sheet_index(book, sheet)?;
             let rules = book.validation_rules(si);
@@ -752,23 +703,39 @@ fn split(book: &mut Book, si: usize, at: Option<CellRef>) -> Result<()> {
     book.set_split(si, f64::from(rows), f64::from(cols), false)
 }
 
-/// The workbook file `bytes` with the edits `ops` (each [`on_model`]) made on its model, and
+/// The workbook file `bytes` with the edits `ops` made on its model, and
 /// written by it (with the values the file has: what the edits do not change is not
 /// calculated again). Edits that change nothing give `bytes` themselves (what the model
 /// writes of the file as it is, on another thread meanwhile, is what the edited one is
 /// compared with): a file is not written again for them.
 pub fn apply_on_model(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
-    std::thread::scope(|scope| {
-        let unedited = scope.spawn(|| Book::open_bytes_as(bytes, false)?.to_bytes());
+    let edited = || -> Result<Vec<u8>> {
         let mut book = Book::open_bytes_as(bytes, false)?;
         edit_book(&mut book, ops)?;
-        let out = book.to_bytes()?;
-        if out == bytes {
-            return Ok(bytes.to_vec());
-        }
-        match unedited.join() {
-            Ok(Ok(same)) if same == out => Ok(bytes.to_vec()),
-            _ => Ok(out),
-        }
+        book.to_bytes()
+    };
+    // (The workbook written without the edits: when it is what they made, they changed
+    // nothing, and the file is given back as it was. Read at the same time where there are
+    // threads.)
+    let unedited = || Book::open_bytes_as(bytes, false)?.to_bytes();
+    #[cfg(not(target_arch = "wasm32"))]
+    let (out, same) = std::thread::scope(|scope| {
+        let same = scope.spawn(unedited);
+        let out = edited();
+        (out, same.join().ok())
+    });
+    #[cfg(target_arch = "wasm32")]
+    let (out, same) = (edited(), None);
+    let out = out?;
+    if out == bytes {
+        return Ok(bytes.to_vec());
+    }
+    let same = match same {
+        Some(same) => same,
+        None => unedited(),
+    };
+    Ok(match same {
+        Ok(same) if same == out => bytes.to_vec(),
+        _ => out,
     })
 }

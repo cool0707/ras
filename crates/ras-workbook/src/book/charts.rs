@@ -142,8 +142,7 @@ mod tests {
         let mut b = Book::open_bytes(data).unwrap();
         // Without edits: as the file the page was given has them.
         assert_eq!(b.objects_rev(0), 0);
-        let page =
-            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
+        let page = crate::view::data_with(&mut b, "edit.xlsm", None, None, None).unwrap();
         let objects = page["sheets"][0]["objects"].as_array().unwrap();
         assert!(!objects.iter().any(|o| o["name"] == "足した円"));
         assert!(objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
@@ -158,8 +157,7 @@ mod tests {
         .unwrap();
         assert_eq!(b.objects_rev(0), 1);
         assert_eq!(b.objects_edited(), [("Data".to_string(), 1)]);
-        let page =
-            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
+        let page = crate::view::data_with(&mut b, "edit.xlsm", None, None, None).unwrap();
         let objects = page["sheets"][0]["objects"].as_array().unwrap();
         let circle = objects
             .iter()

@@ -20,7 +20,6 @@ mod emf;
 pub(crate) mod tests;
 pub(crate) mod xml;
 
-pub(crate) use again::MOST as PATCH_MOST;
 pub use again::{live_data, patch, put_heads};
 pub use drawing::Parts;
 
@@ -50,13 +49,6 @@ impl Drawings {
     /// The sheet named `sheet`.
     pub(crate) fn sheet(&self, sheet: &str) -> Option<&umya_spreadsheet::Worksheet> {
         self.model.as_ref()?.sheet_by_name(sheet).ok()
-    }
-
-    /// What the objects of the sheet named `sheet` are drawn from.
-    pub(crate) fn parts(&self, sheet: &str) -> Parts {
-        self.sheet(sheet)
-            .map(|ws| Parts::of(ws, &self.theme))
-            .unwrap_or_default()
     }
 }
 
@@ -144,31 +136,27 @@ const JS: &str = concat!(
 );
 const CHART_JS: &str = include_str!("view/chart.js");
 
-/// What the page draws: the sheets of `book` with the drawings of the workbook file `source`
-/// (its bytes) and, with `changes`, what differs from another workbook.
+/// What the page draws: the sheets of `book` (named `file`), with its objects, its rules and
+/// its names as its model has them, and, with `changes`, what differs from another workbook.
 pub fn data(
     book: &mut Book,
     file: &str,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     changes: Option<(&str, &Diff)>,
 ) -> Result<Json, String> {
-    data_with(book, file, source, limits, changes, None)
+    data_with(book, file, limits, changes, None)
 }
 
 /// `data`, with the controls holding what `controls` gives them (by sheet name: the values the
-/// stand-in for Excel holds of the controls while the program runs, `Controls::apply`). The
-/// objects of the sheets the program changed them on ([`Book::objects_rev`]) are drawn as
-/// `book`'s model has them, the others as the model of `source` has them ([`Drawings`]).
+/// stand-in for Excel holds of the controls while the program runs, `Controls::apply`).
 pub fn data_with(
     book: &mut Book,
     file: &str,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
 ) -> Result<Json, String> {
-    data_cached(book, file, source, limits, changes, controls, None)
+    data_cached(book, file, limits, changes, controls, None)
 }
 
 /// The key of the values of the controls (by sheet name) under which the stand-in for Excel
@@ -211,27 +199,19 @@ pub struct SheetCache {
     /// What the page was given of each sheet drawn, for giving it only what an edit of the
     /// cells changes of it ([`patch`]).
     pub(crate) shapes: std::collections::HashMap<String, again::Shape>,
-    /// The input rules of the file the sheets were drawn with, once they were read.
-    pub(crate) rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
-    /// What the page has of the sheets from the file itself ([`decorate`]), of the file read
-    /// last: a workbook kept open is drawn again and again with the same file.
-    extras: Option<Extras>,
     /// The sheets that can be taken again are not copied into `sheets` when they are drawn:
     /// the caller gives them once it has written the data ([`SheetCache::keep_lent`]), as they
-    /// are in it (with what the file they were drawn with adds to them: for sheets always
-    /// drawn with the same file).
+    /// are in it.
     lend: bool,
     /// The names of the sheets to be given so.
     lent: Vec<String>,
     /// What the sheets drawn last share (the numbers of the pictures and of the SVG markers):
     /// the objects of a sheet drawn again in part ([`patch`]) go on from there.
     pub(crate) parted: std::rc::Rc<Parted>,
-    /// The drawings of the file the objects were drawn from, once read.
-    pub(crate) drawings: Option<std::rc::Rc<Drawings>>,
 }
 
 impl SheetCache {
-    /// A cache of sheets always drawn with the same file, which keeps the sheets given to it
+    /// A cache of sheets, which keeps the sheets given to it
     /// after the data was written ([`SheetCache::keep_lent`]) instead of copies of them.
     pub fn lending() -> SheetCache {
         SheetCache {
@@ -255,39 +235,20 @@ impl SheetCache {
         }
     }
 
-    /// The file the sheets are drawn with is another one (an edit of it): what was read of it
-    /// is read again.
-    pub fn file_changed(&mut self) {
-        self.rules = None;
-        self.drawings = None;
-    }
-
-    /// [`SheetCache::file_changed`], by an edit made on the parts of the file, which was read
-    /// back for what it changed (`back`): the input rules are those it read.
-    pub fn read_back(&mut self, back: &mut crate::patch::live::ReadBack) {
-        self.file_changed();
-        self.rules = back.rules.take();
-        // (A sheet given its first conditional format: what it gives the cells is told from
-        // now on, the cells it gives something drawn again.)
-        for name in &back.cond {
+    /// The sheets given their first conditional formats by an edit (by name): what the formats
+    /// give their cells is told from now on, the cells they give something drawn again.
+    pub fn cond_taken(&mut self, names: &[String]) {
+        for name in names {
             if let Some(shape) = self.shapes.get_mut(name) {
                 shape.cond_taken();
             }
         }
     }
-
-    /// The drawings of the file `source` the objects are drawn from (read once).
-    pub(crate) fn drawings_of(&mut self, source: &[u8]) -> std::rc::Rc<Drawings> {
-        self.drawings
-            .get_or_insert_with(|| std::rc::Rc::new(Drawings::read(source)))
-            .clone()
-    }
 }
 
-/// The names of the file `bytes` as the page lists them (the `names` of [`data`]; none when
-/// the file cannot be read).
-pub fn names_of(bytes: &[u8]) -> Json {
-    Json::Array(crate::patch::names_of(bytes).unwrap_or_default())
+/// The names of `book` as the page lists them (the `names` of [`data`]).
+pub fn names_of(book: &Book) -> Json {
+    Json::Array(book.names_listed())
 }
 
 /// [`data_with`], taking the sheets of `cache` it says to take again (as drawn of the
@@ -296,13 +257,12 @@ pub fn names_of(bytes: &[u8]) -> Json {
 pub fn data_cached(
     book: &mut Book,
     file: &str,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
     cache: Option<&mut SheetCache>,
 ) -> Result<Json, String> {
-    data_parted(book, file, source, limits, changes, controls, cache, None)
+    data_parted(book, file, limits, changes, controls, cache, None)
 }
 
 /// What the sheets of a workbook drawn in parts share: the numbers of the pictures and of the
@@ -330,7 +290,6 @@ pub(crate) fn new_images(parted: &Parted) -> (usize, Vec<String>) {
 pub fn data_first(
     book: &mut Book,
     file: &str,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     controls: Option<&Json>,
     cache: Option<&mut SheetCache>,
@@ -340,7 +299,6 @@ pub fn data_first(
     let mut data = data_parted(
         book,
         file,
-        source,
         limits,
         None,
         controls,
@@ -356,7 +314,6 @@ pub fn data_first(
 /// that can be taken again are kept in `cache`.
 pub fn sheets_part(
     book: &mut Book,
-    source: &[u8],
     limits: Option<(u32, u32)>,
     controls: Option<&Json>,
     cache: Option<&mut SheetCache>,
@@ -364,14 +321,8 @@ pub fn sheets_part(
     parted: &std::rc::Rc<Parted>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    let drawings = match cache.as_deref() {
-        Some(c) => c.drawings.clone(),
-        None => None,
-    }
-    .unwrap_or_else(|| std::rc::Rc::new(Drawings::read(source)));
     let drawing = Drawing {
         controls,
-        file: &drawings,
         ids: &parted.ids,
         images: &parted.images,
     };
@@ -396,11 +347,9 @@ pub fn sheets_part(
         }
         sheets.push((si, sheet));
     }
-    let wanted = names.iter().cloned().collect();
-    crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets, None));
+    decorate(book, &mut sheets);
     if let Some(c) = cache {
         c.parted = parted.clone();
-        c.drawings = Some(drawings.clone());
         c.sheets.extend(kept);
         for ((_, sheet), meta) in sheets.iter().zip(metas) {
             c.shapes
@@ -419,7 +368,6 @@ pub fn sheets_part(
 fn data_parted(
     book: &mut Book,
     file: &str,
-    source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
@@ -427,18 +375,12 @@ fn data_parted(
     first: Option<(&str, &std::rc::Rc<Parted>)>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    // (The file's drawings, read once for a cache drawn with the same file.)
-    let drawings = source.map(|s| match cache.as_deref_mut() {
-        Some(c) => c.drawings_of(s),
-        None => std::rc::Rc::new(Drawings::read(s)),
-    });
     let shared = first.map_or_else(|| std::rc::Rc::new(Parted::default()), |(_, p)| p.clone());
-    let drawing = drawings.as_ref().map(|drawings| Drawing {
+    let drawing = Drawing {
         controls,
-        file: drawings,
         ids: &shared.ids,
         images: &shared.images,
-    });
+    };
     let mut sheets = Vec::new();
     let mut kept = std::collections::HashMap::new();
     let mut lent: Vec<String> = Vec::new();
@@ -463,7 +405,7 @@ fn data_parted(
                 sheet
             }
             None => {
-                let mut drawn = book.sheet_drawn(si, rows, cols, drawing.as_ref(), None)?;
+                let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
                 metas.push(Some(again::Meta::of(
                     &mut drawn,
                     book.has_conditional_formats(si),
@@ -485,17 +427,7 @@ fn data_parted(
         }
         sheets.push((si, sheet));
     }
-    match first {
-        Some((f, _)) => crate::patch::with_sheets_read([f.to_string()].into(), || {
-            decorate(book, source, &mut sheets, None)
-        }),
-        None => decorate(
-            book,
-            source,
-            &mut sheets,
-            cache.as_deref_mut().map(|c| &mut c.extras),
-        ),
-    }
+    decorate(book, &mut sheets);
     if let Some(c) = cache {
         c.parted = shared.clone();
         c.sheets = kept;
@@ -527,29 +459,9 @@ fn data_parted(
         }
         json!({ "before": before, "structure": diff::structure_lines(d), "changes": by_sheet })
     });
-    // The names defined, for the name box and "ジャンプ" (F5): those of a sheet with its name.
-    let sheet_names: Vec<String> = sheets
-        .iter()
-        .map(|s| s["name"].as_str().unwrap_or_default().to_string())
-        .collect();
-    // (With their comments, from the file when there is one: "名前の管理".)
-    let from_file = source.and_then(|b| crate::patch::names_of(b).ok());
-    let names: Vec<Json> = match from_file {
-        Some(list) => list,
-        None => book
-            .names()
-            .into_iter()
-            // Excel's own names (_xlnm.Print_Area, _FilterDatabase) are not offered.
-            .filter(|(n, _, _)| !n.starts_with("_xlnm.") && !n.starts_with("_Filter"))
-            .map(|(name, scope, refers)| {
-                let mut j = json!({ "name": name, "ref": refers.trim_start_matches('=') });
-                if let Some(s) = scope.and_then(|i| sheet_names.get(i)) {
-                    j["sheet"] = json!(s);
-                }
-                j
-            })
-            .collect(),
-    };
+    // The names defined, for the name box and "ジャンプ" (F5): those of a sheet with its name,
+    // with their comments ("名前の管理").
+    let names = book.names_listed();
     // The other workbooks it links to, with their state (データ > リンクの編集): 0 up to date,
     // 1 not found, 3 not read again.
     let external: Vec<Json> = book
@@ -567,130 +479,74 @@ fn data_parted(
             json!(list)
         }
     };
-    // ブックの保護 (シート構成): `{ structure, password }`, as the file has it.
-    let protection = match source {
-        Some(b) => {
-            umya_spreadsheet::reader::xlsx::read_reader_without_cells(std::io::Cursor::new(b))
-                .ok()
-                .and_then(|file| crate::patch::book_protection(&file))
-        }
-        None => {
-            let (structure, password) = book.book_protection();
-            structure.then(|| json!({ "structure": true, "password": password }))
-        }
-    };
+    // ブックの保護 (シート構成): `{ structure, password }`.
+    let protection = crate::patch::book_protection(book.workbook());
     let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images });
     // (Put in as they are: written into the object above, every cell would be copied.)
     data["sheets"] = Json::Array(sheets);
     Ok(data)
 }
 
-/// What the page has of the sheets from the file itself (what [`decorate`] reads of it).
-struct Extras {
-    /// The file it was read from: how long it is, and a number made of it.
-    of: (usize, u64),
-    /// The conditional formats of the sheets, for "条件付き書式ルールの管理".
-    cond: Option<std::collections::HashMap<String, Vec<Json>>>,
-    /// The input rules of the sheets (データの入力規則).
-    rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
-    /// The sheets that hide their row and column headings (表示 > 見出し).
-    hidden: Option<std::collections::HashSet<String>>,
-    /// The sheets an advanced filter filters in place (データ > クリア shows their rows again).
-    advanced: Option<std::collections::HashSet<String>>,
-    /// The sheets protected (シートの保護), as the file has them.
-    protections: Option<std::collections::HashMap<String, Json>>,
-}
-
-impl Extras {
-    fn key(source: &[u8]) -> (usize, u64) {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        source.hash(&mut h);
-        (source.len(), h.finish())
-    }
-
-    fn read(book: &Book, source: &[u8], of: (usize, u64)) -> Extras {
-        let file =
-            umya_spreadsheet::reader::xlsx::read_reader_without_cells(std::io::Cursor::new(source))
-                .ok();
-        Extras {
-            of,
-            cond: crate::patch::conditional_rules(source, book.theme()).ok(),
-            rules: file.as_ref().map(crate::book::rules::validations_by_sheet),
-            hidden: file.as_ref().map(crate::patch::hidden_headings),
-            advanced: file.as_ref().map(crate::patch::advanced_sheets),
-            protections: file.as_ref().map(crate::patch::protections),
+/// What the page has of the sheets besides their cells and objects ([`decorate`]): their
+/// conditional formats as "ルールの管理" lists them (`condRules`), their input rules (`lists`,
+/// and the cells they do not allow, `invalid`), their headings hidden, an advanced filter in
+/// place, their protection.
+fn decorate(book: &mut Book, sheets: &mut [(usize, Json)]) {
+    let rules = crate::book::rules::validations_by_sheet(book.workbook());
+    let hidden = crate::patch::hidden_headings(book.workbook());
+    let advanced = crate::patch::advanced_sheets(book.workbook());
+    let protections = crate::patch::protections(book.workbook());
+    for (si, sheet) in sheets.iter_mut() {
+        let si = *si;
+        let name = sheet["name"].as_str().unwrap_or_default().to_string();
+        let cond = book.cond_rules(si);
+        if !cond.is_empty() {
+            sheet["condRules"] = Json::Array(cond);
+        }
+        // (With the cells with values the input rules do not allow, "無効データのマーク".)
+        if let Some(list) = rules.get(&name) {
+            sheet["lists"] = Json::Array(book.rules_view(si, &name, list));
+            sheet["invalid"] = Json::Array(book.invalid_cells(si, list));
+        }
+        if hidden.contains(&name) {
+            sheet["headings"] = json!(false);
+        }
+        if advanced.contains(&name) {
+            sheet["advancedFilter"] = json!(true);
+        }
+        if let Some(p) = protections.get(&name) {
+            sheet["protection"] = p.clone();
         }
     }
 }
 
-/// What the page has of the sheets `sheets` (with their numbers) from the file `source`: their
-/// rules, their protections, ... `kept`: what was read of the file drawn with last, taken
-/// again when `source` is that file (and kept of it when not).
-fn decorate(
-    book: &mut Book,
-    source: Option<&[u8]>,
-    sheets: &mut [(usize, Json)],
-    kept: Option<&mut Option<Extras>>,
-) {
-    let Some(source) = source else {
-        return;
-    };
-    let own;
-    let extras: &Extras = match kept {
-        Some(slot) => {
-            let key = Extras::key(source);
-            if slot.as_ref().is_none_or(|e| e.of != key) {
-                *slot = Some(Extras::read(book, source, key));
-            }
-            slot.as_ref().expect("read just before")
-        }
-        None => {
-            own = Extras::read(book, source, (0, 0));
-            &own
-        }
-    };
-    if let Some(rules) = &extras.cond {
-        for (_, sheet) in sheets.iter_mut() {
-            let name = sheet["name"].as_str().unwrap_or_default();
-            if let Some(list) = rules.get(name) {
-                sheet["condRules"] = Json::Array(list.clone());
-            }
-        }
-    }
-    // (With the cells with values the input rules do not allow, "無効データのマーク".)
-    if let Some(rules) = &extras.rules {
-        for (si, sheet) in sheets.iter_mut() {
-            let si = *si;
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(list) = rules.get(&name) {
-                sheet["lists"] = Json::Array(book.rules_view(si, &name, list));
-                sheet["invalid"] = Json::Array(book.invalid_cells(si, list));
-            }
-        }
-    }
-    if let Some(hidden) = &extras.hidden {
-        for (_, sheet) in sheets.iter_mut() {
-            if hidden.contains(sheet["name"].as_str().unwrap_or_default()) {
-                sheet["headings"] = json!(false);
-            }
-        }
-    }
-    if let Some(list) = &extras.advanced {
-        for (_, sheet) in sheets.iter_mut() {
-            if list.contains(sheet["name"].as_str().unwrap_or_default()) {
-                sheet["advancedFilter"] = json!(true);
-            }
-        }
-    }
-    if let Some(list) = &extras.protections {
-        for (_, sheet) in sheets.iter_mut() {
-            let name = sheet["name"].as_str().unwrap_or_default();
-            if let Some(p) = list.get(name) {
-                sheet["protection"] = p.clone();
-            }
-        }
-    }
+/// What a page has of the sheets `sheets` besides their cells, for those an edit changed
+/// ([`put_heads`]): `headings` (false, or null: shown), `protection` (null: none) and
+/// `condRules` (null: none), as [`data`] gives them.
+pub fn heads_of(book: &mut Book, sheets: &[usize]) -> Vec<(String, serde_json::Map<String, Json>)> {
+    let hidden = crate::patch::hidden_headings(book.workbook());
+    let protections = crate::patch::protections(book.workbook());
+    sheets
+        .iter()
+        .map(|&si| {
+            let name = book.sheet_name(si).unwrap_or_default().to_string();
+            let mut head = serde_json::Map::new();
+            let headings = match hidden.contains(&name) {
+                true => Json::Bool(false),
+                false => Json::Null,
+            };
+            head.insert("headings".into(), headings);
+            let protection = protections.get(&name).cloned().unwrap_or(Json::Null);
+            head.insert("protection".into(), protection);
+            let cond = book.cond_rules(si);
+            let cond = match cond.is_empty() {
+                true => Json::Null,
+                false => Json::Array(cond),
+            };
+            head.insert("condRules".into(), cond);
+            (name, head)
+        })
+        .collect()
 }
 
 /// The icons of the icon sets as the grid draws them, for the menu and the dialogs of

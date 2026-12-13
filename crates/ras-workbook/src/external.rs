@@ -145,7 +145,6 @@ pub fn link_part(l: &umya_spreadsheet::ExternalLink) -> LinkPart {
                 )
             })
             .collect(),
-        ..LinkPart::default()
     }
 }
 

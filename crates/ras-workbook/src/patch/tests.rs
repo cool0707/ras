@@ -717,13 +717,7 @@ fn shared_formulas_are_written_out_when_their_sheet_is() {
     // The second sheet with a formula shared by three cells, as Excel writes filled formulas.
     let sheet = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B3"/><sheetData><row r="1" spans="1:2"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f><v>2</v></c></row><row r="2" spans="1:2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>4</v></c></row><row r="3" spans="1:2"><c r="A3"><v>3</v></c><c r="B3"><f t="shared" si="0"/><v>6</v></c></row></sheetData></worksheet>"#;
-    let mut pack = Pack::open(BOOK).unwrap();
-    let book = pack
-        .rewrite(
-            &BTreeMap::from([(SHEET2.to_string(), sheet.as_bytes().to_vec())]),
-            &HashSet::new(),
-        )
-        .unwrap();
+    let book = with_parts(BOOK, &[(SHEET2, Some(sheet.as_bytes().to_vec()))]);
     let edit = |json: &str| {
         apply(
             &book,
@@ -750,28 +744,6 @@ fn shared_formulas_are_written_out_when_their_sheet_is() {
 }
 
 #[test]
-fn positions_after_an_insertion_or_a_deletion() {
-    let at = |a: &str| CellRef::parse(a).unwrap();
-    let range = |a: &str| RangeRef::parse(a).unwrap();
-    let rows = edit_of(range("3:4"), false, true);
-    assert_eq!(map_cell(at("B2"), &rows), Some(at("B2")));
-    assert_eq!(map_cell(at("B3"), &rows), Some(at("B5")));
-    let gone = edit_of(range("B:C"), true, false);
-    assert_eq!(map_cell(at("A9"), &gone), Some(at("A9")));
-    assert_eq!(map_cell(at("C9"), &gone), None);
-    assert_eq!(map_cell(at("E9"), &gone), Some(at("C9")));
-    // Cells: only within the columns (rows) of the range.
-    let down = edit_of(range("B2:C3"), false, true);
-    assert_eq!(map_cell(at("B2"), &down), Some(at("B4")));
-    assert_eq!(map_cell(at("D2"), &down), Some(at("D2")));
-    assert_eq!(map_cell(at("C1"), &down), Some(at("C1")));
-    let left = edit_of(range("B2:C3"), true, false);
-    assert_eq!(map_cell(at("C3"), &left), None);
-    assert_eq!(map_cell(at("E3"), &left), Some(at("C3")));
-    assert_eq!(map_cell(at("E4"), &left), Some(at("E4")));
-}
-
-#[test]
 fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
     let out = edit(
         r##"[{"op":"format","range":"A2:B3","set":{"bold":true,"fill":"#FFFF00","color":"#FF0000","border":"all","align":"center","fontSize":14}},{"op":"format","range":"C2","set":{"numberFormat":"0.00"}},{"op":"format","range":"E:E","set":{"italic":true}}]"##,
@@ -781,17 +753,32 @@ fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
     // Only the format of the cells changes: their shared strings and formulas are as written
     // (the formats added are numbered as the model numbers them).
     let plain = without_formats(&sheet);
-    assert!(plain.contains(r#"<c r="A2" t="s"><v>4</v></c><c r="B2"><v>120</v></c><c r="C2"><v>3</v></c>"#), "{sheet}");
-    assert!(plain.contains(r#"<c r="E2"><f>MyUdf(D2)</f><v>42</v></c>"#), "{sheet}");
+    assert!(
+        plain.contains(
+            r#"<c r="A2" t="s"><v>4</v></c><c r="B2"><v>120</v></c><c r="C2"><v>3</v></c>"#
+        ),
+        "{sheet}"
+    );
+    assert!(
+        plain.contains(r#"<c r="E2"><f>MyUdf(D2)</f><v>42</v></c>"#),
+        "{sheet}"
+    );
     let column = format_of_cell(&sheet, "E2");
     assert!(
-        ![format_of_cell(&sheet, "A2"), format_of_cell(&sheet, "B2"), format_of_cell(&sheet, "C2"), "0"]
-            .contains(&column),
+        ![
+            format_of_cell(&sheet, "A2"),
+            format_of_cell(&sheet, "B2"),
+            format_of_cell(&sheet, "C2"),
+            "0"
+        ]
+        .contains(&column),
         "{sheet}"
     );
     // A whole column: its format in `<cols>`, without a width of its own.
     assert!(
-        sheet.contains(&format!(r#"<col min="5" max="5" width="9.140625" style="{column}"/>"#)),
+        sheet.contains(&format!(
+            r#"<col min="5" max="5" width="9.140625" style="{column}"/>"#
+        )),
         "{sheet}"
     );
     let styles = part(&out, "xl/styles.xml");
@@ -1235,7 +1222,7 @@ fn a_macro_is_assigned_to_a_button_and_a_chart() {
 /// What the grid draws of a workbook file (`ras book view`).
 fn view(bytes: &[u8]) -> Json {
     let mut book = Book::open_bytes(bytes).unwrap();
-    crate::view::data(&mut book, "edit.xlsm", Some(bytes), None, None).unwrap()
+    crate::view::data(&mut book, "edit.xlsm", None, None).unwrap()
 }
 
 #[test]
@@ -3027,6 +3014,12 @@ fn a_note_goes_in_a_vml_drawing_with_line_breaks_without_ends() {
         shape.contains(r#"ObjectType="Note""#) && shape.contains("<x:Column>2</x:Column>"),
         "{vml}"
     );
+}
+
+/// The threads of comments of sheet `sheet` of the file (with the workbook's authors).
+fn threads_of(bytes: &[u8], sheet: &str) -> crate::threads::Threads {
+    let book = Book::open_bytes(bytes).unwrap();
+    book.threads_of(book.find_sheet(sheet).unwrap())
 }
 
 /// A workbook file with some of its parts replaced (None: taken away).
@@ -5154,7 +5147,7 @@ fn a_dynamic_array_formula_typed_is_marked_as_one() {
     // Read back, it spills (not a legacy array, `{=...}`).
     assert_eq!(cell(&out, "Data", "H2", Read::Formula2), "=SEQUENCE(3)");
     let mut book = Book::open_bytes(&out).unwrap();
-    let data = crate::view::data(&mut book, "x.xlsm", Some(&out), None, None).unwrap();
+    let data = crate::view::data(&mut book, "x.xlsm", None, None).unwrap();
     assert!(
         data["sheets"][0]["spills"]
             .as_array()
@@ -5367,26 +5360,20 @@ fn japanese_book_bytes() -> Vec<u8> {
 
 #[test]
 fn the_language_of_a_workbook_is_its_default_font() {
-    assert!(!japanese_book(BOOK));
-    assert!(japanese_book(&japanese_book_bytes()));
-    let styles = |font: &str| {
-        format!(
-            "<styleSheet><fonts count=\"1\"><font><sz val=\"11\"/>{font}</font></fonts></styleSheet>"
-        )
-    };
+    assert!(!japanese(&Book::open_bytes(BOOK).unwrap()));
+    assert!(japanese(&Book::open_bytes(&japanese_book_bytes()).unwrap()));
     for (font, ja) in [
-        ("<name val=\"游ゴシック\"/><family val=\"2\"/>", true),
-        ("<name val=\"ＭＳ Ｐゴシック\"/>", true),
-        ("<name val=\"Yu Gothic\"/>", true),
-        ("<name val=\"Meiryo UI\"/>", true),
-        ("<name val=\"Arial\"/><charset val=\"128\"/>", true),
-        ("<name val=\"Aptos Narrow\"/>", false),
-        ("<name val=\"맑은 고딕\"/><charset val=\"129\"/>", false),
-        ("<name val=\"等线\"/><charset val=\"134\"/>", false),
+        ("游ゴシック", true),
+        ("ＭＳ Ｐゴシック", true),
+        ("Yu Gothic", true),
+        ("Meiryo UI", true),
+        ("Aptos Narrow", false),
+        ("Calibri", false),
+        ("맑은 고딕", false),
+        ("等线", false),
     ] {
-        assert_eq!(japanese_default_font(&styles(font)), ja, "{font}");
+        assert_eq!(japanese_font_name(font), ja, "{font}");
     }
-    assert!(!japanese_default_font("<styleSheet/>"));
 }
 
 #[test]
@@ -6507,7 +6494,11 @@ fn the_structure_of_the_workbook_protected() {
     assert_eq!(book_protection(&light(&off)), None);
     // Without a password: any takes it off. A workbook not protected stays as it is.
     let plain = apply(BOOK, &ops(r#"{"op":"protectWorkbook"}"#)).unwrap();
-    assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#), "{}", workbook(&plain));
+    assert!(
+        workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#),
+        "{}",
+        workbook(&plain)
+    );
     assert_eq!(
         book_protection(&light(&plain)),
         Some(json!({ "structure": true, "password": false }))
@@ -6582,7 +6573,7 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
         "{types}"
     );
     // Beside each thread, the note Excel versions without threads show: its author is the thread.
-    let t = threads_of(&wrote, "Data").unwrap();
+    let t = threads_of(&wrote, "Data");
     let top = t.top(CellRef::new(1, 7)).unwrap().clone();
     assert_eq!(t.replies(&top.id).len(), 1);
     let notes = files
@@ -6620,7 +6611,7 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
         &ops(r#"[{"op":"comment","range":"H2","text":"changed"},{"op":"comment","range":"H2","resolved":true},{"op":"comment","range":"H2","replyIndex":1,"off":true}]"#),
     )
     .unwrap();
-    let t = threads_of(&edited, "Data").unwrap();
+    let t = threads_of(&edited, "Data");
     let top = t.top(CellRef::new(1, 7)).unwrap();
     assert_eq!(
         (top.text.as_str(), top.done, t.replies(&top.id).len()),
@@ -7381,11 +7372,18 @@ fn the_modules_of_a_macro_workbook_follow_its_sheets() {
     // Added: its code name the first that neither a sheet nor a module has, and its module.
     let added = apply(
         &bytes,
-        &parse_ops(&json!({"op":"sheet","action":"add","name":"New"}), Some("Data")).unwrap(),
+        &parse_ops(
+            &json!({"op":"sheet","action":"add","name":"New"}),
+            Some("Data"),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(codes(&added), ["Sheet1", "Sheet3"]);
-    assert_eq!(modules(&added), ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]);
+    assert_eq!(
+        modules(&added),
+        ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
+    );
     // A code name a module has is refused.
     let taken = apply(
         &bytes,
@@ -7408,7 +7406,10 @@ fn the_modules_of_a_macro_workbook_follow_its_sheets() {
     )
     .unwrap();
     assert_eq!(codes(&renamed), ["Sheet1", "Input"]);
-    assert_eq!(modules(&renamed), ["Input", "Sheet1", "Sheet2", "ThisWorkbook"]);
+    assert_eq!(
+        modules(&renamed),
+        ["Input", "Sheet1", "Sheet2", "ThisWorkbook"]
+    );
     // Copied: the copy gets a module of its own; removed: its module goes.
     let copied = apply(
         &renamed,
@@ -7426,5 +7427,8 @@ fn the_modules_of_a_macro_workbook_follow_its_sheets() {
     )
     .unwrap();
     assert_eq!(codes(&removed), ["Sheet1", "Sheet3"]);
-    assert_eq!(modules(&removed), ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]);
+    assert_eq!(
+        modules(&removed),
+        ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
+    );
 }

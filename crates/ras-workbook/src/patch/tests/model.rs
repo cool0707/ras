@@ -1,6 +1,6 @@
-//! The edits made on the model (`apply_on_model`) give the workbook the edits made on the file
-//! (`apply`) give: the same cells, values, formulas and formats, merged cells, rows, columns and
-//! filter.
+//! The edits made on the model (`apply`) are written as the model holds them: the file read back
+//! and written again gives the same cells, values, formulas and formats, merged cells, rows,
+//! columns, filter and what the sheets have besides their cells.
 
 use super::*;
 use crate::book::snapshot::Styles;
@@ -164,11 +164,10 @@ const SHEET_CASES: &[&str] = &[
 ];
 
 #[test]
-fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
+fn the_edits_of_the_sheets_are_read_back_as_written() {
     for case in SHEET_CASES {
         let ops = ops(case);
-        assert!(ops.iter().all(on_model), "{case}");
-        let mut by_file = Book::open_bytes(&apply(BOOK, &ops).unwrap()).unwrap();
+        let mut by_file = Book::open_bytes(&again(&apply(BOOK, &ops).unwrap())).unwrap();
         let mut by_model = Book::open_bytes(&apply_on_model(BOOK, &ops).unwrap()).unwrap();
         let state = |b: &mut Book| -> Vec<_> {
             (0..b.sheet_count())
@@ -235,6 +234,14 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
         };
         assert_eq!(names(&by_file), names(&by_model), "{case}");
     }
+}
+
+/// The file `bytes` read by the model and written again.
+fn again(bytes: &[u8]) -> Vec<u8> {
+    Book::open_bytes_as(bytes, false)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
 }
 
 /// The hyperlinks of sheet `si`, with their ranges.
@@ -315,12 +322,11 @@ fn shown(styles: &Styles, id: usize, normal: &umya_spreadsheet::Style) -> String
 }
 
 #[test]
-fn the_edits_made_on_the_model_are_those_made_on_the_file() {
+fn the_edits_are_read_back_as_written() {
     let mut wrong = Vec::new();
     for case in CASES {
         let ops = ops(case);
-        assert!(ops.iter().all(on_model), "{case}");
-        let by_file = apply(BOOK, &ops).unwrap();
+        let by_file = again(&apply(BOOK, &ops).unwrap());
         let by_model = apply_on_model(BOOK, &ops).unwrap();
         let mut styles = Styles::default();
         let calculate = case.contains(r#""op":"name""#);
@@ -413,7 +419,7 @@ fn the_edits_made_on_the_model_are_those_made_on_the_file() {
 }
 
 #[test]
-fn the_names_the_model_refuses_are_those_the_file_refuses() {
+fn the_names_refused() {
     for case in [
         r#"{"op":"name","name":"items","ref":"=Data!$A$1"}"#,
         r#"{"op":"name","name":"A1","ref":"=Data!$A$1"}"#,
@@ -446,10 +452,10 @@ fn a_name_deleted_on_the_model_leaves_its_uses_without_it() {
 }
 
 #[test]
-fn the_notes_of_a_japanese_workbook_and_of_threaded_comments_are_those_of_the_file() {
+fn the_notes_of_a_japanese_workbook_and_of_threaded_comments() {
     let ja = japanese_book_bytes();
     let ops = ops(r#"{"op":"note","at":"A1","text":"x"}"#);
-    let by_file = Book::open_bytes(&apply(&ja, &ops).unwrap()).unwrap();
+    let by_file = Book::open_bytes(&again(&apply(&ja, &ops).unwrap())).unwrap();
     let by_model = Book::open_bytes(&apply_on_model(&ja, &ops).unwrap()).unwrap();
     assert_eq!(notes(&by_file, 0), notes(&by_model, 0));
     assert!(notes(&by_model, 0)[0].contains("MS P ゴシック"));
@@ -467,7 +473,7 @@ fn the_notes_of_a_japanese_workbook_and_of_threaded_comments_are_those_of_the_fi
 }
 
 #[test]
-fn the_hyperlink_style_the_model_adds_is_that_of_the_file() {
+fn the_hyperlink_style_the_model_adds() {
     // (A workbook Excel made without the style, and one with it.)
     const EXCEL: &[u8] = include_bytes!("../../../tests/data/excel-smartart-object.xlsx");
     for book in [EXCEL, BOOK] {
@@ -484,7 +490,7 @@ fn hyperlink_style_of(book: &[u8]) {
     let ops = ops(&format!(
         r##"[{{"op":"format","sheet":"{first}","range":"A2:B3","set":{{"style":"Hyperlink"}}}},{{"op":"format","sheet":"{first}","range":"C2","set":{{"style":"Hyperlink"}}}}]"##
     ));
-    let by_file = apply(book, &ops).unwrap();
+    let by_file = again(&apply(book, &ops).unwrap());
     let by_model = apply_on_model(book, &ops).unwrap();
     // The named style (its format and its font), and the cells made of it.
     let named = |bytes: &[u8]| {
@@ -549,7 +555,7 @@ fn hyperlink_style_of(book: &[u8]) {
 }
 
 #[test]
-fn threaded_comments_made_on_the_model_are_those_made_on_the_file() {
+fn threaded_comments_are_read_back_as_written() {
     const AT: &str = r#""author":"田中","date":"2026-12-06T01:02:03.00""#;
     let cases = [
         format!(r#"{{"op":"comment","range":"H2","text":"first",{AT}}}"#),
@@ -597,8 +603,7 @@ fn threaded_comments_made_on_the_model_are_those_made_on_the_file() {
     };
     for case in &cases {
         let ops = ops(case);
-        assert!(ops.iter().all(on_model), "{case}");
-        let by_file = Book::open_bytes(&apply(BOOK, &ops).unwrap()).unwrap();
+        let by_file = Book::open_bytes(&again(&apply(BOOK, &ops).unwrap())).unwrap();
         let by_model = Book::open_bytes(&apply_on_model(BOOK, &ops).unwrap()).unwrap();
         assert_eq!(state(&by_file), state(&by_model), "{case}");
         let persons = |b: &Book| -> Vec<(String, String, String)> {
@@ -631,7 +636,7 @@ fn threaded_comments_made_on_the_model_are_those_made_on_the_file() {
 }
 
 #[test]
-fn external_links_edited_on_the_model_are_those_edited_on_the_file() {
+fn external_links_are_read_back_as_written() {
     let (dir, bytes) = super::links_book("model");
     for case in [
         r#"{"op":"externalLink","action":"break","link":"src.xlsx"}"#,
@@ -640,8 +645,7 @@ fn external_links_edited_on_the_model_are_those_edited_on_the_file() {
         r#"{"op":"externalLink","action":"update","link":"src.xlsx"}"#,
     ] {
         let ops = super::link_ops(case, &dir);
-        assert!(ops.iter().all(on_model), "{case}");
-        let by_file = apply(&bytes, &ops).unwrap();
+        let by_file = again(&apply(&bytes, &ops).unwrap());
         let by_model = apply_on_model(&bytes, &ops).unwrap();
         let state = |out: &[u8]| {
             let b = Book::open_bytes(out).unwrap();
@@ -674,12 +678,11 @@ fn external_links_edited_on_the_model_are_those_edited_on_the_file() {
 }
 
 #[test]
-fn macros_assigned_on_the_model_are_those_assigned_on_the_file() {
+fn macros_assigned_are_read_back_as_written() {
     let ops = ops(
         r#"[{"op":"macro","shape":1025,"macro":"Sheet1.runIt"},{"op":"macro","object":"Chart 1","macro":"Sheet1.chartClick"}]"#,
     );
-    assert!(ops.iter().all(on_model));
-    let by_file = apply(BOOK, &ops).unwrap();
+    let by_file = again(&apply(BOOK, &ops).unwrap());
     let by_model = apply_on_model(BOOK, &ops).unwrap();
     let vml = super::part(&by_model, "xl/drawings/vmlDrawing1.vml");
     assert!(
@@ -712,7 +715,7 @@ fn macros_assigned_on_the_model_are_those_assigned_on_the_file() {
 }
 
 #[test]
-fn conditional_formats_made_on_the_model_are_those_made_on_the_file() {
+fn conditional_formats_are_read_back_as_written() {
     let cases: &[&str] = &[
         r##"{"op":"conditional","range":"D2:D5","type":"cellIs","operator":"lessThan","values":["1000"],"format":{"numberFormat":"#,##0.0","bold":false,"underline":"double","strike":true,"fill":"#FFFF00","pattern":"lightGrid","patternColor":"#FF0000","borders":{"left":{"style":"dashed","color":"#0000FF"},"bottom":"thin"}}}"##,
         r##"{"op":"conditional","range":"D2:D5","type":"cellIs","operator":"lessThan","values":["1000"],"format":{"color":"#9C0006","fill":"#FFC7CE"}}"##,
@@ -752,13 +755,10 @@ fn conditional_formats_made_on_the_model_are_those_made_on_the_file() {
         r##"{"op":"conditionalRules","rules":[{"type":"iconSet","icons":"3Stars","range":"C2:C5"},{"id":"m0"},{"type":"dataBar","colors":["#FF555A"],"solid":true,"range":"B2:B5"}]}"##,
     ];
     let state = |out: &[u8]| {
-        let theme = Book::open_bytes(out).unwrap().theme().clone();
-        let mut rules: Vec<_> = crate::patch::conditional_rules(out, &theme)
-            .unwrap()
-            .into_iter()
-            .collect();
-        rules.sort_by(|a, b| a.0.cmp(&b.0));
-        rules
+        let b = Book::open_bytes(out).unwrap();
+        (0..b.sheet_count())
+            .map(|si| (b.sheet_name(si).map(str::to_string), b.cond_rules(si)))
+            .collect::<Vec<_>>()
     };
     let x14 = super::x14_rules_book();
     for (book, case) in cases
@@ -778,8 +778,7 @@ fn conditional_formats_made_on_the_model_are_those_made_on_the_file() {
             ),
         ] {
             let ops = self::ops(&case);
-            assert!(ops.iter().all(on_model), "{case}");
-            let by_file = apply(book, &ops).unwrap();
+            let by_file = again(&apply(book, &ops).unwrap());
             let by_model = apply_on_model(book, &ops).unwrap();
             assert_eq!(state(&by_file), state(&by_model), "{case}");
         }

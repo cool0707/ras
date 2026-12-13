@@ -419,6 +419,9 @@ pub struct Book {
     /// The formulas the references of an edit changed, as they were before, while they are
     /// kept ([`Book::keep_refs`]).
     refs_kept: Option<live::SavedFormulas>,
+    /// The cells the edits of objects wrote (those linked to controls), as they were before,
+    /// while they are kept ([`Book::keep_cells`]).
+    cells_kept: Option<Vec<live::Saved>>,
     /// The cells written to since [`Book::take_changes`] was last asked, when they are listed
     /// ([`Book::track_changes`]).
     touched: Option<Vec<(usize, CellRef)>>,
@@ -595,6 +598,7 @@ impl Book {
             rebuild: false,
             rebuild_quiet: false,
             refs_kept: None,
+            cells_kept: None,
             touched: None,
             marked: Vec::new(),
             marked_looks: 0,
@@ -773,11 +777,6 @@ impl Book {
     }
 
     // ---- sheets
-
-    /// The theme of the workbook (its colors).
-    pub(crate) fn theme(&self) -> &umya_spreadsheet::drawing::Theme {
-        self.file.theme()
-    }
 
     pub fn sheet_count(&self) -> usize {
         self.sheets.len()
@@ -1202,6 +1201,13 @@ impl Book {
                 })
                 .collect();
             for (at, formula) in changes {
+                // (As it was, for who keeps them: [`Book::keep_refs`].)
+                if self.refs_kept.is_some()
+                    && let Some(old) = self.formula_at(si, at)
+                    && let Some(kept) = &mut self.refs_kept
+                {
+                    kept.cells.push((si, at, Some(old)));
+                }
                 self.set_parsed(si, at, Arc::new(formula));
             }
         }
@@ -1286,7 +1292,8 @@ impl Book {
             })
             .map(|d| {
                 let refers = gridcraft_xlsx_formulas::fmla::from_file(d.text());
-                let mut j = serde_json::json!({ "name": d.name(), "ref": refers.trim_start_matches('=') });
+                let mut j =
+                    serde_json::json!({ "name": d.name(), "ref": refers.trim_start_matches('=') });
                 if d.has_local_sheet_id()
                     && (d.local_sheet_id() as usize) < sheets
                     && let Some(s) = self.sheet_name(d.local_sheet_id() as usize)
@@ -1438,7 +1445,8 @@ impl Book {
         d.set_text(text);
         d.set_comment((!comment.is_empty()).then_some(comment));
         self.names = Names::default();
-        self.rebuild_all();
+        // (Every formula is calculated again; the cells whose values change are listed.)
+        self.rebuild_values();
     }
 
     /// The `i`-th name of the file taken out.
@@ -1448,7 +1456,7 @@ impl Book {
             names.remove(i);
         }
         self.names = Names::default();
-        self.rebuild_all();
+        self.rebuild_values();
     }
 
     /// The names of the file (Excel's own too), lowercase.
@@ -2683,7 +2691,6 @@ mod format;
 mod inspect;
 mod links;
 pub mod live;
-mod meta;
 mod notes;
 mod outline;
 mod pages;
@@ -2706,7 +2713,6 @@ pub mod view;
 mod window;
 
 pub use columns::{FieldFormat, TextColumns};
-pub(crate) use edit::moved;
 pub use ext_links::LinkTo;
 pub use gridcraft_model::FilterCriterion;
 pub use inspect::{

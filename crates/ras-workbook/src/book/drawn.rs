@@ -7,8 +7,8 @@
 
 use umya_spreadsheet::drawingml::sizes::Sizes;
 use umya_spreadsheet::structs::drawing::spreadsheet::{
-    AddError, AddObject, EditAsValues, EditError, Effect as DrawnEffect, NewObject, ObjectEdit, ObjectName, ObjectPlace,
-    Order as DrawnOrder, Which, picture_info,
+    AddError, AddObject, EditAsValues, EditError, Effect as DrawnEffect, NewObject, ObjectEdit,
+    ObjectName, ObjectPlace, Order as DrawnOrder, Which, picture_info,
 };
 use umya_spreadsheet::structs::{
     ControlDefaults, ControlEdit, ControlError, ControlFormat, NewActiveX, NewFormControl,
@@ -37,42 +37,6 @@ impl Book {
             return serde_json::Value::Array(Vec::new());
         };
         serde_json::Value::Array(crate::view::model_controls(ws))
-    }
-
-    /// The drawing objects, the controls and the notes of the sheets taken from the workbook
-    /// file `bytes` (by the names of the sheets), in place of those of the model: a page edited
-    /// them on its file while the program runs.
-    pub fn read_drawings(&mut self, bytes: &[u8]) -> Result<()> {
-        let all: Vec<usize> = (0..self.file.sheet_count()).collect();
-        self.drawings_from(bytes, &all)?;
-        self.drawn_rev += 1;
-        Ok(())
-    }
-
-    /// The drawings, the controls and the notes of the sheets `sheets` taken from the workbook
-    /// file `bytes` (the sheets of the same names).
-    fn drawings_from(&mut self, bytes: &[u8], sheets: &[usize]) -> Result<()> {
-        let other = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes))
-            .map_err(|e| {
-                ras_i18n::trf!(
-                    "ブックを読めません（{e}）",
-                    "Cannot read the workbook ({e})"
-                )
-            })?;
-        for &si in sheets {
-            let Ok(ws) = self.file.sheet_mut(si) else {
-                continue;
-            };
-            let Ok(from) = other.sheet_by_name(ws.name()) else {
-                continue;
-            };
-            ws.set_worksheet_drawing(from.worksheet_drawing().clone());
-            *ws.sheet_controls_mut() = from.sheet_controls().clone();
-            *ws.vml_controls_mut() = from.vml_controls().to_vec();
-            ws.set_ole_objects(from.ole_objects().clone());
-            ws.set_comments(from.comments().to_vec());
-        }
-        Ok(())
     }
 
     /// How many edits of the drawing objects and the controls were made ([`Book::edit_objects`]):
@@ -252,6 +216,13 @@ impl Book {
         let Some(si) = self.sheet_index(sheet) else {
             return Ok(());
         };
+        // (As it was, for who keeps the cells written: [`Book::keep_cells`].)
+        if self.cells_kept.is_some() {
+            let saved = self.save_cells(si, range);
+            if let Some(kept) = &mut self.cells_kept {
+                kept.push(saved);
+            }
+        }
         if text.is_empty() {
             self.clear(si, range, false)?;
         } else {
@@ -261,7 +232,7 @@ impl Book {
         Ok(())
     }
 
-    /// An edit made on the model of the sheet `si` (sized `s`), as `patch` makes it on the file;
+    /// An edit of the objects made on the model of the sheet `si` (sized `s`);
     /// the edits of the cells that go with it (the cell a control is linked to), and the id of
     /// the object it added. None when the model's edits cannot make it (what it changed is then
     /// put back by the caller).
@@ -372,8 +343,8 @@ impl Book {
                 id,
                 ..
             } => {
-                let (ext, ..) =
-                    picture_info(data).ok_or_else(|| add_failed(&AddError::PictureFormat, "", ""))?;
+                let (ext, ..) = picture_info(data)
+                    .ok_or_else(|| add_failed(&AddError::PictureFormat, "", ""))?;
                 let media = self.file.free_media_name(ext);
                 let add = AddObject {
                     object: NewObject::Picture {
@@ -422,10 +393,9 @@ impl Book {
                     shape: c.shape,
                 };
                 let named = c.name.as_deref().unwrap_or_default();
-                let (id, _) = self
-                    .file
-                    .add_form_control(si, s, &new, &ui)
-                    .map_err(|e| control_failed(e, sheet, &Kind::New, named, &ObjectChange::default()))?;
+                let (id, _) = self.file.add_form_control(si, s, &new, &ui).map_err(|e| {
+                    control_failed(e, sheet, &Kind::New, named, &ObjectChange::default())
+                })?;
                 // The linked cell gets the state or the value given: what the control shows is
                 // the cell's value (Excel writes it when the control is set so).
                 let text = match c.kind.as_str() {
@@ -546,7 +516,7 @@ impl Book {
     }
 
     /// The object of the sheet `si` that `find` says, on the workbook as the edits made on the
-    /// model so far left it (as `patch` finds it on the file).
+    /// model so far left it.
     fn found(&self, si: usize, find: &patch::Find) -> Result<patch::FoundObject> {
         let ws = self.file.sheet(si).map_err(|_| no_sheet())?;
         let all: Vec<patch::Candidate> = ws
@@ -567,8 +537,8 @@ impl Book {
         patch::find_object_in(&all, ws.name(), find)
     }
 
-    /// A chart put on the sheet `si`, or one of its charts changed, on the model as `patch`
-    /// makes it on the file: its part written from what the edit says and what the chart has,
+    /// A chart put on the sheet `si`, or one of its charts changed, on the model: its part
+    /// written from what the edit says and what the chart has,
     /// with the values of its cells as they are now. Its id.
     fn chart_on_model(
         &mut self,
@@ -694,9 +664,13 @@ fn control_failed(
         Some(match (what, activex) {
             ("text", _) => ras_i18n::tr!("文字", "text"),
             ("link", false) => ras_i18n::tr!("リンクするセル", "linked cell"),
-            ("link", true) => ras_i18n::tr!("リンクするセル（LinkedCell）", "linked cell (LinkedCell)"),
+            ("link", true) => {
+                ras_i18n::tr!("リンクするセル（LinkedCell）", "linked cell (LinkedCell)")
+            }
             ("items", false) => ras_i18n::tr!("入力範囲（items）", "input range (items)"),
-            ("items", true) => ras_i18n::tr!("入力範囲（ListFillRange）", "input range (ListFillRange)"),
+            ("items", true) => {
+                ras_i18n::tr!("入力範囲（ListFillRange）", "input range (ListFillRange)")
+            }
             ("checked", false) => ras_i18n::tr!("チェックの状態", "checked state"),
             ("checked", true) => ras_i18n::tr!("オン／オフ", "on/off"),
             ("selected", _) => ras_i18n::tr!("選択している項目", "selected item"),
@@ -705,7 +679,10 @@ fn control_failed(
                 "value, minimum, maximum and step"
             ),
             ("page", false) => ras_i18n::tr!("ページ単位の変化", "page change"),
-            ("page", true) => ras_i18n::tr!("ページ単位の変化（LargeChange）", "page change (LargeChange)"),
+            ("page", true) => ras_i18n::tr!(
+                "ページ単位の変化（LargeChange）",
+                "page change (LargeChange)"
+            ),
             ("font", false) => ras_i18n::tr!("フォント", "font"),
             ("font", true) => ras_i18n::tr!("フォント（Font）", "font (Font)"),
             ("text alignment", _) => ras_i18n::tr!("文字の配置", "text alignment"),
@@ -715,7 +692,10 @@ fn control_failed(
                 "背景の色・BackStyle・Enabled・WordWrap・AutoSize（ActiveX コントロールのプロパティ）",
                 "background color, BackStyle, Enabled, WordWrap, AutoSize (properties of ActiveX controls)"
             ),
-            ("BackStyle", _) => ras_i18n::tr!("背景のスタイル（BackStyle）", "background style (BackStyle)"),
+            ("BackStyle", _) => ras_i18n::tr!(
+                "背景のスタイル（BackStyle）",
+                "background style (BackStyle)"
+            ),
             ("WordWrap", _) => ras_i18n::tr!("折り返し（WordWrap）", "word wrap (WordWrap)"),
             ("AutoSize", _) => ras_i18n::tr!("自動サイズ（AutoSize）", "auto size (AutoSize)"),
             _ => return None,
@@ -1693,89 +1673,6 @@ mod tests {
         }
         out.sort();
         out
-    }
-
-    #[test]
-    fn objects_are_found_on_the_model_as_patch_finds_them_on_the_file() {
-        // A workbook of shapes (one of lines and a field), form and ActiveX controls with text.
-        let mut made = Book::open_bytes(&crate::view::tests::sample()).unwrap();
-        made.edit_objects(
-            0,
-            &serde_json::json!([
-                { "op": "shape", "shape": "rect", "at": "B2", "width": 80, "height": 40, "text": "一行目\n二行目" },
-                { "op": "shape", "shape": "ellipse", "at": "B2", "width": 40, "height": 40, "text": "円" },
-                { "op": "control", "control": "button", "at": "D4", "text": "実行する" },
-                { "op": "control", "control": "checkBox", "at": "D6", "text": "済み" },
-                { "op": "activeX", "control": "commandButton", "at": "F4", "text": "押す" },
-                { "op": "activeX", "control": "label", "at": "F8" },
-            ]),
-        )
-        .unwrap();
-        let made = made.to_bytes().unwrap();
-        let bases = [
-            made,
-            crate::view::tests::sample(),
-            include_bytes!("../../tests/data/edit.xlsm").to_vec(),
-            include_bytes!("../../tests/data/excel-smartart-object.xlsx").to_vec(),
-        ];
-        let mut compared = 0;
-        for bytes in bases {
-            let mut b = Book::open_bytes(&bytes).unwrap();
-            // (As the model writes it: what the file has and the model has are the same.)
-            let bytes = b.to_bytes().unwrap();
-            for si in 0..b.file.sheet_count() {
-                let sheet = b.file.sheet(si).unwrap().name().to_string();
-                let shapes = b.shapes_state(si);
-                let controls = b.controls_state(si);
-                let mut finds = vec![patch::Find {
-                    nth: Some(1),
-                    ..Default::default()
-                }];
-                let listed = shapes.as_array().cloned().unwrap_or_default();
-                for o in listed
-                    .iter()
-                    .chain(controls.as_array().into_iter().flatten())
-                {
-                    let name = o["name"].as_str().unwrap_or_default().to_string();
-                    let text = o["text"]
-                        .as_str()
-                        .or_else(|| o["caption"].as_str())
-                        .unwrap_or_default();
-                    finds.push(patch::Find {
-                        name: Some(name.clone()),
-                        ..Default::default()
-                    });
-                    if let Some(part) = text.chars().next() {
-                        finds.push(patch::Find {
-                            text: Some(part.to_string()),
-                            nth: Some(1),
-                            ..Default::default()
-                        });
-                    }
-                    if let (Some(r), Some(c)) = (o["from"][0].as_u64(), o["from"][1].as_u64()) {
-                        finds.push(patch::Find {
-                            at: Some(crate::CellRef::new(r as u32, c as u32)),
-                            ..Default::default()
-                        });
-                    }
-                }
-                finds.push(patch::Find {
-                    text: Some("二行目".into()),
-                    ..Default::default()
-                });
-                finds.push(patch::Find {
-                    text: Some("押す".into()),
-                    ..Default::default()
-                });
-                for find in finds {
-                    let on_file = format!("{:?}", patch::find_object(&bytes, &sheet, &find));
-                    let on_model = format!("{:?}", b.found(si, &find));
-                    assert_eq!(on_model, on_file, "{sheet}: {find:?}");
-                    compared += 1;
-                }
-            }
-        }
-        assert!(compared > 20, "{compared}");
     }
 
     #[test]

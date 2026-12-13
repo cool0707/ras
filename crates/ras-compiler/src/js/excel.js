@@ -8034,16 +8034,13 @@ module.exports = function createExcel(rt, addon, options) {
          * cells whose contents the edit changed (`changes`: [{ sheet, ranges }]), `Calculate`
          * for the sheets it calculated and `Change`, as typing into them raises them. Returns
          * its count of changes before the events (to tell what their handlers changed).
-         * `objects`: the file the workbook's controls and shapes are read from now on, when the
-         * host edited them on it (a shape moved, deleted, a picture put): read again of it.
+         * `objects`: the host edited the workbook's controls and shapes on it (a shape moved,
+         * deleted, a picture put): what the program holds of them is read again of it.
          */
         refresh(formats, changes, objects) {
             const wb = projectBook();
             if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
             if (objects) {
-                // (Their drawings, controls and notes put in the workbook's model.)
-                const data = fs.readFileSync(objects).toString("base64");
-                if (typeof wb.$book.readDrawings === "function") book(() => wb.$book.readDrawings(data));
                 objectsEdited(wb);
                 for (const sheet of wb.$sheets) {
                     forgetControls(sheet);

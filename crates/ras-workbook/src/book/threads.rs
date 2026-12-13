@@ -20,7 +20,7 @@ fn at_of(c: &ThreadedComment) -> CellRef {
 
 impl Book {
     /// The comments of sheet `si` and the authors of the workbook.
-    fn threads_of(&self, si: usize) -> Threads {
+    pub(crate) fn threads_of(&self, si: usize) -> Threads {
         let entries = self
             .file
             .sheet(si)
