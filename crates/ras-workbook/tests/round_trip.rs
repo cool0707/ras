@@ -43,6 +43,7 @@ fn counts(file: &[u8]) -> BTreeMap<String, usize> {
         f.read_to_end(&mut data).unwrap();
         let options = ReadOptions {
             lenient_br: name.ends_with(".vml"),
+            ..Default::default()
         };
         let Ok(tree) = Tree::parse_with(&data, options) else {
             continue;

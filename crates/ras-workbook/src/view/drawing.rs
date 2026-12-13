@@ -20,9 +20,10 @@ use umya_spreadsheet::drawingml::color::{alpha_of, color_of, fill_color, style_r
 use umya_spreadsheet::drawingml::geometry as geom;
 use umya_spreadsheet::drawingml::model::SheetDrawing;
 use umya_spreadsheet::drawingml::package::Package;
+use umya_spreadsheet::tree::Tree;
 
 use super::controls::{self, Controls};
-use super::xml::Node;
+use super::xml::Element;
 
 /// The drawings of a sheet (shapes, pictures, charts, controls, embedded objects) as its
 /// workbook's model has them now: its drawing with the parts it refers to (pictures, charts,
@@ -33,7 +34,7 @@ use super::xml::Node;
 #[derive(Default, Debug)]
 pub struct Parts {
     sheet: SheetDrawing,
-    vml: Option<Node>,
+    vml: Option<Tree>,
     pub(crate) controls: controls::Read,
 }
 
@@ -46,7 +47,7 @@ impl Parts {
             ..Default::default()
         };
         parts.vml = ws.vml_tree();
-        parts.controls = controls::Read::of(ws, parts.vml.as_ref());
+        parts.controls = controls::Read::of(ws, parts.vml.as_ref().and_then(Tree::top));
         // The pictures shown in place of controls and embedded objects.
         for c in &mut parts.controls.list {
             let Some(name) = c.image.take() else {
@@ -70,7 +71,7 @@ impl Parts {
 
     /// The sheet's drawing (`xdr:wsDr`) and its relationships.
     #[allow(clippy::type_complexity)]
-    fn drawing(&self) -> Option<(&Node, HashMap<String, (String, String)>)> {
+    fn drawing(&self) -> Option<(Element<'_>, HashMap<String, (String, String)>)> {
         Some((self.sheet.drawing()?, self.sheet.drawing_rels()))
     }
 }
@@ -78,7 +79,7 @@ impl Parts {
 /// The parts as XML and their relationships, for what `drawingml` reads of a part by its name
 /// (the colours of a chart).
 impl Package for Parts {
-    fn xml(&self, part: &str) -> Option<Node> {
+    fn xml(&self, part: &str) -> Option<Tree> {
         self.sheet.xml(part)
     }
 
@@ -405,15 +406,15 @@ pub fn sheet_objects(
             ids,
             images,
         };
-        for a in &drawing.children {
-            if a.name.ends_with("Anchor") {
+        for a in drawing.elements() {
+            if a.name().ends_with("Anchor") {
                 anchor_object(&ctx, a, env, &mut controls, &mut out);
-            } else if a.name == "AlternateContent" {
+            } else if a.name() == "AlternateContent" {
                 // What newer Excel wraps: the mirror of a form or ActiveX control (drawn from the
                 // control), a slicer, a 3D model (the fallback, a picture).
-                let choice: Vec<&Node> = a
-                    .all("Choice")
-                    .flat_map(|c| c.children.iter().filter(|x| x.name.ends_with("Anchor")))
+                let choice: Vec<Element<'_>> = a
+                    .children("Choice")
+                    .flat_map(|c| c.elements().filter(|x| x.name().ends_with("Anchor")))
                     .collect();
                 let mirror = choice.iter().find_map(|x| {
                     x.find("compatExt")
@@ -422,18 +423,15 @@ pub fn sheet_objects(
                         .map(|id| (*x, id))
                 });
                 if let Some((x, id)) = mirror {
-                    let sp = x
-                        .children
-                        .iter()
-                        .find(|c| OBJECTS.contains(&c.name.as_str()));
+                    let sp = x.elements().find(|c| OBJECTS.contains(&c.name()));
                     if let Some(o) = controls.take(id, Some(anchor_of(x)), sp, env, &ctx) {
                         out.push(o);
                     }
                     continue;
                 }
                 for x in a
-                    .all("Fallback")
-                    .flat_map(|f| f.children.iter().filter(|x| x.name.ends_with("Anchor")))
+                    .children("Fallback")
+                    .flat_map(|f| f.elements().filter(|x| x.name().ends_with("Anchor")))
                 {
                     anchor_object(&ctx, x, env, &mut controls, &mut out);
                 }
@@ -453,27 +451,28 @@ pub fn sheet_objects(
     out
 }
 
-fn anchor_object(ctx: &Ctx, a: &Node, env: &Env, controls: &mut Controls, out: &mut Vec<Obj>) {
+fn anchor_object(
+    ctx: &Ctx,
+    a: Element<'_>,
+    env: &Env,
+    controls: &mut Controls,
+    out: &mut Vec<Obj>,
+) {
     let Some(obj) = a
-        .children
-        .iter()
-        .find(|c| OBJECTS.contains(&c.name.as_str()))
+        .elements()
+        .find(|c| OBJECTS.contains(&c.name()))
         .or_else(|| {
             // Shapes that newer Excel wraps in mc:AlternateContent.
-            a.find("Fallback").and_then(|f| {
-                f.children
-                    .iter()
-                    .find(|c| OBJECTS.contains(&c.name.as_str()))
-            })
+            a.find("Fallback")
+                .and_then(|f| f.elements().find(|c| OBJECTS.contains(&c.name())))
         })
     else {
         return;
     };
     let anchor = anchor_of(a);
     let nv = obj
-        .children
-        .iter()
-        .find(|c| c.name.starts_with("nv"))
+        .elements()
+        .find(|c| c.name().starts_with("nv"))
         .and_then(|c| c.child("cNvPr"));
     let name = nv.and_then(|c| c.attr("name")).unwrap_or("").to_string();
     // A control's mirror without mc:AlternateContent.
@@ -493,7 +492,7 @@ fn anchor_object(ctx: &Ctx, a: &Node, env: &Env, controls: &mut Controls, out: &
         .unwrap_or("")
         .trim_start_matches("[0]!")
         .to_string();
-    if obj.name == "graphicFrame" {
+    if obj.name() == "graphicFrame" {
         let size = (env.size)(&anchor);
         // SmartArt: the shapes Excel keeps drawn.
         if let Some(html) = diagram_html(ctx, obj, size) {
@@ -554,7 +553,7 @@ fn anchor_object(ctx: &Ctx, a: &Node, env: &Env, controls: &mut Controls, out: &
         .filter(|e| e.0 > 0.0 && e.1 > 0.0);
     let html = object_html(ctx, obj, None, ext);
     if !html.is_empty() {
-        let kind = match obj.name.as_str() {
+        let kind = match obj.name() {
             "pic" => "picture",
             "grpSp" => "group",
             _ => "shape",
@@ -568,10 +567,10 @@ fn anchor_object(ctx: &Ctx, a: &Node, env: &Env, controls: &mut Controls, out: &
             chart: None,
             activex: None,
             // (A group has no macro of its own in the file.)
-            assignable: obj.name != "grpSp",
+            assignable: obj.name() != "grpSp",
             shape_id: None,
-            text: (obj.name == "sp").then(|| shape_text(obj)),
-            element: match obj.name.as_str() {
+            text: (obj.name() == "sp").then(|| shape_text(obj)),
+            element: match obj.name() {
                 "sp" => "sp",
                 "cxnSp" => "cxnSp",
                 "pic" => "pic",
@@ -580,19 +579,19 @@ fn anchor_object(ctx: &Ctx, a: &Node, env: &Env, controls: &mut Controls, out: &
             rot: xfrm(obj).map_or(0.0, |x| x.rot),
             flip: xfrm(obj).map_or((false, false), |x| (x.flip_h, x.flip_v)),
             form: None,
-            adjust: matches!(obj.name.as_str(), "sp" | "cxnSp")
+            adjust: matches!(obj.name(), "sp" | "cxnSp")
                 .then(|| adjust_of(obj))
                 .flatten(),
-            paint: matches!(obj.name.as_str(), "sp" | "cxnSp" | "pic").then(|| paint_of(ctx, obj)),
-            text_box: (obj.name == "sp").then(|| text_box_of(ctx, obj)),
+            paint: matches!(obj.name(), "sp" | "cxnSp" | "pic").then(|| paint_of(ctx, obj)),
+            text_box: (obj.name() == "sp").then(|| text_box_of(ctx, obj)),
             props: Some(props_of(a, obj)),
         });
     }
 }
 
 /// The プロパティ of an object as its anchor and its client data say them.
-fn props_of(a: &Node, obj: &Node) -> serde_json::Value {
-    let placement = match a.name.as_str() {
+fn props_of(a: Element<'_>, obj: Element<'_>) -> serde_json::Value {
+    let placement = match a.name() {
         "oneCellAnchor" => "oneCell",
         "absoluteAnchor" => "absolute",
         _ => a
@@ -600,13 +599,14 @@ fn props_of(a: &Node, obj: &Node) -> serde_json::Value {
             .filter(|m| matches!(*m, "oneCell" | "absolute"))
             .unwrap_or("twoCell"),
     };
-    let on = |n: Option<&Node>, k: &str| !matches!(n.and_then(|n| n.attr(k)), Some("0" | "false"));
+    let on =
+        |n: Option<Element<'_>>, k: &str| !matches!(n.and_then(|n| n.attr(k)), Some("0" | "false"));
     let data = a.child("clientData");
     serde_json::json!({
         "placement": placement,
         "print": on(data, "fPrintsWithSheet"),
         "locked": on(data, "fLocksWithSheet"),
-        "lockText": (obj.name == "sp").then(|| on(Some(obj), "fLocksText")),
+        "lockText": (obj.name() == "sp").then(|| on(Some(obj), "fLocksText")),
     })
 }
 
@@ -633,12 +633,12 @@ fn handle_presets() -> &'static serde_json::Map<String, serde_json::Value> {
 /// `handle_presets` has it) with its name (`prst`) and the shape's own adjust values (`adj`:
 /// by name, as its `avLst` gives them), which the page evaluates the handles and the outline
 /// with. None for other shapes.
-pub(crate) fn adjust_of(sp: &Node) -> Option<serde_json::Value> {
+pub(crate) fn adjust_of(sp: Element<'_>) -> Option<serde_json::Value> {
     let g = sp.child("spPr")?.child("prstGeom")?;
     let prst = g.attr("prst")?;
     let mut def = handle_presets().get(prst)?.clone();
     let mut adj = serde_json::Map::new();
-    for gd in g.child("avLst").into_iter().flat_map(|l| l.all("gd")) {
+    for gd in g.child("avLst").into_iter().flat_map(|l| l.children("gd")) {
         let (Some(name), Some(f)) = (gd.attr("name"), gd.attr("fmla")) else {
             continue;
         };
@@ -657,16 +657,20 @@ pub(crate) fn adjust_of(sp: &Node) -> Option<serde_json::Value> {
 }
 
 /// The text of a shape: its paragraphs, one a line.
-fn shape_text(sp: &Node) -> String {
+fn shape_text(sp: Element<'_>) -> String {
     let Some(body) = sp.child("txBody") else {
         return String::new();
     };
     body.children("p")
         .map(|p| {
             let mut line = String::new();
-            for r in &p.children {
-                match r.name.as_str() {
-                    "r" | "fld" => line.push_str(r.child("t").map_or("", |t| t.text.as_str())),
+            for r in p.elements() {
+                match r.name() {
+                    "r" | "fld" => {
+                        if let Some(t) = r.child("t") {
+                            line.push_str(&t.text());
+                        }
+                    }
                     "br" => line.push('\n'),
                     _ => {}
                 }
@@ -681,7 +685,7 @@ fn shape_text(sp: &Node) -> String {
 /// newer kinds: waterfall, treemap, ...; other graphics).
 fn chart_html(
     ctx: &Ctx,
-    frame: &Node,
+    frame: Element<'_>,
     name: &str,
     env: &Env,
 ) -> (String, Option<serde_json::Value>) {
@@ -696,9 +700,8 @@ fn chart_html(
         return (String::new(), None);
     };
     let chart = data
-        .children
-        .iter()
-        .find(|c| c.name == "chart")
+        .elements()
+        .find(|c| c.name() == "chart")
         .and_then(|c| c.attr("id"))
         .and_then(|id| ctx.rels.get(id));
     if let Some((_, part)) = chart
@@ -708,14 +711,12 @@ fn chart_html(
     }
     // chartEx (cx:chart) and the like: the title of the chart, if it has one.
     let part = chart.map(|(_, p)| p.clone()).or_else(|| {
-        let id = data.children.iter().find_map(|c| c.attr("id"))?;
+        let id = data.elements().find_map(|c| c.attr("id"))?;
         ctx.rels.get(id).map(|(_, p)| p.clone())
     });
-    let title = part.and_then(|p| ctx.parts.xml(&p)).and_then(|root| {
-        let t = root.find("chart")?.child("title")?;
-        let mut runs = Vec::new();
-        t.find_all("t", &mut runs);
-        let s: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let title = part.and_then(|p| ctx.parts.xml(&p)).and_then(|tree| {
+        let t = tree.top()?.find("chart")?.child("title")?;
+        let s: String = t.find_all("t").into_iter().map(|r| r.text()).collect();
         (!s.trim().is_empty()).then(|| s.trim().to_string())
     });
     let what = if chart.is_some() || data.attr("uri").is_some_and(|u| u.contains("chart")) {
@@ -735,11 +736,12 @@ fn chart_html(
 /// SmartArt (a graphic frame of a diagram) as the shapes Excel keeps drawn for it (the drawing
 /// of its data model, `xl/diagrams/drawingN.xml`); None for other graphics. `size`: the frame's
 /// box (pt).
-fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<String> {
+fn diagram_html(ctx: &Ctx, frame: Element<'_>, size: Option<(f64, f64)>) -> Option<String> {
     let ids = frame.find("relIds")?;
     let (_, data) = ctx.rels.get(ids.attr("dm")?)?;
     let model = ctx.parts.xml(data)?;
     let drawing = model
+        .top()?
         .find("dataModelExt")
         .and_then(|e| e.attr("relId"))
         .and_then(|id| ctx.rels.get(id))
@@ -754,8 +756,8 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
                 .to_string();
             Some(format!("xl/diagrams/drawing{n}.xml"))
         })?;
-    let tree = ctx.parts.xml(&drawing)?;
-    let tree = tree.find("spTree")?;
+    let drawn = ctx.parts.xml(&drawing)?;
+    let tree = drawn.top()?.find("spTree")?;
     // The frame's size in the diagram's coordinates (pt): its xfrm, else its box. (Excel saves
     // the xfrm of a frame in a sheet as 0 × 0: the anchor gives the size.)
     let ext = frame
@@ -774,7 +776,7 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
         return None;
     }
     let mut out = String::new();
-    let mut put = |c: &Node| {
+    let mut put = |c: Element<'_>| {
         let Some(cx) = xfrm(c) else { return };
         let place = (cx.off.0 / fw, cx.off.1 / fh, cx.ext.0 / fw, cx.ext.1 / fh);
         out.push_str(&object_html(
@@ -785,49 +787,18 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
         ));
     };
     for c in tree
-        .children
-        .iter()
-        .filter(|c| matches!(c.name.as_str(), "sp" | "cxnSp" | "grpSp" | "pic"))
+        .elements()
+        .filter(|c| matches!(c.name(), "sp" | "cxnSp" | "grpSp" | "pic"))
     {
         // The text in the box SmartArt gives it (txXfrm), not in the shape's own text box.
         match (c.child("txXfrm"), c.child("txBody")) {
             (Some(tx), Some(body)) => {
-                let mut shape = c.clone();
-                shape
-                    .children
-                    .retain(|x| x.name != "txBody" && x.name != "txXfrm");
-                put(&shape);
-                let props = Node {
-                    name: "spPr".into(),
-                    children: vec![
-                        Node {
-                            name: "xfrm".into(),
-                            ..tx.clone()
-                        },
-                        Node {
-                            name: "noFill".into(),
-                            ..Default::default()
-                        },
-                        Node {
-                            name: "ln".into(),
-                            children: vec![Node {
-                                name: "noFill".into(),
-                                ..Default::default()
-                            }],
-                            ..Default::default()
-                        },
-                    ],
-                    ..Default::default()
-                };
-                // The style too: the color of the text is its `fontRef` (white on accent1).
-                let mut children = vec![props];
-                children.extend(c.child("style").cloned());
-                children.push(body.clone());
-                put(&Node {
-                    name: "sp".into(),
-                    children,
-                    ..Default::default()
-                });
+                let (shape, text) = smartart_text(c, tx, body);
+                for t in [&shape, &text] {
+                    if let Some(top) = t.top() {
+                        put(top);
+                    }
+                }
             }
             _ => put(c),
         }
@@ -837,19 +808,66 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
     })
 }
 
+/// A shape `c` of a diagram's drawing whose text is in the box SmartArt gives it (`tx`: its
+/// `txXfrm`; `body`: its `txBody`), as two: the shape without its text, and a shape of the text
+/// alone in that box (no fill, no line), with the shape's style (the color of the text is its
+/// `fontRef`: white on accent1).
+fn smartart_text(c: Element<'_>, tx: Element<'_>, body: Element<'_>) -> (Tree, Tree) {
+    let from = c.tree();
+    let mut shape = Tree::new();
+    if let Some(n) = shape.import(from, c.node()) {
+        let root = shape.root();
+        shape.append(root, n);
+        let text: Vec<_> = shape
+            .child_elements(n)
+            .filter(|&x| matches!(shape.local_name(x), Some("txBody" | "txXfrm")))
+            .collect();
+        for x in text {
+            shape.remove(x);
+        }
+    }
+    let mut text = Tree::new();
+    let sp = text.new_element("sp");
+    let root = text.root();
+    text.append(root, sp);
+    let props = text.new_element("spPr");
+    text.append(sp, props);
+    let xfrm = text.new_element("xfrm");
+    text.append(props, xfrm);
+    for (name, value) in tx.attrs() {
+        text.set_attribute(xfrm, name, value);
+    }
+    for child in from.children(tx.node()) {
+        if let Some(n) = text.import(from, child) {
+            text.append(xfrm, n);
+        }
+    }
+    let none = text.new_element("noFill");
+    text.append(props, none);
+    let line = text.new_element("ln");
+    text.append(props, line);
+    let none = text.new_element("noFill");
+    text.append(line, none);
+    for part in [c.child("style"), Some(body)].into_iter().flatten() {
+        if let Some(n) = text.import(from, part.node()) {
+            text.append(sp, n);
+        }
+    }
+    (shape, text)
+}
+
 /// The HTML of a shape, connector, picture or group. Without `place` it fills its container (a
 /// top-level object, sized by its anchor); in a group, `place` is its box as fractions of the
 /// group's box. `size` is the object's size in pt.
 pub(crate) fn object_html(
     ctx: &Ctx,
-    obj: &Node,
+    obj: Element<'_>,
     place: Option<(f64, f64, f64, f64)>,
     size: Option<(f64, f64)>,
 ) -> String {
     let nv = obj
-        .children
-        .iter()
-        .find(|c| c.name.starts_with("nv"))
+        .elements()
+        .find(|c| c.name().starts_with("nv"))
         .and_then(|c| c.child("cNvPr"));
     if nv
         .and_then(|c| c.attr("hidden"))
@@ -879,7 +897,7 @@ pub(crate) fn object_html(
     }
     // The shape's effects (shadow, glow, reflection) on all of it, its text too (as Excel shows
     // them on the text of a shape without fill).
-    if obj.name != "grpSp" {
+    if obj.name() != "grpSp" {
         let fx = obj.child("spPr").and_then(|p| p.child("effectLst"));
         style.push_str(&effect_css(fx, &ctx.theme, x.rot));
         let reflect = reflect_css(fx);
@@ -913,7 +931,7 @@ pub(crate) fn object_html(
             style.push_str(&reflect);
         }
     }
-    let inner = match obj.name.as_str() {
+    let inner = match obj.name() {
         "grpSp" => group_html(ctx, obj, &x, w, h),
         "pic" => picture_html(ctx, obj, &x),
         "graphicFrame" => String::new(),
@@ -929,7 +947,7 @@ pub(crate) fn object_html(
     }
 }
 
-fn group_html(ctx: &Ctx, g: &Node, x: &Xfrm, w: f64, h: f64) -> String {
+fn group_html(ctx: &Ctx, g: Element<'_>, x: &Xfrm, w: f64, h: f64) -> String {
     // Children are in the group's child coordinates (chOff, chExt).
     let (cw, ch) = (
         if x.ch_ext.0 > 0.0 {
@@ -945,9 +963,8 @@ fn group_html(ctx: &Ctx, g: &Node, x: &Xfrm, w: f64, h: f64) -> String {
     );
     let mut out = String::new();
     for c in g
-        .children
-        .iter()
-        .filter(|c| matches!(c.name.as_str(), "sp" | "cxnSp" | "grpSp" | "pic"))
+        .elements()
+        .filter(|c| matches!(c.name(), "sp" | "cxnSp" | "grpSp" | "pic"))
     {
         let Some(cx) = xfrm(c) else { continue };
         let place = (
@@ -973,11 +990,11 @@ fn group_html(ctx: &Ctx, g: &Node, x: &Xfrm, w: f64, h: f64) -> String {
     out
 }
 
-fn picture_html(ctx: &Ctx, pic: &Node, x: &Xfrm) -> String {
+fn picture_html(ctx: &Ctx, pic: Element<'_>, x: &Xfrm) -> String {
     // An SVG picture is a PNG fallback in a:blip with the SVG itself in the blip's extension
     // (asvg:svgBlip); use the SVG so that it stays sharp.
     let blip = pic.find("blip");
-    let found = |b: Option<&Node>| {
+    let found = |b: Option<Element<'_>>| {
         let id = b?.attr("embed")?;
         let (_, part) = ctx.rels.get(id)?;
         Some((part.clone(), ctx.parts.bytes(part)?))
@@ -1080,7 +1097,7 @@ fn svg_stretched(data: &[u8]) -> Vec<u8> {
 }
 
 /// An arrowhead of a line end (headEnd / tailEnd), as an SVG marker.
-fn marker(end: Option<&Node>, color: &str, id: &str, width: f64) -> Option<String> {
+fn marker(end: Option<Element<'_>>, color: &str, id: &str, width: f64) -> Option<String> {
     let e = end?;
     let kind = e.attr("type")?;
     let size = |k: &str| match e.attr(k) {
@@ -1113,7 +1130,7 @@ fn marker(end: Option<&Node>, color: &str, id: &str, width: f64) -> Option<Strin
     ))
 }
 
-fn dash(ln: Option<&Node>, width: f64) -> String {
+fn dash(ln: Option<Element<'_>>, width: f64) -> String {
     let Some(d) = ln
         .and_then(|l| l.child("prstDash"))
         .and_then(|p| p.attr("val"))
@@ -1137,14 +1154,14 @@ fn dash(ln: Option<&Node>, width: f64) -> String {
 
 /// The fill and line of a shape, a connector or a picture as `shape_html` draws them: its own,
 /// else its style's (a picture has none but its own).
-fn paint_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
+fn paint_of(ctx: &Ctx, sp: Element<'_>) -> serde_json::Value {
     let props = sp.child("spPr");
     let ln = props.and_then(|p| p.child("ln"));
     let color = |c: Option<(String, f64)>| match c {
         Some((c, _)) if c != "none" => serde_json::json!(c.to_ascii_uppercase()),
         _ => serde_json::Value::Null,
     };
-    let fill = if sp.name == "cxnSp" {
+    let fill = if sp.name() == "cxnSp" {
         None
     } else {
         fill_color(props, &ctx.theme)
@@ -1168,10 +1185,11 @@ fn paint_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
     // The effects drawn (effect_css, reflect_css): 影 (外側), 光彩, 反射; null: none.
     let fx = props.and_then(|p| p.child("effectLst"));
     let r2 = |v: f64| (v * 100.0).round() / 100.0;
-    let num =
-        |e: &Node, k: &str, d: f64| e.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
-    let pt = |e: &Node, k: &str| r2(num(e, k, 0.0) / EMU_PT);
-    let colored = |e: &Node| {
+    let num = |e: Element<'_>, k: &str, d: f64| {
+        e.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(d)
+    };
+    let pt = |e: Element<'_>, k: &str| r2(num(e, k, 0.0) / EMU_PT);
+    let colored = |e: Element<'_>| {
         (
             color_of(e, &ctx.theme).map(|c| c.to_ascii_uppercase()),
             (100.0 - alpha_of(e) * 100.0).round(),
@@ -1217,7 +1235,7 @@ fn paint_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
 /// `TextFrame.HorizontalOverflow` / `VerticalOverflow` read it: 0 overflow, 1 clip (down also 2
 /// ellipsis). Without the attributes, as the file format has it: let out; a shape without a text
 /// body, as Excel makes one: clipped.
-fn overflow_of(tx: Option<&Node>) -> (u8, u8) {
+fn overflow_of(tx: Option<Element<'_>>) -> (u8, u8) {
     let Some(body) = tx.map(|t| t.child("bodyPr")) else {
         return (1, 1);
     };
@@ -1232,7 +1250,7 @@ fn overflow_of(tx: Option<&Node>) -> (u8, u8) {
 /// The text box of a shape as the stand-in sizes the shape to its text: `{ anchor ("t", "ctr",
 /// "b"), wrap, inset: [left, top, right, bottom] (points), align ("l", "ctr", "r"), font, size }`
 /// (the font of its first run, else Calibri 11, as Excel's shapes have it).
-fn fit_box_of(sp: &Node) -> serde_json::Value {
+fn fit_box_of(sp: Element<'_>) -> serde_json::Value {
     let tx = sp.child("txBody");
     let body = tx.and_then(|t| t.child("bodyPr"));
     let ins = |k: &str, d: f64| {
@@ -1241,9 +1259,9 @@ fn fit_box_of(sp: &Node) -> serde_json::Value {
             .unwrap_or(d)
             / EMU_PT
     };
-    let p = tx.and_then(|t| t.all("p").next());
+    let p = tx.and_then(|t| t.children("p").next());
     let rpr = p
-        .and_then(|p| p.children.iter().find(|c| c.name == "r"))
+        .and_then(|p| p.elements().find(|c| c.name() == "r"))
         .and_then(|r| r.child("rPr"));
     let size = rpr
         .and_then(|r| r.attr("sz"))
@@ -1277,7 +1295,7 @@ fn fit_box_of(sp: &Node) -> serde_json::Value {
 
 /// The text box of a shape as `text_html` draws it (a shape without text: as one is given,
 /// centered).
-fn text_box_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
+fn text_box_of(ctx: &Ctx, sp: Element<'_>) -> serde_json::Value {
     let tx = sp.child("txBody");
     let body = tx.and_then(|t| t.child("bodyPr"));
     let ins = |k: &str, d: f64| {
@@ -1309,7 +1327,7 @@ fn text_box_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
     })
 }
 
-fn shape_html(ctx: &Ctx, sp: &Node, x: &Xfrm, w: f64, h: f64) -> String {
+fn shape_html(ctx: &Ctx, sp: Element<'_>, x: &Xfrm, w: f64, h: f64) -> String {
     let props = sp.child("spPr");
     let geom = if let Some(g) = props.and_then(|p| p.child("prstGeom")) {
         // Presets that are not defined are drawn as their rectangle.
@@ -1317,7 +1335,7 @@ fn shape_html(ctx: &Ctx, sp: &Node, x: &Xfrm, w: f64, h: f64) -> String {
             .or_else(|| geom::preset("rect", None, w, h))
     } else if let Some(g) = props.and_then(|p| p.child("custGeom")) {
         Some(geom::custom(g, w, h))
-    } else if sp.name == "cxnSp" {
+    } else if sp.name() == "cxnSp" {
         geom::preset("line", None, w, h)
     } else {
         None
@@ -1447,8 +1465,8 @@ fn shape_html(ctx: &Ctx, sp: &Node, x: &Xfrm, w: f64, h: f64) -> String {
 /// lays the characters out along them (`warpText` in view/js).
 pub(crate) fn text_html(
     ctx: &Ctx,
-    sp: &Node,
-    tx: &Node,
+    sp: Element<'_>,
+    tx: Element<'_>,
     bx: (f64, f64, f64, f64),
     size: (f64, f64),
     rot: f64,
@@ -1485,7 +1503,7 @@ pub(crate) fn text_html(
     let mut any = false;
     // The reflection of the text (of its first run with one).
     let mut reflect = String::new();
-    for p in tx.all("p") {
+    for p in tx.children("p") {
         let ppr = p.child("pPr");
         let algn = ppr
             .and_then(|x| x.attr("algn"))
@@ -1510,10 +1528,13 @@ pub(crate) fn text_html(
             .and_then(|d| d.attr("sz"))
             .and_then(|v| v.parse::<f64>().ok())
             .map(|v| v / 100.0);
-        for c in &p.children {
-            match c.name.as_str() {
+        for c in p.elements() {
+            match c.name() {
                 "r" | "fld" => {
-                    let s = c.child("t").map(|t| t.text.clone()).unwrap_or_default();
+                    let s = c
+                        .child("t")
+                        .map(|t| t.text().into_owned())
+                        .unwrap_or_default();
                     if s.is_empty() {
                         continue;
                     }
@@ -1645,8 +1666,8 @@ pub(crate) fn text_html(
 
 fn run_css(
     ctx: &Ctx,
-    rpr: Option<&Node>,
-    def: Option<&Node>,
+    rpr: Option<Element<'_>>,
+    def: Option<Element<'_>>,
     base_color: &str,
     rot: f64,
 ) -> String {
@@ -1685,7 +1706,7 @@ fn run_css(
     {
         let _ = write!(css, "letter-spacing:{}pt;", n(spc / 100.0));
     }
-    let face = |n0: Option<&Node>| -> Option<String> {
+    let face = |n0: Option<Element<'_>>| -> Option<String> {
         let n0 = n0?;
         for k in ["ea", "latin"] {
             if let Some(f) = n0.child(k).and_then(|c| c.attr("typeface"))
@@ -1724,23 +1745,19 @@ fn run_css(
 /// The fill of a run's characters: a color, a gradient (as the background of the text) or none
 /// (only the outline shows).
 fn text_fill(
-    rpr: Option<&Node>,
-    def: Option<&Node>,
+    rpr: Option<Element<'_>>,
+    def: Option<Element<'_>>,
     theme: &HashMap<String, String>,
     base_color: &str,
 ) -> String {
-    fn fill(r: Option<&Node>) -> Option<&Node> {
-        r?.children.iter().find(|c| {
-            matches!(
-                c.name.as_str(),
-                "solidFill" | "gradFill" | "noFill" | "pattFill"
-            )
-        })
+    fn fill(r: Option<Element<'_>>) -> Option<Element<'_>> {
+        r?.elements()
+            .find(|c| matches!(c.name(), "solidFill" | "gradFill" | "noFill" | "pattFill"))
     }
     let Some(f) = fill(rpr).or_else(|| fill(def)) else {
         return String::new();
     };
-    match f.name.as_str() {
+    match f.name() {
         "noFill" => "color:transparent;".into(),
         "gradFill" => match gradient_css(f, theme) {
             Some(g) => format!(
@@ -1749,7 +1766,7 @@ fn text_fill(
             None => String::new(),
         },
         _ => {
-            let f = if f.name == "pattFill" {
+            let f = if f.name() == "pattFill" {
                 f.child("fgClr").unwrap_or(f)
             } else {
                 f
@@ -1783,16 +1800,16 @@ fn rgba(color: &str, alpha: f64) -> String {
 }
 
 /// The CSS color of a node with a color (a fill, a gradient stop, an effect).
-fn css_color(node: &Node, theme: &HashMap<String, String>) -> Option<String> {
+fn css_color(node: Element<'_>, theme: &HashMap<String, String>) -> Option<String> {
     Some(rgba(&color_of(node, theme)?, alpha_of(node)))
 }
 
 /// A gradient fill (gradFill) as a CSS gradient: linear at its angle, or radial from the center
 /// of its fillToRect.
-fn gradient_css(g: &Node, theme: &HashMap<String, String>) -> Option<String> {
+fn gradient_css(g: Element<'_>, theme: &HashMap<String, String>) -> Option<String> {
     let mut stops: Vec<(f64, String)> = g
         .child("gsLst")?
-        .all("gs")
+        .children("gs")
         .filter_map(|s| {
             Some((
                 s.attr("pos")
@@ -1847,10 +1864,11 @@ fn gradient_css(g: &Node, theme: &HashMap<String, String>) -> Option<String> {
 
 /// The glow and outer shadow of an effect list as a CSS filter. `rot` is the rotation of the
 /// shape (a shadow that does not turn with it is turned back).
-fn effect_css(fx: Option<&Node>, theme: &HashMap<String, String>, rot: f64) -> String {
+fn effect_css(fx: Option<Element<'_>>, theme: &HashMap<String, String>, rot: f64) -> String {
     let Some(fx) = fx else { return String::new() };
-    let emu =
-        |e: &Node, k: &str| e.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / EMU_PT;
+    let emu = |e: Element<'_>, k: &str| {
+        e.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / EMU_PT
+    };
     let mut f = Vec::new();
     // The glow first: the shadow falls from the glowing text.
     if let Some(g) = fx.child("glow")
@@ -1889,7 +1907,7 @@ fn effect_css(fx: Option<&Node>, theme: &HashMap<String, String>, rot: f64) -> S
 
 /// The reflection of an effect list as -webkit-box-reflect (below, fading from stA at stPos to
 /// endA at endPos).
-fn reflect_css(fx: Option<&Node>) -> String {
+fn reflect_css(fx: Option<Element<'_>>) -> String {
     let Some(r) = fx.and_then(|f| f.child("reflection")) else {
         return String::new();
     };
@@ -1961,7 +1979,7 @@ mod tests {
         ]);
         let ctx = ctx(&parts, rels, &ids, &images);
         let pic = parse(br#"<xdr:pic xmlns:xdr="x" xmlns:a="a" xmlns:r="r" xmlns:asvg="s"><xdr:blipFill><a:blip r:embed="rId1"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip r:embed="rId2"/></a:ext></a:extLst></a:blip></xdr:blipFill></xdr:pic>"#).unwrap();
-        let html = picture_html(&ctx, &pic, &Xfrm::default());
+        let html = picture_html(&ctx, pic, &Xfrm::default());
         assert!(html.contains("data-img=\"0\""), "{html}");
         assert!(images.borrow().list[0].starts_with("data:image/svg+xml;base64,"));
         // Without the extension: the PNG; the same picture again is the same entry.
@@ -1969,8 +1987,8 @@ mod tests {
             br#"<xdr:pic xmlns:xdr="x" xmlns:a="a" xmlns:r="r"><a:blip r:embed="rId1"/></xdr:pic>"#,
         )
         .unwrap();
-        assert!(picture_html(&ctx, &pic, &Xfrm::default()).contains("data-img=\"1\""));
-        assert!(picture_html(&ctx, &pic, &Xfrm::default()).contains("data-img=\"1\""));
+        assert!(picture_html(&ctx, pic, &Xfrm::default()).contains("data-img=\"1\""));
+        assert!(picture_html(&ctx, pic, &Xfrm::default()).contains("data-img=\"1\""));
         assert_eq!(images.borrow().list.len(), 2);
         assert_eq!(images.borrow().list[1], "data:image/png;base64,UE5H");
         // An SVG that says how to fit is kept as it is.
@@ -1994,7 +2012,7 @@ mod tests {
             br#"<xdr:sp xmlns:xdr="x" xmlns:a="a"><xdr:nvSpPr><xdr:cNvPr id="2" name="R"/></xdr:nvSpPr><xdr:spPr><a:xfrm rot="5400000"><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:effectLst><a:reflection dist="50800" endPos="50000"/></a:effectLst></xdr:spPr></xdr:sp>"#,
         )
         .unwrap();
-        let html = object_html(&ctx, &sp, None, Some((100.0, 50.0)));
+        let html = object_html(&ctx, sp, None, Some((100.0, 50.0)));
         // 90°: its bounding box 50 x 100pt about the same center.
         assert!(
             html.starts_with("<div class=\"refl\" style=\"position:absolute;left:25%;top:-50%;width:50%;height:200%;-webkit-box-reflect:below 4pt ")
@@ -2017,7 +2035,7 @@ mod tests {
         };
         let html = |fit: &str| {
             let sp = parse(shape(fit).as_bytes()).unwrap();
-            object_html(&ctx, &sp, None, Some((100.0, 20.0)))
+            object_html(&ctx, sp, None, Some((100.0, 20.0)))
         };
         let fitted = html("<a:spAutoFit/>");
         assert!(
@@ -2040,7 +2058,7 @@ mod tests {
             br#"<xdr:sp xmlns:xdr="x" xmlns:a="a"><xdr:nvSpPr><xdr:cNvPr id="2" name="P"/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="pie"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:r><a:t>Text</a:t></a:r></a:p></xdr:txBody></xdr:sp>"#,
         )
         .unwrap();
-        let html = object_html(&ctx, &sp, None, Some((100.0, 100.0)));
+        let html = object_html(&ctx, sp, None, Some((100.0, 100.0)));
         assert!(
             html.contains("data-clip=\"v\" data-clip-in=\"0 0 0 0\"")
                 && !html.contains("padding:0pt 0pt 0pt 0pt"),
@@ -2059,7 +2077,7 @@ mod tests {
             br#"<xdr:sp xmlns:xdr="x" xmlns:a="a"><xdr:nvSpPr><xdr:cNvPr id="2" name="Oval 1"/></xdr:nvSpPr><xdr:spPr><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></xdr:spPr><xdr:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></xdr:style><xdr:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/><a:r><a:t>OK</a:t></a:r></a:p></xdr:txBody></xdr:sp>"#,
         )
         .unwrap();
-        let html = object_html(&ctx, &sp, None, Some((100.0, 50.0)));
+        let html = object_html(&ctx, sp, None, Some((100.0, 50.0)));
         assert!(
             html.contains("<path d=\"M0,25 A50,25")
                 && html.contains("fill=\"#4472C4\"")
@@ -2086,9 +2104,11 @@ pub(crate) fn model_shapes(
     theme: &HashMap<String, String>,
 ) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
-    if let Some(drawing) = ws.drawing_tree() {
+    if let Some(tree) = ws.drawing_tree()
+        && let Some(drawing) = tree.top()
+    {
         // (A chart by the id of its frame.)
-        let chart = |a: &Node| {
+        let chart = |a: Element<'_>| {
             let id = a
                 .find("graphicFrame")
                 .and_then(|f| f.find("cNvPr"))
@@ -2097,9 +2117,9 @@ pub(crate) fn model_shapes(
             let xml = ws.worksheet_drawing().chart_xml(id)?;
             crate::patch::Chart::read(&xml).map(|c| crate::patch::chart_json(&c))
         };
-        drawing_shapes(&drawing, theme, &chart, &mut out);
+        drawing_shapes(drawing, theme, &chart, &mut out);
     }
-    let roots: Vec<Node> = ws.vml_tree().into_iter().collect();
+    let roots: Vec<Tree> = ws.vml_tree().into_iter().collect();
     out.extend(note_entries(&roots));
     out
 }
@@ -2107,21 +2127,21 @@ pub(crate) fn model_shapes(
 /// The objects of a drawing (`drawing`: `xdr:wsDr`) as [`model_shapes`] lists them, added to
 /// `out`. `chart`: what the stand-in is told of the chart of an anchor (`chart::model`).
 fn drawing_shapes(
-    drawing: &Node,
+    drawing: Element<'_>,
     theme: &HashMap<String, String>,
-    chart: &dyn Fn(&Node) -> Option<serde_json::Value>,
+    chart: &dyn Fn(Element<'_>) -> Option<serde_json::Value>,
     out: &mut Vec<serde_json::Value>,
 ) {
-    let charted = |a: &Node, mut entry: serde_json::Value| {
+    let charted = |a: Element<'_>, mut entry: serde_json::Value| {
         if let Some(model) = chart(a) {
             entry["chart"] = model;
         }
         entry
     };
-    for a in &drawing.children {
-        if a.name.ends_with("Anchor") {
+    for a in drawing.elements() {
+        if a.name().ends_with("Anchor") {
             out.extend(shape_entry(a, theme).map(|e| charted(a, e)));
-        } else if a.name == "AlternateContent" {
+        } else if a.name() == "AlternateContent" {
             // The mirror of a control (in mc:Choice) is the control's: where it is, and
             // its place in the order of the objects.
             if let Some(control) = control_entry(a) {
@@ -2129,8 +2149,8 @@ fn drawing_shapes(
                 continue;
             }
             for x in a
-                .all("Fallback")
-                .flat_map(|f| f.children.iter().filter(|x| x.name.ends_with("Anchor")))
+                .children("Fallback")
+                .flat_map(|f| f.elements().filter(|x| x.name().ends_with("Anchor")))
             {
                 out.extend(shape_entry(x, theme));
             }
@@ -2139,17 +2159,13 @@ fn drawing_shapes(
 }
 
 /// One drawing object of `model_shapes` (None for a control's mirror and an empty anchor).
-fn shape_entry(a: &Node, theme: &HashMap<String, String>) -> Option<serde_json::Value> {
+fn shape_entry(a: Element<'_>, theme: &HashMap<String, String>) -> Option<serde_json::Value> {
     let obj = a
-        .children
-        .iter()
-        .find(|c| OBJECTS.contains(&c.name.as_str()))
+        .elements()
+        .find(|c| OBJECTS.contains(&c.name()))
         .or_else(|| {
-            a.find("Fallback").and_then(|f| {
-                f.children
-                    .iter()
-                    .find(|c| OBJECTS.contains(&c.name.as_str()))
-            })
+            a.find("Fallback")
+                .and_then(|f| f.elements().find(|c| OBJECTS.contains(&c.name())))
         })?;
     let anchor = anchor_of(a);
     let cell = |m: Option<(u32, i64, u32, i64)>| m.map(|(c, _, r, _)| serde_json::json!([r, c]));
@@ -2177,8 +2193,8 @@ pub(super) fn anchor_json(anchor: &Anchor) -> serde_json::Value {
 
 /// How an object goes with the cells (`Shape.Placement`): "twoCell" (moves and sizes with them),
 /// "oneCell" (moves only) or "absolute" (neither), from its anchor element.
-fn edit_as(a: &Node) -> &'static str {
-    match (a.name.as_str(), a.attr("editAs")) {
+fn edit_as(a: Element<'_>) -> &'static str {
+    match (a.name(), a.attr("editAs")) {
         ("oneCellAnchor", _) | (_, Some("oneCell")) => "oneCell",
         ("absoluteAnchor", _) | (_, Some("absolute")) => "absolute",
         _ => "twoCell",
@@ -2188,11 +2204,11 @@ fn edit_as(a: &Node) -> &'static str {
 /// The mirror of a control in the drawing (`mc:Choice` of an `mc:AlternateContent`): its shape
 /// id (that of its VML shape), name and anchor, as `{ kind: "control", ... }` (None when it is
 /// not one).
-fn control_entry(alt: &Node) -> Option<serde_json::Value> {
+fn control_entry(alt: Element<'_>) -> Option<serde_json::Value> {
     let a = alt
-        .all("Choice")
-        .flat_map(|c| c.children.iter())
-        .find(|x| x.name.ends_with("Anchor") && x.find("compatExt").is_some())?;
+        .children("Choice")
+        .flat_map(|c| c.elements())
+        .find(|x| x.name().ends_with("Anchor") && x.find("compatExt").is_some())?;
     let pr = a.find("cNvPr");
     Some(serde_json::json!({
         "kind": "control",
@@ -2207,13 +2223,11 @@ fn control_entry(alt: &Node) -> Option<serde_json::Value> {
 /// cell; the shape id, 1030 of `_x0000_s1030`, whose number in its block of 1024 Excel names its box
 /// with: "Comment 6"; the box's anchor in EMU), and `{ kind: "vml", max }`: the largest shape id
 /// of the drawings (a new note takes the next one).
-pub(crate) fn note_entries(roots: &[Node]) -> Vec<serde_json::Value> {
+pub(crate) fn note_entries(roots: &[Tree]) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
     let mut max = 0u32;
-    for root in roots {
-        let mut shapes = Vec::new();
-        root.find_all("shape", &mut shapes);
-        for sh in shapes {
+    for root in roots.iter().filter_map(Tree::top) {
+        for sh in root.find_all("shape") {
             let Some(id) = sh
                 .attr("spid")
                 .or_else(|| sh.attr("id"))
@@ -2264,7 +2278,7 @@ pub(crate) fn note_entries(roots: &[Node]) -> Vec<serde_json::Value> {
 /// (`headEnd` / `tailEnd`: "none", "triangle", "arrow", ...). What `a:ln` does not say is its
 /// style's (`lnRef`): drawn and solid when the style has a line, of the theme's color, and of the
 /// width Excel gives the style's line (0.5 pt for the first, 1 for the second, 1.5 for the third).
-fn line_entry(obj: &Node, theme: &HashMap<String, String>) -> serde_json::Value {
+fn line_entry(obj: Element<'_>, theme: &HashMap<String, String>) -> serde_json::Value {
     let ln = obj.child("spPr").and_then(|p| p.child("ln"));
     let styled = obj
         .child("style")
@@ -2274,7 +2288,7 @@ fn line_entry(obj: &Node, theme: &HashMap<String, String>) -> serde_json::Value 
     let visible = match ln {
         Some(l) if l.child("noFill").is_some() => false,
         Some(l) if l.child("solidFill").is_some() || l.child("gradFill").is_some() => true,
-        _ => styled || (obj.name == "cxnSp" && ln.is_some()),
+        _ => styled || (obj.name() == "cxnSp" && ln.is_some()),
     };
     let style = style_ref(obj, "lnRef", theme);
     let color = fill_color(ln, theme)
@@ -2313,7 +2327,7 @@ fn line_entry(obj: &Node, theme: &HashMap<String, String>) -> serde_json::Value 
 
 /// Where the object `child` of the group `group` is in the group's box, as parts of its width
 /// and height: left, top, width, height (from their transforms; None without them).
-fn part_of_group(group: &Node, child: &Node) -> Option<[f64; 4]> {
+fn part_of_group(group: Element<'_>, child: Element<'_>) -> Option<[f64; 4]> {
     let g = xfrm(group)?;
     let c = xfrm(child)?;
     let (cw, ch) = if g.ch_ext.0 > 0.0 && g.ch_ext.1 > 0.0 {
@@ -2336,12 +2350,12 @@ fn part_of_group(group: &Node, child: &Node) -> Option<[f64; 4]> {
 /// A drawing object (`sp`, `pic`, `grpSp`, ...) anchored at `from` / `to`; the objects of a group
 /// are its `items` (on the group's cells).
 fn object_entry(
-    obj: &Node,
+    obj: Element<'_>,
     from: &Option<serde_json::Value>,
     to: &Option<serde_json::Value>,
     theme: &HashMap<String, String>,
 ) -> Option<serde_json::Value> {
-    let nv = obj.children.iter().find(|c| c.name.starts_with("nv"));
+    let nv = obj.elements().find(|c| c.name().starts_with("nv"));
     let pr = nv.and_then(|c| c.child("cNvPr"));
     if pr.and_then(|c| c.find("compatExt")).is_some() {
         return None;
@@ -2349,7 +2363,7 @@ fn object_entry(
     let text_box = nv
         .and_then(|c| c.child("cNvSpPr"))
         .is_some_and(|c| c.flag("txBox", false));
-    let kind = match obj.name.as_str() {
+    let kind = match obj.name() {
         "pic" => "picture",
         "grpSp" => "group",
         "cxnSp" => "line",
@@ -2360,10 +2374,9 @@ fn object_entry(
     let fill_picture = obj
         .child("spPr")
         .is_some_and(|s| s.child("blipFill").is_some());
-    let items: Vec<serde_json::Value> = if obj.name == "grpSp" {
-        obj.children
-            .iter()
-            .filter(|c| OBJECTS.contains(&c.name.as_str()))
+    let items: Vec<serde_json::Value> = if obj.name() == "grpSp" {
+        obj.elements()
+            .filter(|c| OBJECTS.contains(&c.name()))
             .filter_map(|c| {
                 let mut e = object_entry(c, from, to, theme)?;
                 if let Some(p) = part_of_group(obj, c) {
@@ -2393,7 +2406,7 @@ fn object_entry(
     Some(serde_json::json!({
         "name": name,
         // As Excel's VBA reads it: "Rectangle 1" for Excel's "正方形/長方形 1".
-        "vbaName": super::default_names::vba_name(&obj.name, prst, text_box, id, name),
+        "vbaName": super::default_names::vba_name(obj.name(), prst, text_box, id, name),
         "id": id,
         "kind": kind,
         "fillPicture": fill_picture,
@@ -2408,12 +2421,12 @@ fn object_entry(
         "rot": xfrm(obj).map_or(0.0, |x| x.rot),
         "hidden": pr.is_some_and(|c| c.flag("hidden", false)),
         "macro": obj.attr("macro").unwrap_or("").trim_start_matches("[0]!"),
-        "text": if obj.name == "sp" { shape_text(obj) } else { String::new() },
+        "text": if obj.name() == "sp" { shape_text(obj) } else { String::new() },
         // `TextFrame.HorizontalOverflow` / `VerticalOverflow` and `AutoSize` (of a shape's text).
-        "overflow": if obj.name == "sp" { let (h, v) = overflow_of(obj.child("txBody")); serde_json::json!([h, v]) } else { serde_json::Value::Null },
+        "overflow": if obj.name() == "sp" { let (h, v) = overflow_of(obj.child("txBody")); serde_json::json!([h, v]) } else { serde_json::Value::Null },
         "autoSize": obj.child("txBody").and_then(|t| t.child("bodyPr")).is_some_and(|b| b.child("spAutoFit").is_some()),
         // What sizes the shape to its text (`TextFrame2.AutoSize`): its text box and font.
-        "textBox": if obj.name == "sp" { fit_box_of(obj) } else { serde_json::Value::Null },
+        "textBox": if obj.name() == "sp" { fit_box_of(obj) } else { serde_json::Value::Null },
         "from": from,
         "to": to,
         "items": items,
@@ -2429,7 +2442,7 @@ mod shape_tests {
     fn a_group_lists_its_pictures() {
         let xml = r#"<xdr:twoCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="2" name="グループ 1"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="図 2"/><xdr:cNvPicPr/></xdr:nvPicPr></xdr:pic><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="4" name="四角形 3"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:blipFill/></xdr:spPr></xdr:sp></xdr:grpSp><xdr:clientData/></xdr:twoCellAnchor>"#;
         let node = parse(xml.as_bytes()).unwrap();
-        let g = shape_entry(&node, &HashMap::new()).unwrap();
+        let g = shape_entry(node, &HashMap::new()).unwrap();
         assert_eq!(g["kind"], "group");
         assert_eq!(g["from"], serde_json::json!([4, 1]));
         assert_eq!(g["to"], serde_json::json!([9, 3]));
@@ -2442,7 +2455,7 @@ mod shape_tests {
     #[test]
     fn shapes_have_their_lines_and_flips() {
         let xml = r#"<xdr:twoCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="2" name="直線矢印コネクタ 1"/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr><xdr:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm><a:ln w="28575"><a:solidFill><a:srgbClr val="ff0000"/></a:solidFill><a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln></xdr:spPr><xdr:style><a:lnRef idx="1"/></xdr:style></xdr:cxnSp><xdr:clientData/></xdr:twoCellAnchor>"#;
-        let e = shape_entry(&parse(xml.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        let e = shape_entry(parse(xml.as_bytes()).unwrap(), &HashMap::new()).unwrap();
         assert_eq!(
             e["line"],
             serde_json::json!({ "visible": true, "dash": "dash", "color": "#FF0000", "weight": 2.25, "head": "none", "tail": "triangle" })
@@ -2451,19 +2464,19 @@ mod shape_tests {
         assert_eq!(e["flipV"], false);
         // A rectangle with its style's line only: drawn, solid; a text box with noFill: not drawn.
         let styled = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="10" cy="10"/><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="四角形 2"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr/><xdr:style><a:lnRef idx="2"/></xdr:style></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>"#;
-        let e = shape_entry(&parse(styled.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        let e = shape_entry(parse(styled.as_bytes()).unwrap(), &HashMap::new()).unwrap();
         assert_eq!(e["line"]["visible"], true);
         assert_eq!(e["line"]["dash"], "solid");
         assert_eq!(e["line"]["color"], serde_json::Value::Null);
         let none = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="10" cy="10"/><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="テキスト ボックス 2"/><xdr:cNvSpPr txBox="1"/></xdr:nvSpPr><xdr:spPr><a:ln><a:noFill/></a:ln></xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>"#;
-        let e = shape_entry(&parse(none.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        let e = shape_entry(parse(none.as_bytes()).unwrap(), &HashMap::new()).unwrap();
         assert_eq!(e["line"]["visible"], false);
     }
 
     #[test]
     fn shapes_have_their_anchors_and_places_in_a_group() {
         let xml = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>2</xdr:col><xdr:colOff>12700</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="254000" cy="127000"/><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="2" name="グループ 1"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="127000"/><a:chOff x="100" y="200"/><a:chExt cx="1000" cy="2000"/></a:xfrm></xdr:grpSpPr><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="四角形 2"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="600" y="200"/><a:ext cx="500" cy="1000"/></a:xfrm></xdr:spPr></xdr:sp></xdr:grpSp><xdr:clientData/></xdr:oneCellAnchor>"#;
-        let g = shape_entry(&parse(xml.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        let g = shape_entry(parse(xml.as_bytes()).unwrap(), &HashMap::new()).unwrap();
         assert_eq!(
             g["anchor"],
             serde_json::json!({ "from": [2, 12700, 3, 0], "to": null, "ext": [254000, 127000], "pos": null })

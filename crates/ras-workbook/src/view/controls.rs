@@ -15,7 +15,7 @@ use umya_spreadsheet::drawingml::controls::{
 };
 
 use super::drawing::{Ctx, Env, Obj, Parts, esc, font_family, n};
-use super::xml::Node;
+use super::xml::Element;
 
 pub(crate) struct Controls {
     list: Vec<Control>,
@@ -96,7 +96,7 @@ pub(crate) struct Read {
 
 impl Read {
     /// Those of the sheet `ws`; `vml`: its VML drawing (`Worksheet::vml_tree`).
-    pub(crate) fn of(ws: &umya_spreadsheet::Worksheet, vml: Option<&Node>) -> Read {
+    pub(crate) fn of(ws: &umya_spreadsheet::Worksheet, vml: Option<Element<'_>>) -> Read {
         // The embedded objects: their program and data, for the name shown without a picture.
         let mut ole = std::collections::HashMap::new();
         for (id, o) in read::embedded_shape_ids(ws)
@@ -110,9 +110,7 @@ impl Read {
         // insets (points).
         let mut boxes = std::collections::HashMap::new();
         if let Some(root) = vml {
-            let mut shapes = Vec::new();
-            root.find_all("shape", &mut shapes);
-            for sh in shapes {
+            for sh in root.find_all("shape") {
                 let (Some(id), Some(tb)) = (
                     sh.attr("spid")
                         .or_else(|| sh.attr("id"))
@@ -366,7 +364,7 @@ impl Controls {
         &mut self,
         id: u32,
         anchor: Option<Anchor>,
-        mirror: Option<&Node>,
+        mirror: Option<Element<'_>>,
         env: &Env,
         ctx: &Ctx,
     ) -> Option<Obj> {
@@ -636,11 +634,11 @@ impl Controls {
 /// An embedded object's fill and line from its shape in the drawing (`spPr`): CSS for the box
 /// behind the picture and for the border over it. Excel gives a new object a white fill and a
 /// black 0.75 pt line.
-fn object_frame(sp: &Node) -> (String, String) {
+fn object_frame(sp: Element<'_>) -> (String, String) {
     let Some(pr) = sp.child("spPr") else {
         return Default::default();
     };
-    let rgb = |n: &Node| {
+    let rgb = |n: Element<'_>| {
         n.child("srgbClr")
             .and_then(|c| c.attr("val"))
             .map(|v| format!("#{v}"))

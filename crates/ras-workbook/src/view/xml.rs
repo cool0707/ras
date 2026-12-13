@@ -1,10 +1,15 @@
-//! A small XML tree (local names only) for the parts of a workbook the grid reads whole:
-//! drawings, VML, the controls of a sheet. The tree is umya-spreadsheet's (`xml_tree`, in
-//! spreadsheet-core; xljs reads workbooks with it too): elements nested deeper than 256 are left out.
-//!
-//! `parse` reads as much as can be read, with end tags not matched against their start (VML
-//! from old writers is not always well-formed: `<br>` and the like without an end).
+//! The parts of a workbook the grid reads whole (drawings, VML, the controls of a sheet) are
+//! trees of umya-spreadsheet (`tree::Tree`, in spreadsheet-core; xljs reads workbooks with them
+//! too), read by local name ([`Element`]): elements nested deeper than 256 are left out.
 
-pub(crate) use umya_spreadsheet::xml_tree::Node;
+pub(crate) use umya_spreadsheet::tree::Element;
+
+/// The top element of `xml`, read as VML is (as much as can be read, with end tags not matched
+/// against their start: old writers leave `<br>` without an end), for tests: the tree is never
+/// dropped.
 #[cfg(test)]
-pub(crate) use umya_spreadsheet::xml_tree::parse_lenient as parse;
+pub(crate) fn parse(xml: &[u8]) -> Option<Element<'static>> {
+    let tree: &'static umya_spreadsheet::tree::Tree =
+        Box::leak(Box::new(umya_spreadsheet::tree::Tree::read_lenient(xml)?));
+    tree.top()
+}
