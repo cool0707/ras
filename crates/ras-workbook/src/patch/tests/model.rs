@@ -108,6 +108,12 @@ const SHEET_CASES: &[&str] = &[
     r##"{"op":"note","at":"D4","off":true}"##,
     r##"{"op":"note","sheet":"Summary","at":"A1","text":"合計の2倍"}"##,
     r##"[{"op":"size","range":"B:B","px":200},{"op":"note","at":"A1","text":"a\r\nb"},{"op":"note","at":"K9","text":"c"}]"##,
+    r##"{"op":"link","range":"C2","url":"https://example.org/a?b=1&c=2","tip":"説明"}"##,
+    r##"{"op":"link","range":"C2:D4","to":"Summary!A1","display":"集計へ"}"##,
+    r##"[{"op":"link","range":"C2:D4","url":"https://a.example/"},{"op":"link","range":"D4:E5","url":"https://b.example/"}]"##,
+    r##"[{"op":"link","range":"C2","to":"Summary!A1"},{"op":"link","range":"A1:C10","off":true}]"##,
+    r##"{"op":"link","sheet":"Summary","range":"B2","url":"mailto:a@example.com"}"##,
+    r##"{"op":"link","range":"B2","off":true}"##,
 ];
 
 #[test]
@@ -139,6 +145,7 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
                         (breaks["manualRows"].clone(), breaks["manualCols"].clone()),
                         b.validation_rules(si),
                         notes(b, si),
+                        links(b, si),
                     )
                 })
                 .collect()
@@ -174,6 +181,17 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
         };
         assert_eq!(names(&by_file), names(&by_model), "{case}");
     }
+}
+
+/// The hyperlinks of sheet `si`, with their ranges.
+fn links(b: &Book, si: usize) -> Vec<String> {
+    b.workbook()
+        .sheet(si)
+        .unwrap()
+        .hyperlinks()
+        .iter()
+        .map(|h| format!("{h:?}"))
+        .collect()
 }
 
 /// The notes of sheet `si`: where, by whom, their text and its runs, their boxes.

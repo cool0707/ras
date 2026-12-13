@@ -53,6 +53,7 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::Name { .. }
                         | Op::Validation { .. }
                         | Op::Note { .. }
+                        | Op::Link { .. }
                 )
         }
     }
@@ -139,6 +140,25 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
         }
         match op {
             Op::Name { change } => name(book, change)?,
+            Op::Link { sheet, range, link } => {
+                if range.count() > 1_000_000 {
+                    return Err(ras_i18n::tr!(
+                        "リンクを付ける範囲が大きすぎます",
+                        "The range to link is too large"
+                    )
+                    .into());
+                }
+                let si = sheet_index(book, sheet)?;
+                let link = link.as_ref().map(|l| {
+                    let mut h = umya_spreadsheet::Hyperlink::default();
+                    h.set_url(l.target.as_str())
+                        .set_location(l.location)
+                        .set_display(l.display.as_str())
+                        .set_tooltip(ras_ovba::xml::encode_xstring(&l.tip));
+                    h
+                });
+                book.link_range(si, *range, link)?;
+            }
             Op::Note {
                 sheet,
                 at,

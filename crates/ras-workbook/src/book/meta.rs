@@ -3,7 +3,7 @@
 //! setup, an input rule, a note...) is read back without the cells being read again
 //! (`patch::live::edit_meta`).
 
-use super::{Book, Names, at_of};
+use super::{Book, Names};
 use crate::RangeRef;
 
 impl Book {
@@ -22,8 +22,8 @@ impl Book {
 
     /// Gives the sheets `sheets` what `fresh` has of them besides their cells, rows, columns and
     /// merged cells: `fresh` is the workbook of the same file after an edit that left those as
-    /// they were, read without them. The cells of `links` are given the hyperlinks `fresh`
-    /// has of them; with `names`, the workbook is given the names of `fresh`. Whether the
+    /// they were, read without them. The links meeting the ranges of `links` are those of
+    /// `fresh`; with `names`, the workbook is given the names of `fresh`. Whether the
     /// names the formulas use are others: the formulas are to be calculated again
     /// ([`Book::take_changes`] lists the cells that show something else).
     pub(crate) fn take_meta(
@@ -96,20 +96,10 @@ impl Book {
             let (Ok(new), Ok(ws)) = (fresh.file.sheet(*si), self.file.sheet_mut(*si)) else {
                 continue;
             };
-            let linked: Vec<_> = ws
-                .cells()
-                .into_iter()
-                .filter(|c| c.hyperlink().is_some() && range.contains(at_of(c)))
-                .map(at_of)
-                .collect();
-            for at in linked {
-                ws.cell_mut((at.col + 1, at.row + 1)).remove_hyperlink();
-            }
-            for c in new.cells() {
-                let at = at_of(c);
-                if let Some(h) = c.hyperlink().filter(|_| range.contains(at)) {
-                    ws.cell_mut((at.col + 1, at.row + 1))
-                        .set_hyperlink(h.clone());
+            ws.remove_hyperlinks(*range);
+            for h in new.hyperlinks() {
+                if h.range().intersects(range) {
+                    ws.hyperlinks_mut().push(h.clone());
                 }
             }
         }

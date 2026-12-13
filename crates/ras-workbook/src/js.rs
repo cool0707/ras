@@ -383,7 +383,7 @@ pub fn auto_filter_json(found: Option<(RangeRef, Vec<u32>)>) -> Json {
 pub fn hyperlinks_json(list: Vec<book::LinkInfo>) -> Json {
     Json::Array(
         list.into_iter()
-            .map(|l| json!({ "row": l.at.row + 1, "col": l.at.col + 1, "address": l.address, "subAddress": l.sub_address, "tip": l.tip }))
+            .map(|l| json!({ "row": l.at.row + 1, "col": l.at.col + 1, "lastRow": l.range.end.row + 1, "lastCol": l.range.end.col + 1, "address": l.address, "subAddress": l.sub_address, "tip": l.tip }))
             .collect(),
     )
 }
@@ -1287,8 +1287,8 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.hyperlinks(i, r).map(hyperlinks_json)
         }
         "setHyperlink" => {
-            let (i, at) = a.sheet_cell(b, 0)?;
-            b.set_hyperlink(i, at, &a.s(3), &a.s(4), &a.s(5))
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.set_hyperlink(i, r, &a.s(5), &a.s(6), &a.s(7))
                 .map(|()| Json::Null)
         }
         "removeHyperlinks" => {

@@ -1654,28 +1654,41 @@ impl Book {
     }
 
     /// The hyperlinks of the sheet's cells: `{ r, c, url, tip }`, or `{ r, c, to, tip }` for a
-    /// place in the workbook (`Sheet2!A1`, a name).
+    /// place in the workbook (`Sheet2!A1`, a name); one for each cell of a link's range (the
+    /// cells the sheet uses, and the first of the range: at most [`LINK_CELLS`] in all).
     fn links(&self, si: usize) -> Vec<Json> {
+        const LINK_CELLS: usize = 100_000;
         let Ok(ws) = self.file.sheet(si) else {
             return Vec::new();
         };
-        let mut out: Vec<Json> = ws
-            .cells()
-            .iter()
-            .filter_map(|c| {
-                let h = c.hyperlink()?;
-                if h.url().is_empty() {
-                    return None;
+        let (cols, rows) = ws.highest_column_and_row();
+        let used = RangeRef::new(
+            CellRef::new(0, 0),
+            CellRef::new(rows.saturating_sub(1), cols.saturating_sub(1)),
+        );
+        let mut out: Vec<Json> = Vec::new();
+        for h in ws.hyperlinks() {
+            if h.url().is_empty() {
+                continue;
+            }
+            let r = h.range();
+            let shown = r.intersection(&used);
+            let rest = shown
+                .iter()
+                .flat_map(|u| u.iter())
+                .filter(|at| *at != r.start);
+            for at in std::iter::once(r.start).chain(rest) {
+                if out.len() >= LINK_CELLS {
+                    break;
                 }
-                let at = at_of(c);
                 let mut j = json!({ "r": at.row, "c": at.col });
                 j[if h.location() { "to" } else { "url" }] = json!(h.url());
                 if !h.tooltip().is_empty() {
                     j["tip"] = json!(ras_ovba::xml::decode_xstring(h.tooltip()));
                 }
-                Some(j)
-            })
-            .collect();
+                out.push(j);
+            }
+        }
         out.sort_by_key(|j| (j["r"].as_u64(), j["c"].as_u64()));
         out
     }

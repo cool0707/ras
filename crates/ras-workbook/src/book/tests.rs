@@ -1210,11 +1210,10 @@ fn hyperlinks_are_kept_with_their_cells() {
         &[vec![text("a")], vec![text("b")], vec![Val::Num(3.0)]],
     )
     .unwrap();
-    b.set_hyperlink(0, CellRef::new(0, 0), "https://example.com/x", "top", "tip")
+    b.set_hyperlink(0, rng("A1"), "https://example.com/x", "top", "tip")
         .unwrap();
-    b.set_hyperlink(0, CellRef::new(1, 0), "", "Sheet1!C3", "")
-        .unwrap();
-    assert!(b.set_hyperlink(0, CellRef::new(2, 0), "", "", "").is_err());
+    b.set_hyperlink(0, rng("A2"), "", "Sheet1!C3", "").unwrap();
+    assert!(b.set_hyperlink(0, rng("A3"), "", "", "").is_err());
     let all = b.hyperlinks(0, rng("A1:Z9")).unwrap();
     assert_eq!(
         all.iter()
@@ -2317,4 +2316,45 @@ fn moving_range_timings() {
         10_000,
         &|i| format!("=SUMPRODUCT($F$2:F{},$G$2:G{})", i + 2, i + 2),
     );
+}
+
+#[test]
+fn a_hyperlink_of_a_range_is_one_link() {
+    let mut b = Book::new_book();
+    b.set_values(
+        0,
+        rng("A1:B2"),
+        &[vec![text("a"), text("b")], vec![text("c"), text("d")]],
+    )
+    .unwrap();
+    b.set_hyperlink(0, rng("A1:B2"), "https://example.com/", "", "")
+        .unwrap();
+    // Any of its cells has it, and it is one link.
+    let of_b2 = b.hyperlinks(0, rng("B2")).unwrap();
+    assert_eq!(of_b2.len(), 1);
+    assert_eq!(
+        (of_b2[0].at, of_b2[0].range),
+        (CellRef::new(0, 0), rng("A1:B2"))
+    );
+    // Saved and read back with its range; it moves with the rows inserted above it.
+    let mut b = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+    assert_eq!(b.hyperlinks(0, rng("A1:Z9")).unwrap(), of_b2);
+    b.insert_cells(0, RangeRef::rows(0, 0), false, false)
+        .unwrap();
+    assert_eq!(
+        b.hyperlinks(0, rng("A1:Z9")).unwrap()[0].range,
+        rng("A2:B3")
+    );
+    // The grid has it on each of its cells.
+    let view = b.sheet_view(0, 20, 5, None).unwrap();
+    let cells: Vec<(u64, u64)> = view["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["r"].as_u64().unwrap(), l["c"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(cells, [(1, 0), (1, 1), (2, 0), (2, 1)]);
+    // Taken away from one of its cells: all of it goes, as Excel keeps a link whole.
+    assert_eq!(b.remove_hyperlinks(0, rng("B3")).unwrap(), 1);
+    assert!(b.hyperlinks(0, rng("A1:Z9")).unwrap().is_empty());
 }
