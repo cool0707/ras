@@ -1449,6 +1449,12 @@ impl Book {
         self.rebuild_values();
     }
 
+    /// The cell style ハイパーリンク, added to the workbook's styles when it has none: its
+    /// number among the styles' formats.
+    pub(crate) fn hyperlink_style(&mut self) -> u32 {
+        self.file.hyperlink_style()
+    }
+
     /// What the sheet's own name `name` refers to, as the file writes it.
     pub(crate) fn own_name(&self, si: usize, name: &str) -> Option<&str> {
         self.name_index(name, Some(si))

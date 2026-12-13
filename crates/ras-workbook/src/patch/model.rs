@@ -17,8 +17,6 @@ use crate::book::{Book, FILTER_DATABASE, Val};
 pub fn on_model(op: &Op) -> bool {
     match op {
         Op::Outline { .. } => true,
-        // (A cell style is added to the styles of the file.)
-        Op::Format { set, .. } => !set.iter().any(|(k, _)| k == "style"),
         Op::FilterBy { .. } => true,
         Op::Filter { .. } => true,
         op => {
@@ -330,6 +328,33 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                     }
                     None => book.set_filter_mode(si, true),
                 }
+            }
+            Op::Format { sheet, range, set } if set.iter().any(|(k, _)| k == "style") => {
+                // A cell style: Hyperlink added to the workbook's styles when it has none.
+                let mut set = set.clone();
+                for (key, value) in &mut set {
+                    if key != "style" {
+                        continue;
+                    }
+                    let (k, id) = match value.as_str() {
+                        Some("Hyperlink") => ("hyperlinkXf", book.hyperlink_style()),
+                        Some("Normal") => ("normalXf", 0),
+                        _ => {
+                            return Err(ras_i18n::trf!(
+                                "書式 `style` の値 {value} は指定できません（Hyperlink か Normal です）",
+                                "The value {value} of the format `style` is not allowed (it is Hyperlink or Normal)"
+                            ));
+                        }
+                    };
+                    *key = k.into();
+                    *value = id.into();
+                }
+                let op = Op::Format {
+                    sheet: sheet.clone(),
+                    range: *range,
+                    set,
+                };
+                run(book, &op, &mut written, &mut moved)?;
             }
             op => run(book, op, &mut written, &mut moved)?,
         }

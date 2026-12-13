@@ -81,6 +81,8 @@ const CASES: &[&str] = &[
     r##"[{"op":"format","range":"A3","set":{"fill":"#FF0000"}},{"op":"filterBy","column":"A","fillColor":"#FF0000"}]"##,
     r##"[{"op":"format","range":"B2:B3","set":{"color":"#0000FF"}},{"op":"filterBy","column":"B","fontColor":"#0000FF"}]"##,
     r##"{"op":"filterBy","column":"A","fillColor":"none"}"##,
+    r##"{"op":"format","range":"A2:B3","set":{"style":"Hyperlink"}}"##,
+    r##"[{"op":"format","range":"A2","set":{"style":"Hyperlink","bold":true}},{"op":"format","range":"B2","set":{"style":"Hyperlink"}},{"op":"format","range":"A2","set":{"style":"Normal"}}]"##,
 ];
 
 /// The edits of the sheets of each case, made both ways.
@@ -462,4 +464,86 @@ fn the_notes_of_a_japanese_workbook_and_of_threaded_comments_are_those_of_the_fi
         apply(&threaded, &note).unwrap_err(),
         apply_on_model(&threaded, &note).unwrap_err()
     );
+}
+
+#[test]
+fn the_hyperlink_style_the_model_adds_is_that_of_the_file() {
+    // (A workbook Excel made without the style, and one with it.)
+    const EXCEL: &[u8] = include_bytes!("../../../tests/data/excel-smartart-object.xlsx");
+    for book in [EXCEL, BOOK] {
+        hyperlink_style_of(book);
+    }
+}
+
+fn hyperlink_style_of(book: &[u8]) {
+    let first = Book::open_bytes(book)
+        .unwrap()
+        .sheet_name(0)
+        .unwrap()
+        .to_string();
+    let ops = ops(&format!(
+        r##"[{{"op":"format","sheet":"{first}","range":"A2:B3","set":{{"style":"Hyperlink"}}}},{{"op":"format","sheet":"{first}","range":"C2","set":{{"style":"Hyperlink"}}}}]"##
+    ));
+    let by_file = apply(book, &ops).unwrap();
+    let by_model = apply_on_model(book, &ops).unwrap();
+    // The named style (its format and its font), and the cells made of it.
+    let named = |bytes: &[u8]| {
+        let doc = super::part(bytes, "xl/styles.xml");
+        let between = |from: &str, to: &str| {
+            let a = doc.find(from).unwrap();
+            doc[a..a + doc[a..].find(to).unwrap()].to_string()
+        };
+        let styles = between("<cellStyles", "</cellStyles>");
+        let link = styles
+            .split("<cellStyle ")
+            .find(|s| s.contains("builtinId=\"8\""))
+            .unwrap()
+            .to_string();
+        let id: usize = link
+            .split("xfId=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .unwrap()
+            .parse()
+            .unwrap();
+        let xfs = between("<cellStyleXfs", "</cellStyleXfs>");
+        let xf = xfs.split("<xf ").nth(id + 1).unwrap().to_string();
+        let font: usize = xf
+            .split("fontId=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .unwrap()
+            .parse()
+            .unwrap();
+        let fonts = between("<fonts", "</fonts>");
+        let font = fonts.split("<font>").nth(font + 1).unwrap().to_string();
+        let mut font: Vec<String> = font
+            .split('<')
+            .filter(|t| !t.is_empty() && !t.starts_with('/'))
+            .map(|t| t.trim_end_matches(['/', '>']).trim().to_string())
+            .collect();
+        font.sort();
+        let mut attrs: Vec<&str> = xf
+            .split(['>', '/'])
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        attrs.sort();
+        (link.contains("ハイパーリンク"), attrs.join(" "), font)
+    };
+    assert_eq!(named(&by_file), named(&by_model));
+    let style = |bytes: &[u8], at: &str| {
+        let b = Book::open_bytes(bytes).unwrap();
+        let (c, r, _, _) = umya_spreadsheet::helper::coordinate::index_from_coordinate(at);
+        b.workbook()
+            .sheet(0)
+            .unwrap()
+            .style((c.unwrap(), r.unwrap()))
+            .format_id()
+    };
+    for at in ["A2", "B3", "C2", "D2"] {
+        assert_eq!(style(&by_file, at), style(&by_model, at), "{at}");
+    }
+    assert_ne!(style(&by_model, "A2"), 0);
 }
