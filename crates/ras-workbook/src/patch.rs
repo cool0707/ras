@@ -110,7 +110,8 @@ pub const ICON_SETS: [&str; 20] = [
     "5Boxes",
 ];
 pub(crate) use tabs::{
-    book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
+    ALLOWS, book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
+    wrong_sheet_password,
 };
 pub use validation::Validation;
 

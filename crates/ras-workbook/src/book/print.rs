@@ -394,6 +394,84 @@ impl Book {
         Ok(())
     }
 
+    /// Sheet `si` protected (ホーム > 書式 > シートの保護), with a password (empty: none) and the
+    /// edits it allows (the attributes of `sheetProtection`: `formatCells`, `sort`, ...), as
+    /// Excel writes it: the password's SHA-512 hash, salted, 100000 times.
+    pub fn protect_sheet(&mut self, si: usize, password: &str, allow: &[String]) -> Result<()> {
+        if let Some(bad) = allow
+            .iter()
+            .find(|a| !crate::patch::ALLOWS.contains(&a.as_str()))
+        {
+            return Err(ras_i18n::trf!(
+                "シートの保護で許可する操作 `{bad}` はありません",
+                "There is no sheet protection permission `{bad}`"
+            ));
+        }
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        let mut p = umya_spreadsheet::SheetProtection::default();
+        if !password.is_empty() {
+            let (hash, salt) = crate::patch::hashed(password);
+            p.set_algorithm_name("SHA-512");
+            p.set_hash_value(hash);
+            p.set_salt_value(salt);
+            p.set_spin_count(100_000);
+        }
+        p.set_sheet(true);
+        // (Each attribute says what is protected, and has its default: only those that are not
+        // it are written.)
+        for key in crate::patch::ALLOWS {
+            let protected = !allow.iter().any(|a| a == key);
+            let default = !matches!(
+                *key,
+                "selectLockedCells" | "selectUnlockedCells" | "objects" | "scenarios"
+            );
+            if protected == default {
+                continue;
+            }
+            match *key {
+                "selectLockedCells" => p.set_select_locked_cells(protected),
+                "selectUnlockedCells" => p.set_select_unlocked_cells(protected),
+                "formatCells" => p.set_format_cells(protected),
+                "formatColumns" => p.set_format_columns(protected),
+                "formatRows" => p.set_format_rows(protected),
+                "insertColumns" => p.set_insert_columns(protected),
+                "insertRows" => p.set_insert_rows(protected),
+                "insertHyperlinks" => p.set_insert_hyperlinks(protected),
+                "deleteColumns" => p.set_delete_columns(protected),
+                "deleteRows" => p.set_delete_rows(protected),
+                "sort" => p.set_sort(protected),
+                "autoFilter" => p.set_auto_filter(protected),
+                "pivotTables" => p.set_pivot_tables(protected),
+                "objects" => p.set_objects(protected),
+                _ => p.set_scenarios(protected),
+            };
+        }
+        ws.set_sheet_protection(p);
+        Ok(())
+    }
+
+    /// The protection of sheet `si` taken off: an error when it has a password and `password`
+    /// is not it. A sheet that is not protected stays as it is.
+    pub fn unprotect_sheet(&mut self, si: usize, password: &str) -> Result<()> {
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        let Some(p) = ws.sheet_protection() else {
+            return Ok(());
+        };
+        let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        if !crate::patch::hash_fits(
+            password,
+            some(p.algorithm_name()).as_deref(),
+            some(p.hash_value()).as_deref(),
+            some(p.salt_value()).as_deref(),
+            Some(p.spin_count()),
+            some(p.password_raw()).as_deref(),
+        ) {
+            return Err(crate::patch::wrong_sheet_password().into());
+        }
+        ws.remove_sheet_protection();
+        Ok(())
+    }
+
     /// `PageSetup.PrintTitleRows` / `PrintTitleColumns` of sheet `si`: the first and last of the
     /// rows, and of the columns, repeated on every page (from 0).
     pub fn print_titles(&self, si: usize) -> (TitleLines, TitleLines) {

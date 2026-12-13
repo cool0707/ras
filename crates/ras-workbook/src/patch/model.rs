@@ -3,8 +3,13 @@
 //! stand-in makes itself (`run`), as `ras book edit` makes them. What the stand-in does not
 //! make itself is still made on the file (`apply`).
 
-use super::{Op, OutlineChange, Result, colour, run, sheet_index};
-use crate::book::Book;
+use gridcraft_core::CellRef;
+
+use super::tabs::Protect;
+use super::{
+    BookProtect, BreakChange, Op, OutlineChange, Result, ViewMode, colour, run, sheet_index,
+};
+use crate::book::{Book, Val};
 
 /// Whether the edit `op` is made on the model ([`edit_book`]).
 pub fn on_model(op: &Op) -> bool {
@@ -37,6 +42,13 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::SheetVisible { .. }
                         | Op::MoveSheet { .. }
                         | Op::PrintArea { .. }
+                        | Op::PageSetup { .. }
+                        | Op::PageBreak { .. }
+                        | Op::Protect { .. }
+                        | Op::ProtectWorkbook { .. }
+                        | Op::Freeze { .. }
+                        | Op::Split { .. }
+                        | Op::View { .. }
                 )
         }
     }
@@ -89,10 +101,176 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                 let address: Vec<String> = areas.iter().map(|r| r.to_string()).collect();
                 book.set_print_area(si, &address.join(","))?;
             }
+            Op::PageSetup { sheet, change } => {
+                let si = sheet_index(book, sheet)?;
+                book.set_page_setup(si, change)?;
+            }
+            Op::PageBreak { sheet, change } => {
+                let si = sheet_index(book, sheet)?;
+                page_break(book, si, change)?;
+            }
+            Op::Protect { sheet, change } => {
+                let si = sheet_index(book, sheet)?;
+                match change {
+                    Protect::On { password, allow } => book.protect_sheet(si, password, allow)?,
+                    Protect::Off { password } => book.unprotect_sheet(si, password)?,
+                }
+            }
+            Op::ProtectWorkbook { change } => match change {
+                BookProtect::On { password } => book.protect_book(password),
+                BookProtect::Off { password } => book.unprotect_book(password)?,
+            },
+            Op::Freeze { sheet, at } => {
+                let si = sheet_index(book, sheet)?;
+                freeze(book, si, *at)?;
+            }
+            Op::Split { sheet, at } => {
+                let si = sheet_index(book, sheet)?;
+                split(book, si, *at)?;
+            }
+            Op::View { sheet, change } => {
+                let si = sheet_index(book, sheet)?;
+                if let Some(z) = change.zoom.filter(|z| !(10..=400).contains(z)) {
+                    return Err(ras_i18n::trf!(
+                        "表示倍率 {z} は指定できません（10 から 400）",
+                        "The zoom {z} is not allowed (10 to 400)"
+                    ));
+                }
+                if let Some(mode) = change.mode {
+                    let n = match mode {
+                        ViewMode::Normal => 1.0,
+                        ViewMode::PageBreakPreview => 2.0,
+                        ViewMode::PageLayout => 3.0,
+                    };
+                    book.set_window(si, "view", &[Val::Num(n)])?;
+                }
+                if let Some(z) = change.zoom {
+                    book.set_window(si, "zoom", &[Val::Num(f64::from(z))])?;
+                }
+                if let Some(on) = change.gridlines {
+                    book.set_window(si, "gridlines", &[Val::Bool(on)])?;
+                }
+                if let Some(on) = change.headings {
+                    book.set_window(si, "headings", &[Val::Bool(on)])?;
+                }
+            }
             op => run(book, op, &mut written, &mut moved)?,
         }
     }
     Ok(())
+}
+
+/// ページ レイアウト > 改ページ on sheet `si`.
+fn page_break(book: &mut Book, si: usize, change: &BreakChange) -> Result<()> {
+    let has = |book: &Book, columns: bool, at: u32| {
+        book.workbook().sheet(si).is_ok_and(|ws| {
+            let list = if columns {
+                ws.column_breaks().break_list()
+            } else {
+                ws.row_breaks().break_list()
+            };
+            list.iter().any(|b| b.id() == at)
+        })
+    };
+    match change {
+        // (A break there already, set by hand or not, stays as it is.)
+        BreakChange::Insert(at) => {
+            if at.row > 0 && !has(book, false, at.row) {
+                book.set_page_break(si, false, at.row, true)?;
+            }
+            if at.col > 0 && !has(book, true, at.col) {
+                book.set_page_break(si, true, at.col, true)?;
+            }
+        }
+        BreakChange::Remove(at) => {
+            book.set_page_break(si, false, at.row, false)?;
+            book.set_page_break(si, true, at.col, false)?;
+        }
+        BreakChange::Reset => book.reset_page_breaks(si)?,
+        BreakChange::Move { columns, from, to } => {
+            book.move_page_break(si, *columns, *from, *to)?
+        }
+        BreakChange::Edit {
+            columns,
+            remove,
+            add,
+        } => {
+            let manual: Vec<u32> = book
+                .workbook()
+                .sheet(si)
+                .map(|ws| {
+                    let list = if *columns {
+                        ws.column_breaks().break_list()
+                    } else {
+                        ws.row_breaks().break_list()
+                    };
+                    list.iter()
+                        .filter(|b| b.manual_page_break())
+                        .map(|b| b.id())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for at in remove.iter().filter(|at| manual.contains(at)) {
+                book.set_page_break(si, *columns, *at, false)?;
+            }
+            for at in add {
+                book.set_page_break(si, *columns, *at, true)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The rows above `at` and the columns to its left frozen on sheet `si` (None, or A1: none),
+/// the sheet shown from A1 and `at` the active cell, as Excel's ウィンドウ枠の固定 leaves it.
+fn freeze(book: &mut Book, si: usize, at: Option<CellRef>) -> Result<()> {
+    let at = at.filter(|a| a.row > 0 || a.col > 0);
+    book.set_window(si, "freeze", &[Val::Num(0.0), Val::Num(0.0)])?;
+    // (Frozen at a split, the panes went back to the split.)
+    book.set_split(si, 0.0, 0.0, false)?;
+    book.set_window(si, "scroll", &[Val::Num(1.0), Val::Num(1.0)])?;
+    let Some(at) = at else {
+        return Ok(());
+    };
+    book.set_window(
+        si,
+        "freeze",
+        &[Val::Num(f64::from(at.row)), Val::Num(f64::from(at.col))],
+    )?;
+    let (r, c) = (f64::from(at.row + 1), f64::from(at.col + 1));
+    book.set_window(si, "select", &[r, c, r, c, r, c].map(Val::Num))
+}
+
+/// The window of sheet `si` split (not frozen) above and to the left of `at`, counted from
+/// the top left cell shown (None, or that cell: not split). Frozen panes go: the window is
+/// shown from where it was scrolled to above them.
+fn split(book: &mut Book, si: usize, at: Option<CellRef>) -> Result<()> {
+    let w = book.window_of(si)?;
+    let n = |k: &str| w[k].as_u64().unwrap_or(1).max(1) as u32 - 1;
+    let (top_row, top_col) = if w["frozen"] == true {
+        (
+            n("scrollRow").saturating_sub(w["splitRow"].as_u64().unwrap_or(0) as u32),
+            n("scrollColumn").saturating_sub(w["splitColumn"].as_u64().unwrap_or(0) as u32),
+        )
+    } else {
+        (n("scrollRow"), n("scrollColumn"))
+    };
+    let (rows, cols) = match at {
+        Some(a) => (a.row.saturating_sub(top_row), a.col.saturating_sub(top_col)),
+        None => (0, 0),
+    };
+    if w["frozen"] == true {
+        book.set_window(si, "freeze", &[Val::Num(0.0), Val::Num(0.0)])?;
+        book.set_window(
+            si,
+            "scroll",
+            &[
+                Val::Num(f64::from(top_row + 1)),
+                Val::Num(f64::from(top_col + 1)),
+            ],
+        )?;
+    }
+    book.set_split(si, f64::from(rows), f64::from(cols), false)
 }
 
 /// The workbook file `bytes` with the edits `ops` (each [`on_model`]) made on its model, and

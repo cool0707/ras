@@ -372,7 +372,7 @@ pub(super) fn protect(bytes: &[u8], sheet: &str, change: &Protect) -> Result<Vec
                 return Ok(bytes.to_vec());
             };
             if !password_fits(&doc, old.open.clone(), password) {
-                return Err(ras_i18n::tr!("入力したパスワードが間違っています。CapsLock キーの状態を確認し、大文字と小文字が正しく使われていることを確認してください。", "The password you supplied is not correct. Verify that the CAPS LOCK key is off and be sure to use the correct capitalization.").into());
+                return Err(wrong_sheet_password().into());
             }
             edits.replace(old.span(), "");
         }
@@ -543,6 +543,14 @@ pub(crate) fn hashed(password: &str) -> (String, String) {
     (
         base64(&sha512_spun(&salt, password, 100_000)),
         base64(&salt),
+    )
+}
+
+/// What Excel says when the password of a sheet's protection is not the one given.
+pub(crate) fn wrong_sheet_password() -> &'static str {
+    ras_i18n::tr!(
+        "入力したパスワードが間違っています。CapsLock キーの状態を確認し、大文字と小文字が正しく使われていることを確認してください。",
+        "The password you supplied is not correct. Verify that the CAPS LOCK key is off and be sure to use the correct capitalization."
     )
 }
 

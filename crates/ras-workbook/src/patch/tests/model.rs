@@ -66,6 +66,25 @@ const SHEET_CASES: &[&str] = &[
     r##"{"op":"moveSheet","sheet":"Summary","before":"Data"}"##,
     r##"{"op":"printArea","range":"A1:C5,E1:F2"}"##,
     r##"[{"op":"printArea","range":"A1:C5"},{"op":"printArea","off":true}]"##,
+    r##"{"op":"pageSetup","orientation":"landscape","paperSize":9,"margins":{"left":1,"top":2},"header":{"center":"&P / &N"},"titleRows":"1:2","printGridlines":true}"##,
+    r##"{"op":"pageSetup","fitToPages":{"wide":1,"tall":0},"centerHorizontally":true}"##,
+    r##"[{"op":"pageBreak","at":"C10"},{"op":"pageBreak","at":"A20"}]"##,
+    r##"[{"op":"pageBreak","at":"C10"},{"op":"pageBreak","at":"C10","off":true}]"##,
+    r##"[{"op":"pageBreak","at":"C10"},{"op":"pageBreak","reset":true}]"##,
+    r##"[{"op":"pageBreak","at":"A10"},{"op":"pageBreak","move":"row","from":"A10","to":"A5"}]"##,
+    r##"{"op":"protect","password":"abc","allow":["formatCells","sort","selectUnlockedCells"]}"##,
+    r##"[{"op":"protect"},{"op":"protect","on":false}]"##,
+    r##"{"op":"protect","allow":[]}"##,
+    r##"{"op":"protectWorkbook","password":"x"}"##,
+    r##"[{"op":"protectWorkbook"},{"op":"protectWorkbook","on":false}]"##,
+    r##"{"op":"freeze","at":"B3"}"##,
+    r##"{"op":"freeze","at":"A2"}"##,
+    r##"[{"op":"freeze","at":"C2"},{"op":"freeze","off":true}]"##,
+    r##"{"op":"split","at":"C4"}"##,
+    r##"[{"op":"freeze","at":"B3"},{"op":"split","at":"D5"}]"##,
+    r##"[{"op":"split","at":"C4"},{"op":"split","off":true}]"##,
+    r##"{"op":"view","view":"pageBreakPreview","gridlines":false,"headings":false}"##,
+    r##"[{"op":"view","zoom":150},{"op":"view","view":"pageLayout"},{"op":"view","view":"normal"}]"##,
 ];
 
 #[test]
@@ -73,20 +92,43 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
     for case in SHEET_CASES {
         let ops = ops(case);
         assert!(ops.iter().all(on_model), "{case}");
-        let by_file = Book::open_bytes(&apply(BOOK, &ops).unwrap()).unwrap();
-        let by_model = Book::open_bytes(&apply_on_model(BOOK, &ops).unwrap()).unwrap();
-        let state = |b: &Book| -> Vec<_> {
+        let mut by_file = Book::open_bytes(&apply(BOOK, &ops).unwrap()).unwrap();
+        let mut by_model = Book::open_bytes(&apply_on_model(BOOK, &ops).unwrap()).unwrap();
+        let state = |b: &mut Book| -> Vec<_> {
             (0..b.sheet_count())
                 .map(|si| {
+                    let breaks = b.page_breaks(si).unwrap();
                     (
                         b.sheet_name(si).map(str::to_string),
                         b.visible(si),
                         b.tab_color(si),
+                        {
+                            // (Unfrozen, the window keeps its active cell, as Excel keeps it; the
+                            // file's way goes back to A1.)
+                            let mut w = b.window_of(si).unwrap();
+                            if case.contains(r#""off":true"#) && case.contains("freeze") {
+                                w["activeCell"] = Json::Null;
+                                w["selection"] = Json::Null;
+                            }
+                            w
+                        },
+                        b.page_setup(si).unwrap(),
+                        (breaks["manualRows"].clone(), breaks["manualCols"].clone()),
                     )
                 })
                 .collect()
         };
-        assert_eq!(state(&by_file), state(&by_model), "{case}");
+        assert_eq!(state(&mut by_file), state(&mut by_model), "{case}");
+        assert_eq!(
+            super::super::protections(by_file.workbook()),
+            super::super::protections(by_model.workbook()),
+            "{case}"
+        );
+        assert_eq!(
+            by_file.book_protection(),
+            by_model.book_protection(),
+            "{case}"
+        );
         let names = |b: &Book| {
             let mut n: Vec<String> = b
                 .workbook()
