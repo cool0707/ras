@@ -474,11 +474,19 @@ impl Book {
     /// A new workbook with one sheet, as `Workbooks.Add` makes.
     pub fn new_book() -> Book {
         let mut file = umya_spreadsheet::new_file();
+        // The Normal font of Excel in Japanese, what the sizes of the cells come from: written
+        // and read again, it is the first font of the workbook (that of the cells without a
+        // font of their own).
+        file.set_default_font("游ゴシック", 11.0);
+        let mut bytes = Vec::new();
+        if umya_spreadsheet::writer::xlsx::write_writer(&file, &mut bytes).is_ok()
+            && let Ok(read) =
+                umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(&bytes))
+        {
+            file = read;
+        }
         if let Ok(ws) = file.sheet_mut(0) {
             ws.set_code_name("Sheet1");
-            // Excel's rows (umya-spreadsheet's new file has 13.5).
-            ws.sheet_format_properties_mut()
-                .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
         }
         Book::from_file(file, true)
     }
@@ -551,18 +559,6 @@ impl Book {
         {
             for (i, ws) in file.sheet_collection_mut().iter_mut().enumerate() {
                 ws.set_code_name(format!("Sheet{}", i + 1));
-            }
-        }
-        // Column widths are kept as `ColumnWidth` has them (see `widths_for_file`).
-        for ws in file.sheet_collection_mut() {
-            let default = ws.sheet_format_properties().default_column_width();
-            if default > 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_column_width(format::width_from_file(default));
-            }
-            for c in ws.column_dimensions_mut() {
-                let w = format::width_from_file(c.width());
-                c.set_width(w);
             }
         }
         let date_system = if date1904 {
@@ -952,7 +948,7 @@ impl Book {
             .iter()
             .map(|ws| ws.sheet_format_properties().default_row_height())
             .find(|h| *h > 0.0)
-            .unwrap_or(format::DEFAULT_ROW_HEIGHT);
+            .unwrap_or(self.metrics().row_height);
         let ws = self.file.new_sheet(name.clone()).map_err(|e| {
             ras_i18n::trf!(
                 "シートを追加できません（{e}）",
@@ -2187,11 +2183,8 @@ impl Book {
             path.to_path_buf()
         };
         self.put_links();
-        let kept = self.widths_for_file();
         let mut buf = Vec::new();
-        let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
-        self.widths_back(kept);
-        written.map_err(|e| {
+        umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf).map_err(|e| {
             ras_i18n::trf!(
                 "{} に保存できません（{e}）",
                 "Cannot save to {} ({e})",
@@ -2201,66 +2194,14 @@ impl Book {
         Ok((path, buf))
     }
 
-    /// Makes the column widths what the file has, and returns what they were (`widths_back`).
-    /// A width of the file is the `ColumnWidth` of Excel and the padding of a cell, and
-    /// A column the program touched without giving it a width has the width of a new column
-    /// (8.38): written as it is, Excel would show it narrower than the others (7.75), and a
-    /// `ColumnWidth` of 20 as 19.38.
-    fn widths_for_file(&mut self) -> Vec<(f64, Vec<umya_spreadsheet::structs::Column>)> {
-        let mut kept = Vec::new();
-        for ws in self.file.sheet_collection_mut() {
-            let default = ws.sheet_format_properties().default_column_width();
-            let columns: Vec<umya_spreadsheet::structs::Column> =
-                ws.column_dimensions().into_iter().cloned().collect();
-            kept.push((default, columns.clone()));
-            // Without a default height of its own, umya-spreadsheet writes 14.25: the height
-            // the sheet is shown with (and Excel too, which ignores that) is the Normal font's.
-            if ws.sheet_format_properties().default_row_height() <= 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
-            }
-            if default > 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_column_width(format::width_to_file(default));
-            }
-            let untouched = |c: &umya_spreadsheet::structs::Column| {
-                default <= 0.0
-                    && c.width() == format::DEFAULT_COLUMN_WIDTH
-                    && !c.hidden()
-                    && !c.best_fit()
-                    && c.outline_level() == 0
-                    && !c.collapsed()
-                    && *c.style() == umya_spreadsheet::Style::default()
-            };
-            ws.set_column_dimensions(columns.into_iter().filter(|c| !untouched(c)).map(|mut c| {
-                let w = format::width_to_file(c.width());
-                c.set_width(w);
-                c
-            }));
-        }
-        kept
-    }
-
-    fn widths_back(&mut self, kept: Vec<(f64, Vec<umya_spreadsheet::structs::Column>)>) {
-        for (ws, (default, columns)) in self.file.sheet_collection_mut().iter_mut().zip(kept) {
-            if default > 0.0 {
-                ws.sheet_format_properties_mut()
-                    .set_default_column_width(default);
-            }
-            ws.set_column_dimensions(columns);
-        }
-    }
-
     /// The bytes of the file as `save` would write them.
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         self.flush();
         self.store();
         self.put_links();
         let mut buf = Vec::new();
-        let kept = self.widths_for_file();
-        let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
-        self.widths_back(kept);
-        written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
+        umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf)
+            .map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
         Ok(buf)
     }
 
@@ -2470,7 +2411,6 @@ mod fit;
 mod grid;
 pub use fit::text_box_size;
 mod format;
-pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 pub mod live;

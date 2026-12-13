@@ -608,30 +608,23 @@ pub(crate) struct Sizes {
 }
 
 impl Sizes {
-    /// The sizes of the sheet `ws`. Column widths are kept as `ColumnWidth` has them
-    /// (characters, without the padding).
-    pub(crate) fn of(ws: &umya_spreadsheet::Worksheet) -> Sizes {
-        let px = super::format::width_px;
-        let fmt = ws.sheet_format_properties();
-        let default_w = if fmt.default_column_width() > 0.0 {
-            px(fmt.default_column_width())
-        } else {
-            72.0
-        };
-        let default_h = if fmt.default_row_height() > 0.0 {
-            (fmt.default_row_height() * 96.0 / 72.0).round()
-        } else {
-            25.0
-        };
+    /// The sizes of the sheet `ws` of a workbook whose default font is `font`.
+    pub(crate) fn of(
+        ws: &umya_spreadsheet::Worksheet,
+        font: umya_spreadsheet::metrics::FontMetrics,
+    ) -> Sizes {
+        let default_w = ws.default_column_px(font);
+        let default_h =
+            umya_spreadsheet::metrics::FontMetrics::height_px(ws.default_row_height(font));
         let mut widths: HashMap<u32, f64> = HashMap::new();
         for c in ws.column_dimensions() {
             widths.insert(
                 c.col_num(),
                 // (Width 0: hidden, as Excel shows it.)
-                if c.hidden() || c.width() <= 0.0 {
+                if c.hidden() || (c.has_width() && c.width() <= 0.0) {
                     0.0
-                } else if c.width() > 0.0 {
-                    px(c.width())
+                } else if c.has_width() {
+                    font.width_px(c.width())
                 } else {
                     default_w
                 },
@@ -783,7 +776,8 @@ impl Sizes {
 impl Book {
     /// The sizes of the columns and rows of the sheet `si` in pixels, as the grid draws them.
     pub(crate) fn sizes(&self, si: usize) -> Option<Sizes> {
-        self.file.sheet(si).ok().map(Sizes::of)
+        let font = self.metrics();
+        self.file.sheet(si).ok().map(|ws| Sizes::of(ws, font))
     }
 
     /// `Range.Left` / `Top` / `Width` / `Height` of the cells of `r` on sheet `si`: where they
@@ -915,11 +909,12 @@ impl Book {
         }
         // (Something to print: the cells used, the objects.)
         let mut printed = info.used_range.is_some();
+        let font = self.metrics();
         let (sizes, grid_lines) = {
             let Ok(ws) = self.file.sheet(si) else {
                 return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
             };
-            (Sizes::of(ws), super::sheet_view::grid_lines(ws))
+            (Sizes::of(ws, font), super::sheet_view::grid_lines(ws))
         };
         // The objects of the drawing; the grid reaches to them.
         let (objects, reads) = match drawing {

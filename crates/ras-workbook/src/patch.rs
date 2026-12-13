@@ -4346,7 +4346,7 @@ fn run(
                 return Ok(());
             }
             if *columns {
-                let chars = crate::book::width_of_px(*px);
+                let chars = book.metrics().column_width_of_px(*px);
                 book.set_format(si, *range, "columnwidth", &Val::Num(chars))?;
             } else {
                 book.set_format(si, *range, "rowheight", &Val::Num(px * 0.75))?;

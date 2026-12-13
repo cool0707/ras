@@ -52,8 +52,8 @@ const RATIOS: [(&str, f64, f64); 11] = [
     ("Yu Gothic", 1.022, 0.986),
     ("游明朝", 1.002, 1.033),
     ("Yu Mincho", 1.002, 1.033),
-    // (The grid's widths are those of 8 pixels to a digit, Excel's of メイリオ 9, of Calibri 7: of
-    // the grid's widths, 1.0145 and 1.076 of Excel's.)
+    // (Of a grid of 8 pixels to a digit: Excel's digits of メイリオ are 9, of Calibri 7, and these
+    // are 1.0145 and 1.076 of Excel's widths. `print_ratios` scales them to the font's digits.)
     ("Meiryo UI", 1.141, 0.995),
     ("メイリオ", 1.141, 0.969),
     ("Meiryo", 1.141, 0.969),
@@ -77,9 +77,10 @@ fn rows_in_dots(font: &str) -> bool {
     !drawn_as_ms(font)
 }
 
-/// `RATIOS` of a font of `size` points; the columns' worked out of the width of its digits when
-/// it is known ([`font_digit`]).
-fn print_ratios(font: &str, size: f64) -> (f64, f64) {
+/// `RATIOS` of a font of `size` points whose digits are `digit` pixels wide on the screen (the
+/// table's are of a grid of 8 pixels to a digit); the columns' worked out of the width of its
+/// digits when it is known ([`font_digit`]).
+fn print_ratios(font: &str, size: f64, digit: f64) -> (f64, f64) {
     let (c, r) = RATIOS
         .iter()
         .find(|(start, _, _)| font.starts_with(start))
@@ -89,16 +90,19 @@ fn print_ratios(font: &str, size: f64) -> (f64, f64) {
         } else {
             (1.022, 0.986)
         });
-    (font_digit(font).map_or(c, |em| column_ratio(em, size)), r)
+    (
+        font_digit(font).map_or(c * 8.0 / digit, |em| column_ratio(em, size, digit)),
+        r,
+    )
 }
 
 /// How much wider a column prints than the screen shows it, for a font whose widest digit is
-/// `em` wide, at `size` points: the digit in whole dots of the printer over the 8 pixels a digit
-/// takes on the screen (as the grid lays the columns out), and Excel's padding with it (0.25%:
+/// `em` wide, at `size` points: the digit in whole dots of the printer over the `digit` pixels it
+/// takes on the screen (the default font's: `FontMetrics`), and Excel's padding with it (0.25%:
 /// with it, ＭＳ Ｐゴシック gives 0.922, 游ゴシック 1.022, 游明朝 1.002, メイリオ 1.015, Arial
 /// 1.022, as Excel 2021 prints them).
-fn column_ratio(em: f64, size: f64) -> f64 {
-    (em * size * DOTS).ceil() / DOTS / (8.0 * 0.75) * 1.0025
+fn column_ratio(em: f64, size: f64, digit: f64) -> f64 {
+    (em * size * DOTS).ceil() / DOTS / (digit * 0.75) * 1.0025
 }
 
 /// The widths of the widest digit of fonts (in em), as the page measures them in the browser
@@ -247,7 +251,7 @@ impl Book {
     fn layout(&self, si: usize, used: Option<RangeRef>, sizes: &Sizes) -> Option<Layout> {
         let ws = self.file.sheet(si).ok()?;
         let (font, size) = self.default_font();
-        let ratio = print_ratios(&font, size);
+        let ratio = print_ratios(&font, size, self.metrics().digit_width);
         let areas: Vec<RangeRef> = {
             let given: Vec<RangeRef> = self
                 .print_area(si)
@@ -686,19 +690,20 @@ mod tests {
     #[test]
     fn columns_print_as_wide_as_the_fonts_digits() {
         // The widths of the digits (em, as the fonts have them) give what Excel 2021 printed.
-        let near = |em: f64, excel: f64| (column_ratio(em, 11.0) - excel).abs() < 0.002;
-        assert!(near(0.5, 0.922), "ＭＳ Ｐゴシック");
-        assert!(near(0.5562, 1.022), "游ゴシック");
-        assert!(near(0.542, 1.002), "游明朝");
-        // (Of the grid's 8 pixels to a digit: 1.0145 of Excel's 9.)
-        assert!(near(0.6211, 1.0145 * 9.0 / 8.0), "メイリオ");
+        let near =
+            |em: f64, digit: f64, excel: f64| (column_ratio(em, 11.0, digit) - excel).abs() < 0.002;
+        assert!(near(0.5, 8.0, 0.922), "ＭＳ Ｐゴシック");
+        assert!(near(0.5562, 8.0, 1.022), "游ゴシック");
+        assert!(near(0.542, 8.0, 1.002), "游明朝");
+        // (Excel's digits of メイリオ 11 are 9 pixels wide.)
+        assert!(near(0.6211, 9.0, 1.0145), "メイリオ");
         // A font the computer does not have, of a Japanese name, prints as ＭＳ ゴシック.
         assert_eq!(
-            print_ratios("ＪＳゴシック", 11.0),
-            print_ratios("ＭＳ ゴシック", 11.0)
+            print_ratios("ＪＳゴシック", 11.0, 8.0),
+            print_ratios("ＭＳ ゴシック", 11.0, 8.0)
         );
         assert!(!rows_in_dots("ＪＳゴシック") && rows_in_dots("游ゴシック"));
-        assert_eq!(print_ratios("Unknown Sans", 11.0), (1.022, 0.986));
+        assert_eq!(print_ratios("Unknown Sans", 11.0, 8.0), (1.022, 0.986));
     }
 
     #[test]
@@ -710,7 +715,7 @@ mod tests {
         b.file.set_default_font("游ゴシック", 11.0);
         let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
         fmt.set_default_row_height(18.75);
-        fmt.set_default_column_width(8.38);
+        fmt.set_default_column_width(9.0);
         let y = vec![super::super::Val::Text("y".into())];
         b.set_values(0, RangeRef::cell(CellRef::new(79, 12)), &[y])
             .unwrap();
@@ -745,7 +750,7 @@ mod tests {
         b.file.set_default_font("游ゴシック", 11.0);
         let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
         fmt.set_default_row_height(18.75);
-        fmt.set_default_column_width(8.38);
+        fmt.set_default_column_width(9.0);
         let y = vec![super::super::Val::Text("y".into())];
         b.set_values(0, RangeRef::cell(CellRef::new(119, 19)), &[y])
             .unwrap();
@@ -926,7 +931,7 @@ mod tests {
         b.file.set_default_font("游ゴシック", 11.0);
         let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
         fmt.set_default_row_height(18.75);
-        fmt.set_default_column_width(8.38);
+        fmt.set_default_column_width(9.0);
         let y = vec![super::super::Val::Text("y".into())];
         b.set_values(0, RangeRef::cell(CellRef::new(119, 11)), &[y])
             .unwrap();

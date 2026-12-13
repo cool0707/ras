@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use gridcraft_core::{CellRef, RangeRef, Value};
 use umya_spreadsheet::Style;
 
-use super::format::{width_of_px, width_px};
 use super::{Book, Result};
 
 /// The tallest row Excel fits (409.5 pt), in pixels.
@@ -228,7 +227,7 @@ impl Book {
         }
         if columns {
             for (col, px) in fits {
-                let chars = width_of_px(px).min(255.0);
+                let chars = self.metrics().column_width_of_px(px).min(255.0);
                 self.set_format(
                     si,
                     RangeRef::new(CellRef::new(0, col), CellRef::new(0, col)),
@@ -269,14 +268,13 @@ impl Book {
 
     /// The width of a column in pixels at 100%.
     fn column_px(&self, si: usize, col: u32) -> f64 {
+        let font = self.metrics();
         let Ok(ws) = self.file.sheet(si) else {
-            return 72.0;
+            return font.default_width_px(0);
         };
-        let chars = ws
-            .column_dimension_by_number(col + 1)
-            .map(|c| c.width())
-            .filter(|w| *w > 0.0)
-            .or(Some(ws.sheet_format_properties().default_column_width()).filter(|w| *w > 0.0));
-        chars.map_or(72.0, width_px)
+        match ws.column_dimension_by_number(col + 1) {
+            Some(c) if c.has_width() && c.width() > 0.0 => font.width_px(c.width()),
+            _ => ws.default_column_px(font),
+        }
     }
 }

@@ -9,7 +9,6 @@ use umya_spreadsheet::{CellFormula, CellFormulaValues, CellRawValue, Style};
 
 use gridcraft_model as gm;
 
-use super::format::{DEFAULT_COLUMN_WIDTH, width_to_file};
 use super::{Book, at_of};
 
 /// The value a cell is saved with.
@@ -399,16 +398,11 @@ impl Book {
                 .collect();
             let format = ws.sheet_format_properties();
             let default = format.default_column_width();
-            sheet.default_width = if default > 0.0 {
-                width_to_file(default)
-            } else {
-                0.0
-            };
+            sheet.default_width = default.max(0.0);
             sheet.default_height = format.default_row_height();
             for c in ws.column_dimensions() {
                 // (A column with nothing of its own is one the workbook only looked at.)
-                let untouched = default <= 0.0
-                    && c.width() == DEFAULT_COLUMN_WIDTH
+                let untouched = !c.has_width()
                     && !c.hidden()
                     && !c.best_fit()
                     && c.outline_level() == 0
@@ -418,8 +412,8 @@ impl Book {
                     sheet.cols.insert(
                         c.col_num() - 1,
                         ColState {
-                            width: width_to_file(c.width()),
-                            sized: default > 0.0 || c.width() != DEFAULT_COLUMN_WIDTH,
+                            width: if c.has_width() { c.width() } else { default },
+                            sized: default > 0.0 || c.has_width(),
                             hidden: c.hidden(),
                             style: styles.intern(c.style()),
                             level: c.outline_level(),

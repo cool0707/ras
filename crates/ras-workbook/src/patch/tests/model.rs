@@ -244,16 +244,14 @@ fn the_edits_made_on_the_model_are_those_made_on_the_file() {
                     x.name, x.merges, y.merges
                 ));
             }
-            // (A column given no width has the default width of RAS's default font on the model,
-            // 游ゴシック 11pt, and that of Calibri 11pt on the file.)
             let col = |c: &crate::book::snapshot::ColState, n: &umya_spreadsheet::Style| {
                 (c.hidden, shown(&styles, c.style, n), c.level, c.collapsed)
             };
             let same_cols = x.cols.len() == y.cols.len()
                 && x.cols.iter().all(|(k, c)| {
-                    y.cols.get(k).is_some_and(|d| {
-                        col(c, &na) == col(d, &nb) && (!(c.sized && d.sized) || c.width == d.width)
-                    })
+                    y.cols
+                        .get(k)
+                        .is_some_and(|d| col(c, &na) == col(d, &nb) && c.width == d.width)
                 });
             if !same_cols || x.default_width != y.default_width {
                 wrong.push(format!(

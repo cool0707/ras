@@ -581,7 +581,9 @@ pub(super) fn defaults(
                     0,
                     (
                         "defaultRowHeight",
-                        Some(super::number(crate::book::DEFAULT_ROW_HEIGHT)),
+                        Some(super::number(
+                            umya_spreadsheet::metrics::FontMetrics::YU_GOTHIC_11.row_height,
+                        )),
                     ),
                 );
             }

@@ -14,55 +14,9 @@ use umya_spreadsheet::{
 
 use super::{Book, MAX_COLS, MAX_ROWS, Result, Val, at_of, coord};
 
-pub(super) const DEFAULT_COLUMN_WIDTH: f64 = 8.38;
-/// The width of a digit of the default font in pixels, which the widths of columns are counted
-/// in. The default font is taken to be 游ゴシック 11pt, as everywhere here (Calibri 11pt has 7).
-const DIGIT_WIDTH: f64 = 8.0;
-/// The padding of a cell in pixels, which the width of a column has in the file.
-const CELL_PADDING: f64 = 5.0;
-
 /// Whether a cell of this protection is locked (as the formula engine is answered).
 pub(crate) use spreadsheet_calc::locked;
 
-/// The width of a column as the file has it, of a `ColumnWidth` (ECMA-376 18.3.1.13): its
-/// pixels in digits (a column under a character is narrowed with its padding).
-pub(super) fn width_to_file(chars: f64) -> f64 {
-    if chars < 1.0 {
-        return (width_px(chars) / DIGIT_WIDTH * 256.0).trunc() / 256.0;
-    }
-    ((chars * DIGIT_WIDTH + CELL_PADDING) / DIGIT_WIDTH * 256.0).trunc() / 256.0
-}
-
-/// The `ColumnWidth` of a width of the file: Excel draws the column as many pixels as the
-/// width in digits (rounded), the padding in them (1 for a width of 1: 8 pixels, 0.62).
-pub(super) fn width_from_file(width: f64) -> f64 {
-    width_of_px((width * DIGIT_WIDTH + 0.5).trunc())
-}
-
-/// The width in pixels at 100% of a column `chars` (`ColumnWidth`) wide, as Excel draws it: the
-/// digits and the padding of the cell (a column under one character is narrowed with its padding).
-pub(crate) fn width_px(chars: f64) -> f64 {
-    if chars <= 0.0 {
-        0.0
-    } else if chars < 1.0 {
-        (chars * (DIGIT_WIDTH + CELL_PADDING) + 0.5).trunc()
-    } else {
-        (chars * DIGIT_WIDTH + 0.5).trunc() + CELL_PADDING
-    }
-}
-
-/// The `ColumnWidth` of a column `px` pixels wide (the inverse of `width_px`).
-pub(crate) fn width_of_px(px: f64) -> f64 {
-    let chars = if px < DIGIT_WIDTH + CELL_PADDING {
-        px / (DIGIT_WIDTH + CELL_PADDING)
-    } else {
-        (px - CELL_PADDING) / DIGIT_WIDTH
-    };
-    ((chars * 100.0 + 0.5).trunc() / 100.0).max(0.0)
-}
-/// The height of a row of Excel's Normal font (游ゴシック 11), in points: what a sheet without
-/// a default height of its own has.
-pub(crate) const DEFAULT_ROW_HEIGHT: f64 = 18.75;
 const DEFAULT_FONT: &str = "游ゴシック";
 const NONE: f64 = -4142.0;
 const AUTOMATIC: f64 = -4105.0;
@@ -886,15 +840,20 @@ impl Book {
         let mut values: Vec<Val> = Vec::new();
         match prop {
             "columnwidth" => {
+                let font = self.metrics();
                 let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
-                let default = Some(ws.sheet_format_properties().default_column_width())
-                    .filter(|w| *w > 0.0)
-                    .unwrap_or(DEFAULT_COLUMN_WIDTH);
+                let default = font.column_width_of_px(ws.default_column_px(font));
                 let stored: Vec<f64> = ws
                     .column_dimensions()
                     .iter()
                     .filter(|c| (r.start.col + 1..=r.end.col + 1).contains(&c.col_num()))
-                    .map(|c| c.width())
+                    .map(|c| {
+                        if c.hidden() {
+                            0.0
+                        } else {
+                            ws.column_width(c.col_num(), font)
+                        }
+                    })
                     .collect();
                 if (stored.len() as u32) < r.width() {
                     values.push(Val::Num(default));
@@ -902,10 +861,9 @@ impl Book {
                 values.extend(stored.into_iter().map(Val::Num));
             }
             "rowheight" => {
+                let font = self.metrics();
                 let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
-                let default = Some(ws.sheet_format_properties().default_row_height())
-                    .filter(|h| *h > 0.0)
-                    .unwrap_or(DEFAULT_ROW_HEIGHT);
+                let default = ws.default_row_height(font);
                 let stored: Vec<f64> = ws
                     .row_dimensions()
                     .iter()
@@ -971,17 +929,19 @@ impl Book {
                     )
                     .into());
                 }
+                let font = self.metrics();
                 let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
                 if r.width() == MAX_COLS {
-                    ws.sheet_format_properties_mut().set_default_column_width(w);
+                    ws.sheet_format_properties_mut()
+                        .set_default_column_width(font.file_width(w));
                     let stored: Vec<u32> =
                         ws.column_dimensions().iter().map(|c| c.col_num()).collect();
                     for col in stored {
-                        ws.column_dimension_by_number_mut(col).set_width(w);
+                        ws.set_column_width(col, w, font);
                     }
                 } else {
                     for col in r.start.col..=r.end.col {
-                        ws.column_dimension_by_number_mut(col + 1).set_width(w);
+                        ws.set_column_width(col + 1, w, font);
                     }
                 }
             }
@@ -1028,7 +988,16 @@ impl Book {
                     self.set_borders(si, r, &[(index, what, v)])?;
                 } else {
                     Self::set_style_prop(&mut Style::default(), prop, v)?;
+                    // (A cell without a font of its own shows the Normal style's: what is
+                    // changed of it starts from that one.)
+                    let normal = self.file.normal_style().font().cloned();
                     self.restyle(si, r, &|style| {
+                        if prop.starts_with("font.")
+                            && style.font().is_none()
+                            && let Some(f) = &normal
+                        {
+                            style.set_font(f.clone());
+                        }
                         let _ = Self::set_style_prop(style, prop, v);
                     })?;
                 }
@@ -1162,23 +1131,18 @@ impl Book {
             )
             .into());
         }
+        let font = self.metrics();
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
-        // The columns that were given nothing of their own (a group since taken away) take
-        // the new width, as
-        // the columns the file does not have: they are no longer kept (`widths_for_file`).
-        if ws.sheet_format_properties().default_column_width() <= 0.0 {
-            ws.retain_column_dimensions(|c| {
-                !(c.width() == DEFAULT_COLUMN_WIDTH
-                    && !c.hidden()
-                    && !c.best_fit()
-                    && c.outline_level() == 0
-                    && !c.collapsed()
-                    && *c.style() == Style::default())
-            });
-        }
         ws.sheet_format_properties_mut()
-            .set_default_column_width(chars);
+            .set_default_column_width(font.file_width(chars));
         Ok(())
+    }
+
+    /// The sizes the default font of the workbook gives its cells: the width of its digits,
+    /// which the widths of columns are counted in, and the height of a row of it.
+    pub(crate) fn metrics(&self) -> umya_spreadsheet::metrics::FontMetrics {
+        let (name, size) = self.default_font();
+        umya_spreadsheet::metrics::FontMetrics::of(&name, size)
     }
 
     pub fn tab_color(&self, si: usize) -> Option<f64> {

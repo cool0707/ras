@@ -597,8 +597,7 @@ impl Book {
                     ws.column_dimension_by_number_mut(col).set_width(w);
                 }
                 None if ws.column_dimension_by_number(col).is_some() => {
-                    ws.column_dimension_by_number_mut(col)
-                        .set_width(super::format::DEFAULT_COLUMN_WIDTH);
+                    ws.column_dimension_by_number_mut(col).remove_width();
                 }
                 None => {}
             }
