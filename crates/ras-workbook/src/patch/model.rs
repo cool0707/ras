@@ -12,6 +12,16 @@ pub fn on_model(op: &Op) -> bool {
         Op::Outline { change, .. } => !matches!(change, OutlineChange::Summary { .. }),
         // (A cell style is added to the styles of the file.)
         Op::Format { set, .. } => !set.iter().any(|(k, _)| k == "style"),
+        // (Not a table's filter, nor one by a color: the file is given a format for it.)
+        Op::FilterBy { table, show, .. } => {
+            use crate::book::FilterCriterion as F;
+            table.is_none()
+                && !matches!(
+                    show,
+                    Some(F::FillColor(_) | F::FontColor(_) | F::Icon { .. })
+                )
+        }
+        Op::Filter { .. } => true,
         op => {
             op.cells_only()
                 || matches!(

@@ -49,6 +49,12 @@ const CASES: &[&str] = &[
     r##"[{"op":"values","at":"G1","rows":[["a,1"],["b,2"],["c,3"]]},{"op":"textToColumns","range":"G1:G3","comma":true}]"##,
     r##"[{"op":"values","at":"G2","rows":[["ab12"]]},{"op":"textToColumns","range":"G2","to":"K5","fixedWidth":[2],"formats":["text","skip"]}]"##,
     r##"{"op":"validate","range":"A2"}"##,
+    r##"{"op":"filter","off":true}"##,
+    r##"[{"op":"filter","off":true},{"op":"filter","range":"A1:D5"}]"##,
+    r##"{"op":"filterBy","column":"A","values":["りんご","もも"]}"##,
+    r##"[{"op":"filterBy","column":"A","values":["りんご"]},{"op":"filterBy","column":"A","clear":true}]"##,
+    r##"{"op":"filterBy","column":"B","criteria":[[">=","100"],["<","400"]]}"##,
+    r##"{"op":"filterBy","column":"D","top":1}"##,
 ];
 
 /// The edits of the sheets of each case, made both ways.
