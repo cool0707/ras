@@ -12,6 +12,7 @@ use umya_spreadsheet::structs::drawing::spreadsheet::{
 };
 use umya_spreadsheet::structs::{
     ControlDefaults, ControlEdit, ControlError, ControlFormat, NewActiveX, NewFormControl,
+    ObjectId, ShapeId,
 };
 
 use super::{Book, Result};
@@ -186,7 +187,7 @@ impl Book {
             };
             linked.extend(cells);
             if added {
-                ids.push(id.map_or(serde_json::Value::Null, |id| serde_json::json!(id)));
+                ids.push(id.map_or(serde_json::Value::Null, |a| serde_json::json!(a.number())));
             }
             // (The values of the controls alone: a page draws them from the state the
             // program gives of its controls, on the objects of the file.)
@@ -233,16 +234,16 @@ impl Book {
     }
 
     /// An edit of the objects made on the model of the sheet `si` (sized `s`);
-    /// the edits of the cells that go with it (the cell a control is linked to), and the id of
-    /// the object it added. None when the model's edits cannot make it (what it changed is then
-    /// put back by the caller).
+    /// the edits of the cells that go with it (the cell a control is linked to), and what it
+    /// added. None when the model's edits cannot make it (what it changed is then put back by the
+    /// caller).
     pub(super) fn model_edit(
         &mut self,
         si: usize,
         s: &Sizes,
         op: &Op,
         japanese: bool,
-    ) -> Result<(Vec<Op>, Option<u32>)> {
+    ) -> Result<(Vec<Op>, Option<Added>)> {
         match op {
             Op::Object {
                 name, find, change, ..
@@ -334,7 +335,7 @@ impl Book {
                     .worksheet_drawing_mut()
                     .add_object(s, &add)
                     .map_err(|e| add_failed(&e, &sheet, name.as_deref().unwrap_or_default()))?;
-                Ok((Vec::new(), Some(id)))
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Picture {
                 place,
@@ -363,11 +364,11 @@ impl Book {
                     .worksheet_drawing_mut()
                     .add_object(s, &add)
                     .map_err(|e| add_failed(&e, &sheet, name.as_deref().unwrap_or_default()))?;
-                Ok((Vec::new(), Some(id)))
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Chart { edit, .. } => {
                 let id = self.chart_on_model(si, s, edit, japanese)?;
-                Ok((Vec::new(), Some(id)))
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Control { sheet, control: c } => {
                 let ui = ui_font(japanese);
@@ -412,7 +413,7 @@ impl Book {
                     cell.map(|(text, (sheet, range))| Op::Set { sheet, range, text })
                         .into_iter()
                         .collect(),
-                    Some(id),
+                    Some(Added::Control(id)),
                 ))
             }
             Op::ActiveX {
@@ -463,7 +464,7 @@ impl Book {
                     .map_err(|e| {
                         control_failed(e, sheet, &Kind::New, named, &ObjectChange::default())
                     })?;
-                Ok((Vec::new(), Some(id)))
+                Ok((Vec::new(), Some(Added::Control(id))))
             }
             Op::Duplicate {
                 name,
@@ -488,7 +489,7 @@ impl Book {
                 };
                 let base = |c: &umya_spreadsheet::structs::drawing::spreadsheet::CopyOf<'_>| {
                     crate::view::default_names::default_base(
-                        c.element, c.preset, c.text_box, c.id, c.name,
+                        c.element, c.preset, c.text_box, c.id.0, c.name,
                     )
                     .map(str::to_string)
                 };
@@ -509,7 +510,7 @@ impl Book {
                         }
                         e => add_failed(&e, &sheet, &name),
                     })?;
-                Ok((Vec::new(), Some(id)))
+                Ok((Vec::new(), Some(Added::Object(id))))
             }
             _ => Err(failed("not a drawing edit")),
         }
@@ -523,10 +524,9 @@ impl Book {
             .listed_objects()
             .into_iter()
             .map(|o| patch::Candidate {
-                text: if o.control {
-                    ws.control_text(o.id).unwrap_or_default()
-                } else {
-                    o.text
+                text: match o.control {
+                    Some(shape) => ws.control_text(shape).unwrap_or_default(),
+                    None => o.text,
                 },
                 at: o.from.map(|(col, row)| crate::CellRef::new(row, col)),
                 name: o.name,
@@ -546,7 +546,7 @@ impl Book {
         s: &Sizes,
         edit: &ChartEdit,
         japanese: bool,
-    ) -> Result<u32> {
+    ) -> Result<ObjectId> {
         let existing = match &edit.chart {
             None => None,
             Some(name) => {
@@ -559,7 +559,7 @@ impl Book {
                     .find(|c| c.1 == *name)
                     .or_else(|| {
                         frames.iter().find(|(id, n)| {
-                            crate::view::default_names::vba_name("graphicFrame", "", false, *id, n)
+                            crate::view::default_names::vba_name("graphicFrame", "", false, id.0, n)
                                 .eq_ignore_ascii_case(name)
                         })
                     })
@@ -624,6 +624,24 @@ impl Book {
     }
 }
 
+/// What an edit put on a sheet: an object of its drawing (its id), or a control (the number of
+/// its shape).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Added {
+    Object(ObjectId),
+    Control(ShapeId),
+}
+
+impl Added {
+    /// Its number, as the edits tell it (`ids` of [`Book::edit_objects`]).
+    fn number(self) -> u32 {
+        match self {
+            Self::Object(id) => id.0,
+            Self::Control(id) => id.0,
+        }
+    }
+}
+
 /// The message of an edit the model's edits refused (as `patch` refuses it).
 fn failed(e: impl std::fmt::Display) -> String {
     ras_i18n::trf!("この編集はできません（{e}）", "Cannot make this edit ({e})")
@@ -640,7 +658,7 @@ enum Kind {
 }
 
 /// What the control whose shape is `shape` is.
-fn control_kind(ws: &umya_spreadsheet::Worksheet, shape: u32) -> Kind {
+fn control_kind(ws: &umya_spreadsheet::Worksheet, shape: ShapeId) -> Kind {
     umya_spreadsheet::drawingml::controls::controls_of(ws)
         .into_iter()
         .find(|c| c.shape_id == shape)
@@ -1021,7 +1039,7 @@ fn control_edit(
     change: &ObjectChange,
     japanese: bool,
     name: &str,
-    shape: u32,
+    shape: ShapeId,
 ) -> Result<ControlEdit> {
     let ObjectChange {
         shape: _,

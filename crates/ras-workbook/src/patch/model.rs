@@ -450,7 +450,7 @@ fn edit_one(
                     edit["name"] = object.as_str().into();
                 }
                 if let Some(s) = shape {
-                    edit["shape"] = (*s).into();
+                    edit["shape"] = s.0.into();
                 }
                 // (Refused as the file refuses it: no such object, or one that runs none, a group.)
                 book.edit_objects(si, &edit).map_err(|_| {

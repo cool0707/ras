@@ -7,7 +7,7 @@
 
 use serde_json::{Value as Json, json};
 
-use super::{Place, Result};
+use super::{ObjectId, Place, Result};
 use crate::book::Book;
 
 pub use umya_spreadsheet::drawingml::chart_spec::{
@@ -25,7 +25,7 @@ pub struct ChartEdit {
     pub name: Option<String>,
     /// The number of a new chart in the drawing (its `cNvPr`'s id), when no object has it yet:
     /// the stand-in's, whose names of the charts go by it.
-    pub id: Option<u32>,
+    pub id: Option<ObjectId>,
     pub kind: Option<ChartKind>,
     /// The cells of its data (on a sheet; None: the sheet of the chart), read as Excel reads the
     /// source of a chart: their first row and column as names and categories.
@@ -176,7 +176,8 @@ impl ChartEdit {
                 .get("id")
                 .and_then(Json::as_u64)
                 .map(|i| i as u32)
-                .filter(|i| *i >= 2),
+                .filter(|i| *i >= 2)
+                .map(ObjectId),
             kind,
             source,
             by_rows,

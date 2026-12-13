@@ -3,7 +3,7 @@
 //! of what they were copied from when it is not one Excel gives (a report can hold many
 //! "線吹き出し 2 (枠付き) 117").
 
-use super::Result;
+use super::{ObjectId, Result, ShapeId};
 use crate::{CellRef, RangeRef};
 use serde_json::Value as Json;
 
@@ -81,16 +81,16 @@ impl Find {
 #[derive(Debug)]
 pub(crate) struct Found {
     pub name: String,
-    pub id: Option<u32>,
-    pub shape: Option<u32>,
+    pub id: Option<ObjectId>,
+    pub shape: Option<ShapeId>,
 }
 
-/// An object `find` looks among: its name, its id (a control's: the number of its shape), its
-/// text, the cell of its top left corner.
+/// An object `find` looks among: its name, its id, the control it is the mirror of (the number
+/// of the control's shape), its text, the cell of its top left corner.
 pub(crate) struct Candidate {
     pub name: String,
-    pub id: u32,
-    pub control: bool,
+    pub id: ObjectId,
+    pub control: Option<ShapeId>,
     pub text: String,
     pub at: Option<CellRef>,
 }
@@ -150,7 +150,7 @@ pub(crate) fn resolve_in(all: &[Candidate], sheet: &str, find: &Find) -> Result<
     };
     Ok(Found {
         name: pick.name.clone(),
-        id: (!pick.control).then_some(pick.id),
-        shape: pick.control.then_some(pick.id),
+        id: pick.control.is_none().then_some(pick.id),
+        shape: pick.control,
     })
 }

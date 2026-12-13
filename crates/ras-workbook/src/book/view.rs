@@ -1358,7 +1358,7 @@ impl Book {
                     j["onAction"] = json!(true);
                 }
                 if let Some(id) = o.shape_id {
-                    j["shapeId"] = json!(id);
+                    j["shapeId"] = json!(id.0);
                 }
                 if let Some(text) = &o.text {
                     j["text"] = json!(text);

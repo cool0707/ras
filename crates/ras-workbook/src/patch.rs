@@ -66,6 +66,7 @@ pub(crate) use setup::{
     titles_text,
 };
 pub use tabs::BookProtect;
+pub use umya_spreadsheet::{ObjectId, ShapeId};
 
 /// The icon sets of conditional formats, as the file names them (`XlIconSet` 1 to 20).
 pub const ICON_SETS: [&str; 20] = [
@@ -242,7 +243,7 @@ pub enum Op {
     Macro {
         sheet: String,
         object: String,
-        shape: Option<u32>,
+        shape: Option<ShapeId>,
         name: String,
     },
     /// The rows above `at` and the columns to its left frozen ("ウィンドウ枠の固定"); None (or
@@ -287,7 +288,7 @@ pub enum Op {
         /// Its name and id (None: as Excel names and numbers a new one; the id where the
         /// drawing has it already too).
         name: Option<String>,
-        id: Option<u32>,
+        id: Option<ObjectId>,
     },
     /// A picture (PNG, JPEG, GIF, BMP) put on the sheet (挿入 > 画像), named and numbered as
     /// `shape`'s.
@@ -296,7 +297,7 @@ pub enum Op {
         place: Place,
         data: Vec<u8>,
         name: Option<String>,
-        id: Option<u32>,
+        id: Option<ObjectId>,
     },
     /// An object of the sheet's drawing (a shape, a picture, a chart; by its name) moved and
     /// sized, given a text (a shape), a fill, a line, a rotation, brought forward or sent
@@ -526,7 +527,7 @@ pub struct FormControl {
     /// Its name and the number of its shape (None: as Excel names and numbers a new one; the
     /// number where the sheet has it already too).
     pub name: Option<String>,
-    pub shape: Option<u32>,
+    pub shape: Option<ShapeId>,
 }
 
 /// The font a new control is made with (`font` of `control` and `activeX`): its name, its size
@@ -543,10 +544,10 @@ pub struct NewFont {
 pub struct ObjectChange {
     /// The object by the number of its shape (a form control: 1025 for `_x0000_s1025`), when
     /// it is not named.
-    pub shape: Option<u32>,
+    pub shape: Option<ShapeId>,
     /// The drawing object of this id (its `cNvPr`'s), when it was found other than by its name
     /// (`find`: names can be the same).
-    pub id: Option<u32>,
+    pub id: Option<ObjectId>,
     /// Moved and sized.
     pub place: Option<Place>,
     /// The text of a shape.
@@ -931,11 +932,20 @@ fn object_name_of(o: &Json, key: &str) -> Result<Option<String>> {
 }
 
 /// The id an edit gives an object of the drawing (`id`: its `cNvPr`'s; 2 and up).
-fn object_id_of(o: &Json) -> Option<u32> {
+fn object_id_of(o: &Json) -> Option<ObjectId> {
     o.get("id")
         .and_then(Json::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n >= 2)
+        .map(ObjectId)
+}
+
+/// The number of a control's shape (`shape`: 1025 for `_x0000_s1025`).
+fn shape_id_of(o: &Json) -> Option<ShapeId> {
+    o.get("shape")
+        .and_then(Json::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .map(ShapeId)
 }
 
 /// Where an object goes: `range` (over its cells), or `at` (a cell) with `dx`, `dy`, `width`,
@@ -1340,10 +1350,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     return Err(ras_i18n::trf!("マクロの名前 `{name}` は指定できません（Module1.macro1 のように指定してください）", "The macro name `{name}` is not allowed (write it like Module1.macro1)"));
                 }
                 let object = text("object").unwrap_or_default();
-                let shape = o
-                    .get("shape")
-                    .and_then(Json::as_u64)
-                    .and_then(|n| u32::try_from(n).ok());
+                let shape = shape_id_of(o);
                 if object.is_empty() && shape.is_none() {
                     return Err(ras_i18n::tr!("`object`（オブジェクトの名前）か `shape` がありません", "`object` (the name of the object) or `shape` is missing").into());
                 }
@@ -1476,7 +1483,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 }
             }
             "object" => {
-                let shape = o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok());
+                let shape = shape_id_of(o);
                 let name = text("name").filter(|n| !n.is_empty()).unwrap_or_default();
                 let find = o.get("find").map(Find::of_json).transpose()?.map(Box::new);
                 let id = object_id_of(o);
@@ -1800,7 +1807,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     horizontal: o.get("horizontal").and_then(Json::as_bool).unwrap_or(false),
                     font: new_font_of(o)?,
                     name: object_name_of(o, "name")?,
-                    shape: o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok()),
+                    shape: shape_id_of(o),
                 };
                 if let (Some(a), Some(b)) = (control.min, control.max)
                     && a > b

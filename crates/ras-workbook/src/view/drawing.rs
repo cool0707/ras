@@ -241,7 +241,7 @@ pub struct Obj {
     /// A macro can be assigned to it (`OnAction`): a shape, a picture, a chart, a form control.
     pub assignable: bool,
     /// A control's shape (`_x0000_s1025` in the VML drawing: 1025).
-    pub shape_id: Option<u32>,
+    pub shape_id: Option<umya_spreadsheet::ShapeId>,
     /// The text of a shape that can hold one (paragraphs on lines of their own).
     pub text: Option<String>,
     /// The element of the drawing (`sp`, `cxnSp`, `pic`, `grpSp`, `graphicFrame`; empty for
@@ -2114,7 +2114,9 @@ pub(crate) fn model_shapes(
                 .and_then(|f| f.find("cNvPr"))
                 .and_then(|c| c.attr("id"))
                 .and_then(|v| v.parse::<u32>().ok())?;
-            let xml = ws.worksheet_drawing().chart_xml(id)?;
+            let xml = ws
+                .worksheet_drawing()
+                .chart_xml(umya_spreadsheet::ObjectId(id))?;
             crate::patch::Chart::read(&xml).map(|c| crate::patch::chart_json(&c))
         };
         drawing_shapes(drawing, theme, &chart, &mut out);
@@ -2235,7 +2237,7 @@ pub(crate) fn note_entries(roots: &[Tree]) -> Vec<serde_json::Value> {
             else {
                 continue;
             };
-            max = max.max(id);
+            max = max.max(id.0);
             let Some(data) = sh
                 .child("ClientData")
                 .filter(|d| d.attr("ObjectType") == Some("Note"))
@@ -2265,7 +2267,7 @@ pub(crate) fn note_entries(roots: &[Tree]) -> Vec<serde_json::Value> {
                     })
                 })
             });
-            out.push(serde_json::json!({ "kind": "note", "row": row, "col": col, "id": id, "anchor": anchor }));
+            out.push(serde_json::json!({ "kind": "note", "row": row, "col": col, "id": id.0, "anchor": anchor }));
         }
     }
     out.push(serde_json::json!({ "kind": "vml", "max": max }));

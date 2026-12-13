@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 
+use umya_spreadsheet::ShapeId;
 use umya_spreadsheet::drawingml::anchor::Anchor;
 pub(crate) use umya_spreadsheet::drawingml::controls::spid_number;
 use umya_spreadsheet::drawingml::controls::{
@@ -24,17 +25,17 @@ pub(crate) struct Controls {
     font: (String, f64),
     /// An ActiveX control's settings in the sheet (`controlPr`: its linked cell and items) and
     /// in its data (its small and large change), by its shape.
-    activex: std::collections::HashMap<u32, AxSettings>,
+    activex: std::collections::HashMap<ShapeId, AxSettings>,
     /// The items of the list and combo boxes, by name, as the stand-in for Excel has them
     /// (`state`): drawn in place of those of the file.
     lists: std::collections::HashMap<String, Vec<String>>,
     /// An embedded object's program (`progId`) and the name its package shows, by its shape.
-    ole: std::collections::HashMap<u32, (String, Option<String>)>,
+    ole: std::collections::HashMap<ShapeId, (String, Option<String>)>,
     /// An embedded object's fill and line, from its shape in the drawing (CSS: the fill, and
     /// the border drawn over the picture).
-    frames: std::collections::HashMap<u32, (String, String)>,
+    frames: std::collections::HashMap<ShapeId, (String, String)>,
     /// The text boxes of the form controls (by their shapes): 余白 自動, the insets (points).
-    boxes: std::collections::HashMap<u32, (bool, [f64; 4])>,
+    boxes: std::collections::HashMap<ShapeId, (bool, [f64; 4])>,
 }
 
 /// The insets of a VML text box (`inset`: left, top, right, bottom) in points; those it does
@@ -87,11 +88,11 @@ struct AxSettings {
 #[derive(Default, Debug)]
 pub(crate) struct Read {
     pub(crate) list: Vec<Control>,
-    activex: std::collections::HashMap<u32, AxSettings>,
+    activex: std::collections::HashMap<ShapeId, AxSettings>,
     /// An embedded object's program (`progId`) and the name its package shows under its icon
     /// ([`super::drawing::package_label`]), by its shape.
-    ole: std::collections::HashMap<u32, (String, Option<String>)>,
-    boxes: std::collections::HashMap<u32, (bool, [f64; 4])>,
+    ole: std::collections::HashMap<ShapeId, (String, Option<String>)>,
+    boxes: std::collections::HashMap<ShapeId, (bool, [f64; 4])>,
 }
 
 impl Read {
@@ -151,7 +152,7 @@ impl Controls {
 
 /// What the sheet `ws` (the `controlPr` of its `controls`) and their data say of its controls
 /// besides what umya-spreadsheet reads, by their shapes.
-fn settings(ws: &umya_spreadsheet::Worksheet) -> std::collections::HashMap<u32, AxSettings> {
+fn settings(ws: &umya_spreadsheet::Worksheet) -> std::collections::HashMap<ShapeId, AxSettings> {
     use umya_spreadsheet::structs::ControlPart;
     let mut activex = std::collections::HashMap::new();
     for c in ws.sheet_controls().list() {
@@ -213,7 +214,7 @@ pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::V
 /// their data say of the ActiveX controls, by their shapes.
 fn states(
     list: &[Control],
-    activex: &std::collections::HashMap<u32, AxSettings>,
+    activex: &std::collections::HashMap<ShapeId, AxSettings>,
 ) -> Vec<serde_json::Value> {
     {
         use serde_json::json;
@@ -271,7 +272,7 @@ fn states(
                 }
             };
             j["name"] = json!(c.name);
-            j["shapeId"] = json!(c.shape_id);
+            j["shapeId"] = json!(c.shape_id.0);
             j["visible"] = json!(!c.hidden);
             // Where it is, as the sheet (else its VML) says: the place of a control the
             // drawing has no mirror of.
@@ -306,7 +307,10 @@ impl Controls {
             return;
         };
         for s in list {
-            let id = s["shapeId"].as_u64().and_then(|v| u32::try_from(v).ok());
+            let id = s["shapeId"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .map(ShapeId);
             let name = s["name"].as_str();
             let found = match id {
                 Some(id) => self.list.iter_mut().find(|c| c.shape_id == id),
@@ -362,7 +366,7 @@ impl Controls {
     /// The control `id` drawn at `anchor` (the place of its mirror in the drawing).
     pub(crate) fn take(
         &mut self,
-        id: u32,
+        id: ShapeId,
         anchor: Option<Anchor>,
         mirror: Option<Element<'_>>,
         env: &Env,
