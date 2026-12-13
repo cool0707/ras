@@ -5,6 +5,7 @@
 
 use gridcraft_core::CellRef;
 
+use super::names::{self, NameChange};
 use super::tabs::Protect;
 use super::{
     BookProtect, BreakChange, Op, OutlineChange, Result, ViewMode, colour, run, sheet_index,
@@ -49,9 +50,71 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::Freeze { .. }
                         | Op::Split { .. }
                         | Op::View { .. }
+                        | Op::Name { .. }
+                        | Op::Validation { .. }
+                        | Op::Note { .. }
                 )
         }
     }
+}
+
+/// The names changed as "名前の管理" changes them (as [`names::change`] does on the file); a
+/// renamed one is followed by the formulas that use it.
+fn name(book: &mut Book, change: &NameChange) -> Result<()> {
+    let change = &names::builtin(change);
+    let index = |book: &Book, scope: &Option<String>| -> Result<Option<usize>> {
+        scope.as_deref().map(|s| sheet_index(book, s)).transpose()
+    };
+    let missing = |n: &str| ras_i18n::trf!("名前 `{n}` がありません", "There is no name `{n}`");
+    match change {
+        NameChange::Delete { name, scope } => {
+            let at = book
+                .name_index(name, index(book, scope)?)
+                .ok_or_else(|| missing(name))?;
+            book.remove_name_at(at);
+        }
+        NameChange::Define { old, new } => {
+            let name = new.name.trim();
+            let text = names::checked(new)?;
+            let was = match old {
+                Some((n, s)) => Some(
+                    book.name_index(n, index(book, s)?)
+                        .ok_or_else(|| missing(n))?,
+                ),
+                // A sheet's print area (Excel's own name) is set again, as `PageSetup` does.
+                None if name.starts_with("_xlnm.") => {
+                    book.name_index(name, index(book, &new.scope)?)
+                }
+                None => None,
+            };
+            let scope = match was {
+                Some(i) => book.name_scope(i),
+                None => index(book, &new.scope)?,
+            };
+            if let Some(other) = book.name_index(name, scope)
+                && was != Some(other)
+            {
+                return Err(ras_i18n::trf!(
+                    "名前 `{name}` は既に存在します。一意の名前を入力してください",
+                    "The name `{name}` already exists. Enter a unique name"
+                ));
+            }
+            if book.all_table_names().contains(&name.to_lowercase()) {
+                return Err(ras_i18n::trf!(
+                    "名前 `{name}` は既にテーブルの名前に使われています",
+                    "The name `{name}` is already used by a table"
+                ));
+            }
+            book.put_name(was, name, scope, &text, &new.comment);
+            // Renamed: the formulas that use it follow, as Excel has them.
+            if let Some((old, _)) = old
+                && old != name
+            {
+                book.rename_name_uses(old, name, scope);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Makes the edits `ops` (each [`on_model`]) on `book`, in order: none is made on the file. An
@@ -75,6 +138,24 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             continue;
         }
         match op {
+            Op::Name { change } => name(book, change)?,
+            Op::Note {
+                sheet,
+                at,
+                text,
+                author,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.edit_note(si, *at, text.as_deref(), author)?;
+            }
+            Op::Validation {
+                sheet,
+                ranges,
+                rule,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.set_validation(si, ranges, rule.as_ref())?;
+            }
             Op::TabColor { sheet, color } => {
                 let si = sheet_index(book, sheet)?;
                 let color = color.as_deref().map(colour).transpose()?;

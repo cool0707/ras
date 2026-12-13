@@ -55,6 +55,8 @@ const CASES: &[&str] = &[
     r##"[{"op":"filterBy","column":"A","values":["りんご"]},{"op":"filterBy","column":"A","clear":true}]"##,
     r##"{"op":"filterBy","column":"B","criteria":[[">=","100"],["<","400"]]}"##,
     r##"{"op":"filterBy","column":"D","top":1}"##,
+    r##"[{"op":"set","sheet":"Summary","range":"B1","text":"=Total*10"},{"op":"set","range":"F1","text":"=SUM(Items)"},{"op":"name","name":"Sum","ref":"=Data!$D$6","old":{"name":"Total"}},{"op":"name","name":"Fruits","ref":"=Data!$A$2:$A$5","old":{"name":"items"}}]"##,
+    r##"[{"op":"name","name":"Rate","scope":"Summary","ref":"=0.1"},{"op":"set","sheet":"Summary","range":"B1","text":"=Rate*10"},{"op":"set","range":"F1","text":"=Summary!Rate*2"},{"op":"name","name":"Tax","ref":"=0.2","old":{"name":"Rate","scope":"Summary"}}]"##,
 ];
 
 /// The edits of the sheets of each case, made both ways.
@@ -85,6 +87,27 @@ const SHEET_CASES: &[&str] = &[
     r##"[{"op":"split","at":"C4"},{"op":"split","off":true}]"##,
     r##"{"op":"view","view":"pageBreakPreview","gridlines":false,"headings":false}"##,
     r##"[{"op":"view","zoom":150},{"op":"view","view":"pageLayout"},{"op":"view","view":"normal"}]"##,
+    r##"{"op":"name","name":"Rate","scope":"Summary","ref":"=0.1","comment":"税率 <%>"}"##,
+    r##"[{"op":"name","name":"Rate","scope":"Summary","ref":"=0.1","comment":"x"},{"op":"name","name":"Tax","ref":"=Data!$D$5","comment":"","old":{"name":"rate","scope":"Summary"}}]"##,
+    r##"[{"op":"name","name":"Rate","ref":"=0.1","comment":"x"},{"op":"name","name":"Rate","ref":"=0.2","comment":"x","old":{"name":"Rate"}}]"##,
+    r##"{"op":"name","delete":true,"name":"Total"}"##,
+    r##"[{"op":"name","delete":true,"name":"Total"},{"op":"name","delete":true,"name":"items"}]"##,
+    r##"{"op":"name","name":"Items","scope":"Data","ref":"=Data!$B$2"}"##,
+    r##"{"op":"name","name":"Sum","ref":"=Data!$D$5","old":{"name":"Total"}}"##,
+    r##"{"op":"name","name":"Print_Area","scope":"Data","ref":"=Data!$A$1:$B$3"}"##,
+    r##"{"op":"validation","range":"E2:E5","type":"whole","operator":"between","formula1":"1","formula2":"10","errorTitle":"数量","error":"1〜10 を入力してください","promptTitle":"数量","prompt":"1〜10"}"##,
+    r##"{"op":"validation","range":"C4:E4","type":"list","formula1":"=$A$2:$A$5","errorStyle":"warning","ime":"hiragana","inCellDropdown":false}"##,
+    r##"[{"op":"validation","range":"G1","type":"any","prompt":"メモ"},{"op":"validation","range":"G2","type":"decimal","operator":"greaterThan","formula1":"0.5"}]"##,
+    r##"{"op":"validation","range":"C1:E9","clear":true}"##,
+    r##"{"op":"validation","range":"A1:Z99","clear":true}"##,
+    r##"{"op":"validation","range":"E2:E5","type":"custom","formula1":"=E2<=D2","errorTitle":"確認","error":"金額以下にしてください"}"##,
+    r##"{"op":"validation","sheet":"Summary","range":"A1","type":"list","formula1":"=Data!$A$2:$A$5"}"##,
+    r##"{"op":"note","at":"C2","text":"新しい\nメモ & <注>","author":"ras"}"##,
+    r##"{"op":"note","at":"B3","text":"書き換えた"}"##,
+    r##"{"op":"note","at":"B3","off":true}"##,
+    r##"{"op":"note","at":"D4","off":true}"##,
+    r##"{"op":"note","sheet":"Summary","at":"A1","text":"合計の2倍"}"##,
+    r##"[{"op":"size","range":"B:B","px":200},{"op":"note","at":"A1","text":"a\r\nb"},{"op":"note","at":"K9","text":"c"}]"##,
 ];
 
 #[test]
@@ -114,6 +137,8 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
                         },
                         b.page_setup(si).unwrap(),
                         (breaks["manualRows"].clone(), breaks["manualCols"].clone()),
+                        b.validation_rules(si),
+                        notes(b, si),
                     )
                 })
                 .collect()
@@ -136,10 +161,11 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
                 .iter()
                 .map(|d| {
                     format!(
-                        "{} {:?} {}",
+                        "{} {:?} {} {:?}",
                         d.name(),
                         d.has_local_sheet_id().then(|| d.local_sheet_id()),
-                        d.text()
+                        d.text(),
+                        d.comment()
                     )
                 })
                 .collect();
@@ -150,12 +176,49 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
     }
 }
 
+/// The notes of sheet `si`: where, by whom, their text and its runs, their boxes.
+fn notes(b: &Book, si: usize) -> Vec<String> {
+    let ws = b.workbook().sheet(si).unwrap();
+    let mut out: Vec<String> = ws
+        .comments()
+        .iter()
+        .map(|c| {
+            let a = c.shape().client_data().anchor();
+            format!(
+                "{:?} {} {:?} {:?} {} [{} {} {} {} {} {} {} {}]",
+                (c.coordinate().col_num(), c.coordinate().row_num()),
+                c.author(),
+                c.text().text().map(|t| t.value().to_string()),
+                c.text().rich_text(),
+                c.shape().style().split_whitespace().collect::<String>(),
+                a.left_column(),
+                a.left_offset(),
+                a.top_row(),
+                a.top_offset(),
+                a.right_column(),
+                a.right_offset(),
+                a.bottom_row(),
+                a.bottom_offset()
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// What the workbook file `bytes` holds, read back, and its default format.
+///
+/// `calculate`: with the values worked out again. A name changed on the file leaves the
+/// values of the cells that use it to Excel, which works them out when it opens the file.
 fn read(
     bytes: &[u8],
     styles: &mut Styles,
+    calculate: bool,
 ) -> (crate::book::snapshot::Snapshot, umya_spreadsheet::Style) {
     let mut book = Book::open_bytes_as(bytes, false).unwrap();
+    if calculate {
+        book.calculate();
+    }
     let normal = book.workbook().normal_style();
     (book.snapshot(styles, &[]), normal)
 }
@@ -188,7 +251,11 @@ fn the_edits_made_on_the_model_are_those_made_on_the_file() {
         let by_file = apply(BOOK, &ops).unwrap();
         let by_model = apply_on_model(BOOK, &ops).unwrap();
         let mut styles = Styles::default();
-        let ((a, na), (b, nb)) = (read(&by_file, &mut styles), read(&by_model, &mut styles));
+        let calculate = case.contains(r#""op":"name""#);
+        let ((a, na), (b, nb)) = (
+            read(&by_file, &mut styles, calculate),
+            read(&by_model, &mut styles, calculate),
+        );
         let same_cell =
             |p: Option<&crate::book::snapshot::CellState>,
              q: Option<&crate::book::snapshot::CellState>| match (p, q) {
@@ -271,4 +338,58 @@ fn the_edits_made_on_the_model_are_those_made_on_the_file() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_names_the_model_refuses_are_those_the_file_refuses() {
+    for case in [
+        r#"{"op":"name","name":"items","ref":"=Data!$A$1"}"#,
+        r#"{"op":"name","name":"A1","ref":"=Data!$A$1"}"#,
+        r#"{"op":"name","name":"Ok","ref":"=SUM("}"#,
+        r#"{"op":"name","name":"Ok","scope":"Nope","ref":"=1"}"#,
+        r#"{"op":"name","delete":true,"name":"Nope"}"#,
+        r#"{"op":"name","name":"Total","ref":"=1","old":{"name":"Items"}}"#,
+        r#"{"op":"name","name":"Ok","ref":"=1","old":{"name":"Nope"}}"#,
+    ] {
+        let ops = ops(case);
+        assert_eq!(
+            apply(BOOK, &ops).unwrap_err(),
+            apply_on_model(BOOK, &ops).unwrap_err(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_name_deleted_on_the_model_leaves_its_uses_without_it() {
+    // (On the file the values are left to Excel; the model works them out: #NAME?, as Excel.)
+    let ops = ops(
+        r#"[{"op":"set","range":"F1","text":"=Total+1"},{"op":"name","delete":true,"name":"Total"}]"#,
+    );
+    let mut book = Book::open_bytes_as(&apply_on_model(BOOK, &ops).unwrap(), false).unwrap();
+    let mut styles = Styles::default();
+    let shot = book.snapshot(&mut styles, &[]);
+    let f1 = &shot.sheets[0].cells[&CellRef::parse("F1").unwrap()];
+    assert_eq!(f1.value, crate::book::snapshot::Raw::Err("#NAME?".into()));
+}
+
+#[test]
+fn the_notes_of_a_japanese_workbook_and_of_threaded_comments_are_those_of_the_file() {
+    let ja = japanese_book_bytes();
+    let ops = ops(r#"{"op":"note","at":"A1","text":"x"}"#);
+    let by_file = Book::open_bytes(&apply(&ja, &ops).unwrap()).unwrap();
+    let by_model = Book::open_bytes(&apply_on_model(&ja, &ops).unwrap()).unwrap();
+    assert_eq!(notes(&by_file, 0), notes(&by_model, 0));
+    assert!(notes(&by_model, 0)[0].contains("MS P ゴシック"));
+    // A cell with a threaded comment takes no note.
+    let threaded = apply(
+        BOOK,
+        &self::ops(r#"{"op":"comment","range":"H2","text":"first","author":"田中","date":"2026-12-06T01:02:03.00"}"#),
+    )
+    .unwrap();
+    let note = self::ops(r#"{"op":"note","at":"H2","text":"x"}"#);
+    assert_eq!(
+        apply(&threaded, &note).unwrap_err(),
+        apply_on_model(&threaded, &note).unwrap_err()
+    );
 }

@@ -96,7 +96,7 @@ fn scope_of(doc: &str, el: &scan::El) -> Option<usize> {
 
 /// A sheet's `Print_Area` / `Print_Titles` is Excel's own name (`_xlnm.Print_Area`), as Excel
 /// takes it when it is defined by that name.
-fn builtin(change: &NameChange) -> NameChange {
+pub(super) fn builtin(change: &NameChange) -> NameChange {
     let own = |name: &str, scope: &Option<String>| -> Option<String> {
         let n = name.trim();
         (scope.is_some()
@@ -128,6 +128,27 @@ fn builtin(change: &NameChange) -> NameChange {
         }
     }
     change
+}
+
+/// What the name `new` refers to as the file writes it (without `=`), once its name and what it
+/// refers to are found good.
+pub(super) fn checked(new: &NameDef) -> Result<String> {
+    let name = new.name.trim();
+    if !name_ok(name) {
+        return Err(ras_i18n::trf!(
+            "名前 `{name}` は使えません（先頭は文字か _ か \\、ほかは文字・数字・_・.・\\ で、セルの番地と同じものは使えません）",
+            "The name `{name}` cannot be used (it starts with a letter, _ or \\, the rest are letters, digits, _, . and \\, and it cannot be a cell address)"
+        ));
+    }
+    let body = new.refers.trim();
+    let body = body.strip_prefix('=').unwrap_or(body).trim();
+    if body.is_empty() || gridcraft_formula::parse(body).is_err() {
+        return Err(ras_i18n::trf!(
+            "参照範囲 `={body}` が正しくありません",
+            "The reference `={body}` is invalid"
+        ));
+    }
+    Ok(gridcraft_xlsx_formulas::fmla::text_to_file(body))
 }
 
 /// The file with the names changed as `change` says.
@@ -184,21 +205,7 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
         }
         NameChange::Define { old, new } => {
             let name = new.name.trim();
-            if !name_ok(name) {
-                return Err(ras_i18n::trf!(
-                    "名前 `{name}` は使えません（先頭は文字か _ か \\、ほかは文字・数字・_・.・\\ で、セルの番地と同じものは使えません）",
-                    "The name `{name}` cannot be used (it starts with a letter, _ or \\, the rest are letters, digits, _, . and \\, and it cannot be a cell address)"
-                ));
-            }
-            let body = new.refers.trim();
-            let body = body.strip_prefix('=').unwrap_or(body).trim();
-            if body.is_empty() || gridcraft_formula::parse(body).is_err() {
-                return Err(ras_i18n::trf!(
-                    "参照範囲 `={body}` が正しくありません",
-                    "The reference `={body}` is invalid"
-                ));
-            }
-            let text = gridcraft_xlsx_formulas::fmla::text_to_file(body);
+            let text = checked(new)?;
             let was = match old {
                 Some((n, s)) => Some(find(n, index(s)?).ok_or_else(|| {
                     ras_i18n::trf!("名前 `{n}` がありません", "There is no name `{n}`")

@@ -1196,13 +1196,17 @@ impl Book {
             .filter_map(|n| n.scope)
             .collect();
         let host = scope.and_then(|s| self.sheet_name(s)).map(str::to_string);
-        let mut names = self.defined();
-        for n in &mut names {
-            if n.scope == scope && same(&n.name, old) {
-                n.name = new.to_string();
+        // (Renamed where it is: it keeps its comment and the rest.)
+        let sheets = self.file.sheet_count();
+        for d in self.file.defined_names_mut() {
+            let at = d
+                .has_local_sheet_id()
+                .then(|| d.local_sheet_id() as usize)
+                .filter(|s| *s < sheets);
+            if at == scope && same(d.name(), old) {
+                d.set_name(new);
             }
         }
-        self.set_defined(names);
         self.rewrite_formulas_in(|at, e| {
             let bare = match scope {
                 Some(s) => at == Some(s),
@@ -1323,6 +1327,73 @@ impl Book {
         self.set_defined(names);
         self.names = Names::default();
         self.rebuild_all();
+    }
+
+    /// Where the name `name` of the sheet `scope` (None: of the workbook) is among the names of
+    /// the file, Excel's own included (case ignored).
+    pub(crate) fn name_index(&self, name: &str, scope: Option<usize>) -> Option<usize> {
+        let name = name.to_lowercase();
+        self.file.defined_names().iter().position(|d| {
+            d.has_local_sheet_id().then(|| d.local_sheet_id() as usize) == scope
+                && d.name().to_lowercase() == name
+        })
+    }
+
+    /// The sheet of the `i`-th name of the file (None: of the workbook).
+    pub(crate) fn name_scope(&self, i: usize) -> Option<usize> {
+        let d = self.file.defined_names().get(i)?;
+        d.has_local_sheet_id().then(|| d.local_sheet_id() as usize)
+    }
+
+    /// The `i`-th name of the file (`at`; None: a new one, of the sheet `scope`) made `name`,
+    /// referring to `text` (as the file writes it, without `=`), with the comment `comment`
+    /// ("" for none): what it has besides (hidden, a function...) stays.
+    pub(crate) fn put_name(
+        &mut self,
+        at: Option<usize>,
+        name: &str,
+        scope: Option<usize>,
+        text: &str,
+        comment: &str,
+    ) {
+        let names = self.file.defined_names_mut();
+        let d = match at.filter(|i| *i < names.len()) {
+            Some(i) => &mut names[i],
+            None => {
+                let mut d = umya_spreadsheet::DefinedName::default();
+                if let Some(s) = scope {
+                    d.set_local_sheet_id(s as u32);
+                }
+                names.push(d);
+                names.last_mut().expect("pushed")
+            }
+        };
+        d.set_name(name);
+        d.set_text(text);
+        d.set_comment((!comment.is_empty()).then_some(comment));
+        self.names = Names::default();
+        self.rebuild_all();
+    }
+
+    /// The `i`-th name of the file taken out.
+    pub(crate) fn remove_name_at(&mut self, i: usize) {
+        let names = self.file.defined_names_mut();
+        if i < names.len() {
+            names.remove(i);
+        }
+        self.names = Names::default();
+        self.rebuild_all();
+    }
+
+    /// The names of the tables of the workbook (`name` and `displayName`, lowercase).
+    pub(crate) fn all_table_names(&self) -> HashSet<String> {
+        self.file
+            .sheet_collection()
+            .iter()
+            .flat_map(|ws| ws.tables())
+            .flat_map(|t| [t.name().to_lowercase(), t.display_name().to_lowercase()])
+            .filter(|n| !n.is_empty())
+            .collect()
     }
 
     /// The range a reference or a name refers to, as `Range("...")` reads it on sheet `si`:

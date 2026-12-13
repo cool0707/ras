@@ -267,6 +267,38 @@ impl Book {
         Ok(())
     }
 
+    /// Gives the cells of `on` the rule `rule` (None: none), in place of the rules they had, as
+    /// an edit of the file (`ras book edit`'s `validation`) gives it.
+    pub(crate) fn set_validation(
+        &mut self,
+        si: usize,
+        on: &[RangeRef],
+        rule: Option<&Validation>,
+    ) -> Result<()> {
+        if let Some(rule) = rule {
+            rule.check()?;
+        }
+        for r in on {
+            self.delete_validation(si, *r)?;
+        }
+        let Some(rule) = rule.filter(|_| !on.is_empty()) else {
+            return Ok(());
+        };
+        let v = umya_rule(rule, on);
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        match ws.data_validations_mut() {
+            Some(d) => {
+                d.add_data_validation_list(v);
+            }
+            None => {
+                let mut d = DataValidations::default();
+                d.add_data_validation_list(v);
+                ws.set_data_validations(d);
+            }
+        }
+        Ok(())
+    }
+
     /// Gives the cells of `r` the rule `rule` (`Validation.Add`), in place of the rules they
     /// had: the JSON of an edit of the file ([`Validation::of_json`]), checked as it is.
     pub fn add_validation(&mut self, si: usize, r: RangeRef, rule: &Json) -> Result<()> {

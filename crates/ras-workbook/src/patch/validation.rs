@@ -88,7 +88,7 @@ impl Validation {
     }
 
     /// What is wrong with the rule.
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         let one_of = |what: &str, v: &str, list: &[&str]| {
             if v.is_empty() || list.contains(&v) {
                 Ok(())
