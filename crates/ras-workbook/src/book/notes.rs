@@ -41,31 +41,6 @@ fn shown(c: &Comment) -> bool {
         .any(|p| p.trim().eq_ignore_ascii_case("visibility:visible"))
 }
 
-/// The text of a note as Excel writes a new one: one run in the note font (MS P ゴシック 9pt
-/// in a Japanese workbook, Tahoma 9pt in another), of the note's color. (Its name without a
-/// scheme: `Font::set_name` would give it `scheme="none"`.)
-fn note_rich_text(text: &str, japanese: bool) -> umya_spreadsheet::RichText {
-    let mut font = umya_spreadsheet::Font::default();
-    font.set_size(9.0);
-    let mut color = umya_spreadsheet::Color::default();
-    color.set_indexed(81);
-    font.set_color(color);
-    if japanese {
-        font.font_name_mut().set_val("MS P ゴシック");
-        font.set_family(3);
-        font.set_charset(128);
-    } else {
-        font.font_name_mut().set_val("Tahoma");
-        font.set_family(2);
-    }
-    let mut run = umya_spreadsheet::TextElement::default();
-    run.set_text(text);
-    run.set_run_properties(font);
-    let mut rich = umya_spreadsheet::RichText::default();
-    rich.add_rich_text_elements(run);
-    rich
-}
-
 fn sheet_mut(book: &mut Book, si: usize) -> Result<&mut Worksheet> {
     book.check_sheet(si)?;
     book.file
@@ -106,30 +81,15 @@ impl Book {
         text: Option<&str>,
         author: &str,
     ) -> Result<bool> {
+        let (font, japanese) = (self.metrics(), self.japanese_notes());
         let ws = sheet_mut(self, si)?;
-        let list = ws.comments_mut();
-        let found = list.iter().position(|c| note_at(c) == at);
-        match (text, found) {
-            (None, None) => Ok(false),
-            (None, Some(i)) => {
-                list.remove(i);
-                Ok(true)
-            }
-            (Some(t), Some(i)) => {
-                let c = &mut list[i];
-                c.text_mut().remove_rich_text();
-                c.set_text_string(t);
-                Ok(true)
-            }
-            (Some(t), None) => {
-                let mut c = Comment::default();
-                c.new_comment((at.col + 1, at.row + 1));
-                c.set_author(author);
-                c.set_text_string(t);
-                list.push(c);
-                Ok(false)
-            }
-        }
+        Ok(ws.put_note((at.col + 1, at.row + 1), text, author, font, japanese))
+    }
+
+    /// Whether the notes are in the note font of Japanese Excel (ＭＳ Ｐゴシック 9pt; else Tahoma
+    /// 9pt): the default font is not of ASCII.
+    fn japanese_notes(&self) -> bool {
+        !self.default_font().0.is_ascii()
     }
 
     /// The note of the cell `at` of sheet `si` as an edit of the file (`ras book edit`'s
@@ -156,8 +116,7 @@ impl Book {
         author: &str,
         threaded: bool,
     ) -> Result<()> {
-        let font = self.metrics();
-        let japanese = !self.default_font().0.is_ascii();
+        let (font, japanese) = (self.metrics(), self.japanese_notes());
         let ws = sheet_mut(self, si)?;
         let a1 = at.a1();
         if !threaded
@@ -170,50 +129,7 @@ impl Book {
                 "{a1} has a threaded comment (edited with comment; it cannot take a note)"
             ));
         }
-        let found = ws.comments().iter().position(|c| note_at(c) == at);
-        let Some(text) = text else {
-            if let Some(i) = found {
-                ws.comments_mut().remove(i);
-            }
-            return Ok(());
-        };
-        let rich = note_rich_text(&text.replace("\r\n", "\n"), japanese);
-        if let Some(i) = found {
-            ws.comments_mut()[i].text_mut().set_rich_text(rich);
-            return Ok(());
-        }
-        let sizes = umya_spreadsheet::drawingml::sizes::Sizes::of(ws, font);
-        let mut c = Comment::default();
-        c.new_comment((at.col + 1, at.row + 1));
-        c.set_author(author);
-        c.text_mut().set_rich_text(rich);
-        // 128 × 79 pixels, 15 pixels into the next column and into the row above (2 into the
-        // first row), anchored to the cells under it.
-        let left = sizes.x(at.col + 1) + 15.0;
-        let top = if at.row == 0 {
-            2.0
-        } else {
-            sizes.y(at.row - 1) + 15.0
-        };
-        let (c1, dx1, r1, dy1) = sizes.marker(left, top);
-        let (c2, dx2, r2, dy2) = sizes.marker(left + 128.0, top + 79.0);
-        let shape = c.shape_mut();
-        shape.set_style(format!(
-            "position:absolute;margin-left:{}pt;margin-top:{}pt;width:96pt;height:59.25pt;z-index:1;visibility:hidden",
-            left * 0.75,
-            top * 0.75
-        ));
-        shape.set_stroke_color("none [81]");
-        let anchor = shape.client_data_mut().anchor_mut();
-        anchor.set_left_column(c1);
-        anchor.set_left_offset(dx1.round() as u32);
-        anchor.set_top_row(r1);
-        anchor.set_top_offset(dy1.round() as u32);
-        anchor.set_right_column(c2);
-        anchor.set_right_offset(dx2.round() as u32);
-        anchor.set_bottom_row(r2);
-        anchor.set_bottom_offset(dy2.round() as u32);
-        ws.comments_mut().push(c);
+        ws.put_note((at.col + 1, at.row + 1), text, author, font, japanese);
         Ok(())
     }
 
