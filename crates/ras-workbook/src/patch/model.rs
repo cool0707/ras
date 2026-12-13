@@ -49,6 +49,7 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::TableResize { .. }
                         | Op::AdvancedFilter { .. }
                         | Op::ShowAll { .. }
+                        | Op::Comment { .. }
                 )
         }
     }
@@ -273,6 +274,16 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             } => {
                 let si = sheet_index(book, sheet)?;
                 book.set_outline_summary(si, *below, *right)?;
+            }
+            Op::Comment {
+                sheet,
+                at,
+                change,
+                author,
+                date,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.edit_thread(si, *at, change, author.as_deref(), date.as_deref())?;
             }
             Op::ShowAll { sheet } => {
                 let si = sheet_index(book, sheet)?;

@@ -547,3 +547,85 @@ fn hyperlink_style_of(book: &[u8]) {
     }
     assert_ne!(style(&by_model, "A2"), 0);
 }
+
+#[test]
+fn threaded_comments_made_on_the_model_are_those_made_on_the_file() {
+    const AT: &str = r#""author":"田中","date":"2026-12-06T01:02:03.00""#;
+    let cases = [
+        format!(r#"{{"op":"comment","range":"H2","text":"first",{AT}}}"#),
+        format!(
+            r#"[{{"op":"comment","range":"H2","text":"first",{AT}}},{{"op":"comment","range":"H2","reply":"二つ目","author":"鈴木","date":"2026-12-07T00:00:00.00"}},{{"op":"comment","range":"H2","reply":"三つ目",{AT}}}]"#
+        ),
+        format!(
+            r#"[{{"op":"comment","range":"H2","text":"first",{AT}}},{{"op":"comment","range":"H2","reply":"r",{AT}}},{{"op":"comment","range":"H2","replyIndex":1,"text":"r2"}},{{"op":"comment","range":"H2","text":"changed"}},{{"op":"comment","range":"H2","resolved":true}}]"#
+        ),
+        format!(
+            r#"[{{"op":"comment","range":"H2","text":"first",{AT}}},{{"op":"comment","range":"H2","reply":"r",{AT}}},{{"op":"comment","range":"H2","off":true,"replyIndex":1}}]"#
+        ),
+        format!(
+            r#"[{{"op":"comment","range":"H2","text":"first",{AT}}},{{"op":"comment","sheet":"Summary","range":"C3","text":"other",{AT}}},{{"op":"comment","range":"H2","off":true}}]"#
+        ),
+    ];
+    // (The ids are new each time: what refers to them is left out.)
+    fn without_ids(v: &mut Json) {
+        match v {
+            Json::Object(o) => {
+                o.remove("id");
+                o.values_mut().for_each(without_ids);
+            }
+            Json::Array(a) => a.iter_mut().for_each(without_ids),
+            _ => {}
+        }
+    }
+    let state = |b: &Book| -> Vec<(Json, Vec<String>)> {
+        (0..b.sheet_count())
+            .map(|si| {
+                let mut t = b.threads(si).unwrap();
+                without_ids(&mut t);
+                let n = notes(b, si)
+                    .into_iter()
+                    .map(|n| {
+                        n.split_whitespace()
+                            .map(|w| if w.starts_with("tc=") { "tc" } else { w })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect();
+                (t, n)
+            })
+            .collect()
+    };
+    for case in &cases {
+        let ops = ops(case);
+        assert!(ops.iter().all(on_model), "{case}");
+        let by_file = Book::open_bytes(&apply(BOOK, &ops).unwrap()).unwrap();
+        let by_model = Book::open_bytes(&apply_on_model(BOOK, &ops).unwrap()).unwrap();
+        assert_eq!(state(&by_file), state(&by_model), "{case}");
+        let persons = |b: &Book| -> Vec<(String, String, String)> {
+            b.workbook()
+                .persons()
+                .iter()
+                .map(|p| {
+                    (
+                        p.display_name.clone(),
+                        p.user_id.clone(),
+                        p.provider_id.clone(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(persons(&by_file), persons(&by_model), "{case}");
+    }
+    // Refused alike: a comment where there is a note, a reply where there is no comment.
+    for case in [
+        r#"[{"op":"note","at":"H2","text":"x"},{"op":"comment","range":"H2","text":"a"}]"#,
+        r#"{"op":"comment","range":"H3","reply":"a"}"#,
+    ] {
+        let ops = ops(case);
+        assert_eq!(
+            apply(BOOK, &ops).unwrap_err(),
+            apply_on_model(BOOK, &ops).unwrap_err(),
+            "{case}"
+        );
+    }
+}

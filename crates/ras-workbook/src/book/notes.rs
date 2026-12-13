@@ -144,13 +144,27 @@ impl Book {
         text: Option<&str>,
         author: &str,
     ) -> Result<()> {
+        self.put_note(si, at, text, author, false)
+    }
+
+    /// [`Book::edit_note`]; `threaded`: the note kept beside the threaded comment of the cell.
+    pub(crate) fn put_note(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        text: Option<&str>,
+        author: &str,
+        threaded: bool,
+    ) -> Result<()> {
         let font = self.metrics();
         let japanese = !self.default_font().0.is_ascii();
         let ws = sheet_mut(self, si)?;
         let a1 = at.a1();
-        if ws.threaded_comments().iter().any(|t| {
-            t.coordinate().col_num() == at.col + 1 && t.coordinate().row_num() == at.row + 1
-        }) {
+        if !threaded
+            && ws.threaded_comments().iter().any(|t| {
+                t.coordinate().col_num() == at.col + 1 && t.coordinate().row_num() == at.row + 1
+            })
+        {
             return Err(ras_i18n::trf!(
                 "{a1} にはスレッド形式のコメントがあります（comment で編集します。メモは付けられません）",
                 "{a1} has a threaded comment (edited with comment; it cannot take a note)"
