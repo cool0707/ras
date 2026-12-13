@@ -710,3 +710,90 @@ fn macros_assigned_on_the_model_are_those_assigned_on_the_file() {
         apply_on_model(BOOK, &none).unwrap_err()
     );
 }
+
+#[test]
+fn conditional_formats_made_on_the_model_are_those_made_on_the_file() {
+    let cases: &[&str] = &[
+        r##"{"op":"conditional","range":"D2:D5","type":"cellIs","operator":"lessThan","values":["1000"],"format":{"numberFormat":"#,##0.0","bold":false,"underline":"double","strike":true,"fill":"#FFFF00","pattern":"lightGrid","patternColor":"#FF0000","borders":{"left":{"style":"dashed","color":"#0000FF"},"bottom":"thin"}}}"##,
+        r##"{"op":"conditional","range":"D2:D5","type":"cellIs","operator":"lessThan","values":["1000"],"format":{"color":"#9C0006","fill":"#FFC7CE"}}"##,
+        r##"{"op":"conditional","range":"A2:A7 C2","type":"containsText","text":"a\"b","format":{"bold":true,"border":"FF0000"}}"##,
+        r##"{"op":"conditional","range":"B2:B7","type":"top10","rank":3,"bottom":true,"format":{"fill":"#C6EFCE"}}"##,
+        r##"{"op":"conditional","range":"B2:B7","type":"aboveAverage","below":true,"stdDev":1,"format":{"fill":"#C6EFCE"}}"##,
+        r##"{"op":"conditional","range":"B2","type":"timePeriod","period":"today","format":{"fill":"#C6EFCE"}}"##,
+        r##"{"op":"conditional","range":"A2:A7","type":"cellIs","operator":"between","values":["a","=$B$1"],"format":{"italic":true}}"##,
+        r##"{"op":"conditional","range":"A1","type":"duplicateValues","format":{"fill":"#FFC7CE"}}"##,
+        r##"{"op":"conditional","range":"A1","type":"expression","values":["=$A1>0"],"format":{"bold":true}}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"dataBar","colors":["#638EC6"]}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"colorScale","colors":["F8696B","FFEB84","63BE7B"]}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"4Rating"}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"3Stars"}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"dataBar","colors":["#638EC6"],"barOnly":true,"thresholds":[{"type":"num","value":0},{"type":"percentile","value":"90"}]}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"colorScale","colors":["F8696B","FFEB84","63BE7B"],"thresholds":[{"type":"formula","value":"=$B$1*2"},{"type":"num","value":"=$C$1"},{"type":"max"}]}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"3Arrows","thresholds":[{"type":"percent","value":0},{"type":"num","value":100},{"type":"num","value":300,"gte":false}]}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"dataBar","colors":["#638EC6"],"barBorder":"#000000"}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"dataBar","colors":["#638EC6"],"direction":"rightToLeft","negativeFillSame":true,"negativeBorder":"#0000FF","axis":"middle","axisColor":"#808080"}"##,
+        r##"{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"5Boxes","reverse":true,"iconOnly":true}"##,
+        r##"[{"op":"conditional","range":"B2:B5","type":"colorScale","colors":["#F8696B","#63BE7B"]},{"op":"conditional","range":"B2:B5","type":"dataBar","colors":["#D6007B"],"solid":true},{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"3TrafficLights2"}]"##,
+        r#"{"op":"conditional","range":"D3","clear":true}"#,
+        r#"{"op":"conditional","range":"C1:E9","clear":true}"#,
+        r#"{"op":"conditional","clear":true}"#,
+        r#"{"op":"conditionalRules","rules":[{"id":"m0","range":"D2:D9","stop":true}]}"#,
+        r##"{"op":"conditionalRules","rules":[{"id":"m0"},{"type":"dataBar","colors":["#638EC6"],"range":"B2:B5"},{"type":"iconSet","icons":"3Stars","range":"C2:C5"}]}"##,
+        r#"{"op":"conditionalRules","rules":[]}"#,
+    ];
+    let x14_cases: &[&str] = &[
+        r##"{"op":"conditional","range":"D2:D5","type":"dataBar","colors":["#63C384"],"solid":true}"##,
+        r##"{"op":"conditional","range":"B3:C3","clear":true}"##,
+        r##"{"op":"conditional","range":"B2:B5","clear":true}"##,
+        r#"{"op":"conditionalRules","rules":[{"id":"m0"},{"id":"m1"},{"id":"x1","type":"iconSet","icons":"5Boxes","reverse":true}]}"#,
+        r#"{"op":"conditionalRules","rules":[{"id":"x1"},{"id":"m1","range":"B2:B9"}]}"#,
+        r#"{"op":"conditionalRules","rules":[{"id":"x1","stop":true},{"id":"m1","stop":true},{"id":"m0","type":"cellIs","operator":"equal","values":["=$B$1"],"format":{"bold":true}}]}"#,
+        r#"{"op":"conditionalRules","rules":[{"id":"m0"}]}"#,
+        r##"{"op":"conditionalRules","rules":[{"type":"iconSet","icons":"3Stars","range":"C2:C5"},{"id":"m0"},{"type":"dataBar","colors":["#FF555A"],"solid":true,"range":"B2:B5"}]}"##,
+    ];
+    let state = |out: &[u8]| {
+        let theme = Book::open_bytes(out).unwrap().theme().clone();
+        let mut rules: Vec<_> = crate::patch::conditional_rules(out, &theme)
+            .unwrap()
+            .into_iter()
+            .collect();
+        rules.sort_by(|a, b| a.0.cmp(&b.0));
+        rules
+    };
+    let x14 = super::x14_rules_book();
+    for (book, case) in cases
+        .iter()
+        .map(|c| (BOOK, *c))
+        .chain(x14_cases.iter().map(|c| (x14.as_slice(), *c)))
+    {
+        // (After the rules the case makes, one more on them: the priorities, the ids.)
+        let inner = case
+            .strip_prefix('[')
+            .and_then(|c| c.strip_suffix(']'))
+            .unwrap_or(case);
+        for case in [
+            case.to_string(),
+            format!(
+                r#"[{inner},{{"op":"conditional","range":"E2","type":"cellIs","operator":"equal","values":["1"],"format":{{"bold":true}}}}]"#
+            ),
+        ] {
+            let ops = self::ops(&case);
+            assert!(ops.iter().all(on_model), "{case}");
+            let by_file = apply(book, &ops).unwrap();
+            let by_model = apply_on_model(book, &ops).unwrap();
+            assert_eq!(state(&by_file), state(&by_model), "{case}");
+        }
+    }
+    for wrong in [
+        r#"{"op":"conditionalRules","rules":[{"id":"m7"}]}"#,
+        r#"{"op":"conditionalRules","rules":[{"id":"m0"},{"id":"m0"}]}"#,
+        r##"{"op":"conditionalRules","rules":[{"type":"dataBar","colors":["#638EC6"]}]}"##,
+    ] {
+        let ops = self::ops(wrong);
+        assert_eq!(
+            apply(BOOK, &ops).unwrap_err(),
+            apply_on_model(BOOK, &ops).unwrap_err(),
+            "{wrong}"
+        );
+    }
+}

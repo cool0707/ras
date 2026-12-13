@@ -52,6 +52,8 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::Comment { .. }
                         | Op::ExternalLink { .. }
                         | Op::Macro { .. }
+                        | Op::Conditional { .. }
+                        | Op::ConditionalRules { .. }
                 )
         }
     }
@@ -304,6 +306,18 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
                         }
                     )
                 })?;
+            }
+            Op::Conditional {
+                sheet,
+                ranges,
+                rule,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.put_conditional(si, ranges, rule.as_ref())?;
+            }
+            Op::ConditionalRules { sheet, rules } => {
+                let si = sheet_index(book, sheet)?;
+                book.manage_conditions(si, rules)?;
             }
             Op::ExternalLink {
                 action,

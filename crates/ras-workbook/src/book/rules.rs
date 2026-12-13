@@ -579,5 +579,6 @@ impl Book {
     }
 }
 
+mod conditions;
 #[cfg(test)]
 mod tests;

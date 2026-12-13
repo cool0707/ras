@@ -4189,8 +4189,9 @@ fn conditional_rules_listed_and_managed() {
     );
 }
 
-#[test]
-fn conditional_rules_of_excel_2010_managed() {
+/// The workbook of the tests with rules of Excel 2010: a data bar of the sheet with its half in
+/// the extLst, and an icon set of the extLst alone.
+pub(super) fn x14_rules_book() -> Vec<u8> {
     // A data bar of the sheet with its half in the extLst, and an icon set of the extLst alone.
     let x14 = r#"<conditionalFormatting sqref="B2:B5"><cfRule type="dataBar" priority="2"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar><extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:id>{00000000-0000-0000-0000-000000000001}</x14:id></ext></extLst></cfRule></conditionalFormatting>"#;
     let ext = r#"<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="dataBar" id="{00000000-0000-0000-0000-000000000001}"><x14:dataBar minLength="0" maxLength="100"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/></x14:dataBar></x14:cfRule><xm:sqref>B2:B5</xm:sqref></x14:conditionalFormatting><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="iconSet" priority="3" id="{00000000-0000-0000-0000-000000000002}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule><xm:sqref>C2:C5</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#;
@@ -4209,7 +4210,12 @@ fn conditional_rules_of_excel_2010_managed() {
             .unwrap();
         zip.write_all(data).unwrap();
     }
-    let book = zip.finish().unwrap().into_inner();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn conditional_rules_of_excel_2010_managed() {
+    let book = x14_rules_book();
     let rules = &view(&book)["sheets"][0]["condRules"];
     let ids: Vec<&str> = rules
         .as_array()

@@ -108,7 +108,7 @@ pub struct Threshold {
 }
 
 impl Threshold {
-    fn new(kind: &str, value: &str) -> Threshold {
+    pub(crate) fn new(kind: &str, value: &str) -> Threshold {
         Threshold {
             kind: kind.into(),
             value: value.into(),
@@ -151,7 +151,7 @@ impl Threshold {
 
     /// The kind as the sheet's half of a rule writes it: a bar's `auto` as `min` / `max`
     /// (`least`).
-    fn main_kind(&self, least: bool) -> &str {
+    pub(crate) fn main_kind(&self, least: bool) -> &str {
         match self.kind.as_str() {
             "auto" if least => "min",
             "auto" => "max",
@@ -160,7 +160,7 @@ impl Threshold {
     }
 
     /// The kind as Excel 2010's half writes it: `auto` as `autoMin` / `autoMax`.
-    fn x14_kind(&self, least: bool) -> &str {
+    pub(crate) fn x14_kind(&self, least: bool) -> &str {
         match self.kind.as_str() {
             "auto" if least => "autoMin",
             "auto" => "autoMax",
@@ -273,22 +273,22 @@ pub const COND_SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
 
 impl CondRule {
     /// Whether the rule gives a format (a `dxf`) rather than drawing bars, colors or icons.
-    fn formats(&self) -> bool {
+    pub(crate) fn formats(&self) -> bool {
         !matches!(self.kind.as_str(), "dataBar" | "colorScale" | "iconSet")
     }
 
     /// Whether it is written in the sheet's `extLst` alone (an icon set of Excel 2010).
-    fn x14_only(&self) -> bool {
+    pub(crate) fn x14_only(&self) -> bool {
         self.kind == "iconSet" && X14_ICONS.contains(&self.icons.as_str())
     }
 
     /// Whether it has its half in the sheet's `extLst` (a data bar, as Excel 2010 writes it).
-    fn x14_half(&self) -> bool {
+    pub(crate) fn x14_half(&self) -> bool {
         self.kind == "dataBar"
     }
 
     /// A bar's values: those given, or "自動" for both.
-    fn bar_points(&self) -> Vec<Threshold> {
+    pub(crate) fn bar_points(&self) -> Vec<Threshold> {
         match self.thresholds.as_slice() {
             [] => vec![Threshold::new("auto", ""), Threshold::new("auto", "")],
             t => t.to_vec(),
@@ -449,7 +449,7 @@ impl CondRule {
 
 /// A value typed into Excel's dialog as a formula of the file: `=B1` → `B1`, a number as it
 /// is, a text in quotes.
-fn operand(value: &str) -> String {
+pub(crate) fn operand(value: &str) -> String {
     let v = value.trim();
     if let Some(f) = v.strip_prefix('=') {
         return f.trim().to_string();
@@ -461,7 +461,7 @@ fn operand(value: &str) -> String {
 }
 
 /// The formula Excel writes for a rule of text, blanks, errors or dates, of the first cell `a`.
-fn formula_of(rule: &CondRule, a: &str) -> Option<String> {
+pub(crate) fn formula_of(rule: &CondRule, a: &str) -> Option<String> {
     let t = format!("\"{}\"", rule.text.replace('"', "\"\""));
     Some(match rule.kind.as_str() {
         "containsText" => format!("NOT(ISERROR(SEARCH({t},{a})))"),
@@ -1695,20 +1695,14 @@ fn with_attr(tag: &str, name: &str, value: &str) -> String {
     edits.apply(tag)
 }
 
-/// The file with the conditional formats of the sheet `sheet` as `rules` lists them, the first
-/// first in priority: those of the sheet it does not list are deleted.
-pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec<u8>> {
-    let mut s = Sheet::open(bytes, sheet)?;
-    let sdoc = s.doc.clone();
-    let root = tree(&sdoc, &s.part)?;
-    let p = scan::prefix(root.name).to_string();
-    let found = find(&sdoc, &root)?;
-    let listed = found.listed();
+/// What is wrong with the rules as the dialog leaves them (`listed`: the ids of the sheet's
+/// rules, as [`rules_of`] lists them).
+pub(crate) fn check_managed(listed: &[String], rules: &[Managed]) -> Result<()> {
     let mut seen = HashSet::new();
     for m in rules {
         match &m.id {
             Some(id) => {
-                if !listed.iter().any(|f| &f.id == id) {
+                if !listed.iter().any(|f| f == id) {
                     return Err(ras_i18n::trf!(
                         "条件付き書式のルール `{id}` はありません",
                         "There is no conditional format rule `{id}`"
@@ -1748,6 +1742,22 @@ pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec
             .into());
         }
     }
+    Ok(())
+}
+
+/// The file with the conditional formats of the sheet `sheet` as `rules` lists them, the first
+/// first in priority: those of the sheet it does not list are deleted.
+pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec<u8>> {
+    let mut s = Sheet::open(bytes, sheet)?;
+    let sdoc = s.doc.clone();
+    let root = tree(&sdoc, &s.part)?;
+    let p = scan::prefix(root.name).to_string();
+    let found = find(&sdoc, &root)?;
+    let listed = found.listed();
+    check_managed(
+        &listed.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+        rules,
+    )?;
     let mut styles: Option<String> = None;
     let mut main = String::new();
     // The halves in the extLst kept: (the rule, its priority or None, its ranges); those of the
