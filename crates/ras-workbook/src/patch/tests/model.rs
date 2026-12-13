@@ -629,3 +629,46 @@ fn threaded_comments_made_on_the_model_are_those_made_on_the_file() {
         );
     }
 }
+
+#[test]
+fn external_links_edited_on_the_model_are_those_edited_on_the_file() {
+    let (dir, bytes) = super::links_book("model");
+    for case in [
+        r#"{"op":"externalLink","action":"break","link":"src.xlsx"}"#,
+        r#"[{"op":"externalLink","action":"break","link":"src.xlsx"},{"op":"externalLink","action":"break","link":"src2.xlsx"}]"#,
+        r#"{"op":"externalLink","action":"change","link":"src.xlsx","to":"src2.xlsx"}"#,
+        r#"{"op":"externalLink","action":"update","link":"src.xlsx"}"#,
+    ] {
+        let ops = super::link_ops(case, &dir);
+        assert!(ops.iter().all(on_model), "{case}");
+        let by_file = apply(&bytes, &ops).unwrap();
+        let by_model = apply_on_model(&bytes, &ops).unwrap();
+        let state = |out: &[u8]| {
+            let b = Book::open_bytes(out).unwrap();
+            let names: Vec<String> = b
+                .workbook()
+                .defined_names()
+                .iter()
+                .map(|d| format!("{} {}", d.name(), d.text()))
+                .collect();
+            (
+                super::cells(out, "Sheet1", "A1:A6", Read::Formula),
+                super::cells(out, "Sheet1", "A1:A6", Read::Value2),
+                names,
+                crate::external::link_parts(out).len(),
+                b.link_sources(),
+                format!("{:?}", b.workbook().external_links()),
+            )
+        };
+        assert_eq!(state(&by_file), state(&by_model), "{case}");
+    }
+    let err = super::link_ops(
+        r#"{"op":"externalLink","action":"update","link":"nope.xlsx"}"#,
+        &dir,
+    );
+    assert_eq!(
+        apply(&bytes, &err).unwrap_err(),
+        apply_on_model(&bytes, &err).unwrap_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

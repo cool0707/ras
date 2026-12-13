@@ -8,8 +8,8 @@ use gridcraft_core::{CellRef, RangeRef};
 use super::names::{self, NameChange};
 use super::tabs::Protect;
 use super::{
-    BookProtect, BreakChange, MAX_COLS, Op, OutlineChange, Result, ViewMode, colour, run,
-    sheet_index,
+    BookProtect, BreakChange, LinkAction, MAX_COLS, Op, OutlineChange, Result, ViewMode, colour,
+    run, sheet_index,
 };
 use crate::book::{Book, FILTER_DATABASE, Val};
 
@@ -50,6 +50,7 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::AdvancedFilter { .. }
                         | Op::ShowAll { .. }
                         | Op::Comment { .. }
+                        | Op::ExternalLink { .. }
                 )
         }
     }
@@ -274,6 +275,21 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             } => {
                 let si = sheet_index(book, sheet)?;
                 book.set_outline_summary(si, *below, *right)?;
+            }
+            Op::ExternalLink {
+                action,
+                link,
+                to,
+                folder,
+            } => {
+                if let Some(dir) = folder {
+                    book.set_folder(dir);
+                }
+                match action {
+                    LinkAction::Break => book.break_link(link)?,
+                    LinkAction::Change => book.change_link(link, to)?,
+                    LinkAction::Update => book.update_link(Some(link))?,
+                }
             }
             Op::Comment {
                 sheet,
