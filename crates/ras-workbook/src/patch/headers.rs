@@ -3,9 +3,9 @@
 //! are shapes of a VML drawing of the sheet's (`legacyDrawingHF`), named after their section (`LH`, `CFFIRST`, as Excel 2021 names them),
 //! each with its image as a part of its own (`xl/media`).
 
+use super::Result;
 use super::insert::{Sheet, idmap, place, relative, rid_attr, tree};
 use super::scan::{self, Edits};
-use super::Result;
 use super::setup::{HeaderPicture, PictureChange};
 
 const VML_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";

@@ -68,7 +68,6 @@ pub(crate) struct LinkData {
     pub(crate) values: Vec<(usize, CellRef, Value)>,
 }
 
-
 /// The links of a workbook, and the folder of its file (where the links relative to it are).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Links {
@@ -992,7 +991,9 @@ impl Book {
 fn relative_to(folder: Option<&str>, to: &str) -> String {
     let (dir, file) = split_path(to);
     match (folder, dir) {
-        (Some(f), Some(d)) if f.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(d) => file.to_string(),
+        (Some(f), Some(d)) if f.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(d) => {
+            file.to_string()
+        }
         _ => format!("file:///{to}"),
     }
 }

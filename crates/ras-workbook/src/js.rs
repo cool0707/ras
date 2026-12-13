@@ -470,7 +470,6 @@ pub const METHODS: &[&str] = &[
     "textToColumns",
     "chartSeries",
     "chartValues",
-    "setSavedOp",
     "editObjects",
     "shapesState",
     "controlsState",
@@ -740,7 +739,6 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
         // (Edits of the file made when it is saved.)
-        "setSavedOp" => Effect::None,
         // (Made on the model's drawings: the page draws the objects of a sheet again when the
         // workbook's count of its edits is another, `Book::objects_rev`.)
         "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "readDrawings"
@@ -1046,11 +1044,6 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, a.s(0))
                 .map_err(|e| e.to_string())?;
             b.read_drawings(&data).map(|()| Json::Null)
-        }
-        "setSavedOp" => {
-            let i = sheet(b, a.u(0))?;
-            let edit = Some(a.at(2).clone()).filter(|e| !e.is_null());
-            b.set_saved_op(i, &a.s(1), edit).map(|()| Json::Null)
         }
         // The outline: lines (rows, or columns with `columns`) numbered from 1.
         "groupLines" => {

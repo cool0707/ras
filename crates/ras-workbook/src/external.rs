@@ -206,7 +206,11 @@ pub fn link_part(l: &umya_spreadsheet::ExternalLink) -> LinkPart {
                     V::Bool(b) => Value::Bool(*b),
                     V::Error(e) => Value::Error(CellError::parse(e).unwrap_or(CellError::Ref)),
                 };
-                (c.sheet, gridcraft_core::CellRef::new(c.row - 1, c.col - 1), v)
+                (
+                    c.sheet,
+                    gridcraft_core::CellRef::new(c.row - 1, c.col - 1),
+                    v,
+                )
             })
             .collect(),
         ..LinkPart::default()
@@ -214,7 +218,9 @@ pub fn link_part(l: &umya_spreadsheet::ExternalLink) -> LinkPart {
 }
 
 /// The values a link keeps (`LinkPart::values`) as the model has them.
-pub fn model_values(values: &[(usize, gridcraft_core::CellRef, gridcraft_core::Value)]) -> Vec<umya_spreadsheet::ExternalCell> {
+pub fn model_values(
+    values: &[(usize, gridcraft_core::CellRef, gridcraft_core::Value)],
+) -> Vec<umya_spreadsheet::ExternalCell> {
     use gridcraft_core::Value;
     use umya_spreadsheet::ExternalValue as V;
     values
@@ -227,7 +233,12 @@ pub fn model_values(values: &[(usize, gridcraft_core::CellRef, gridcraft_core::V
                 Value::Text(s) => V::Text(s.to_string()),
                 _ => return None,
             };
-            Some(umya_spreadsheet::ExternalCell { sheet: *sheet, col: at.col + 1, row: at.row + 1, value })
+            Some(umya_spreadsheet::ExternalCell {
+                sheet: *sheet,
+                col: at.col + 1,
+                row: at.row + 1,
+                value,
+            })
         })
         .collect()
 }

@@ -142,8 +142,8 @@ impl Book {
     /// drawing objects and the controls of the sheet `si`: `object`, `shape`, `picture`,
     /// `duplicate`, `chart`, `control`, `activeX`, in their order. Each is made on the model by
     /// its edits, as Excel makes it (and as `patch` makes it on a file); none is made when one
-    /// is refused (with why, as `patch` refuses it). The cells the controls are linked to get
-    /// their values when the workbook is saved. Returns the ids of the objects the edits added
+    /// is refused (with why, as `patch` refuses it). The cells the controls are linked to get their
+    /// states and values at once, as the controls write them. Returns the ids of the objects the edits added
     /// (`cNvPr/@id`; a control's, its shape's number).
     pub fn edit_objects(
         &mut self,
@@ -151,7 +151,6 @@ impl Book {
         edits: &serde_json::Value,
     ) -> Result<serde_json::Value> {
         self.check_sheet(si)?;
-        let uid = self.uid(si);
         let name = self
             .file
             .sheet(si)
@@ -180,7 +179,7 @@ impl Book {
                 ws.vml_controls().to_vec(),
             )
         });
-        let deferred = self.deferred.len();
+        let mut linked = Vec::new();
         let mut values = true;
         for (edit, op) in list.into_iter().zip(ops) {
             self.drawn_rev += 1;
@@ -192,7 +191,6 @@ impl Book {
                 Ok(made) => made,
                 Err(e) => {
                     // (What the edits changed before it was refused.)
-                    self.deferred.truncate(deferred);
                     if let (Some((d, c, v)), Ok(ws)) = (before, self.file.sheet_mut(si)) {
                         ws.set_worksheet_drawing(d);
                         *ws.sheet_controls_mut() = c;
@@ -201,13 +199,7 @@ impl Book {
                     return Err(e);
                 }
             };
-            // The cells the controls are linked to: written on the file.
-            for op in cells {
-                if let Op::Set { range, text, .. } = op {
-                    let cell = serde_json::json!({ "op": "set", "range": range.to_string(), "text": text });
-                    self.deferred.push((uid, cell));
-                }
-            }
+            linked.extend(cells);
             if is_added(&edit) {
                 ids.push(id.map_or(serde_json::Value::Null, |id| serde_json::json!(id)));
             }
@@ -215,64 +207,37 @@ impl Book {
             // program gives of its controls, on the objects of the file.)
             values &= values_only(&edit);
         }
+        // The cells the controls are linked to get their states and values, as when the controls
+        // are used (once every edit is made).
+        for op in linked {
+            if let Op::Set { sheet, range, text } = op {
+                self.set_linked(&sheet, range, &text)?;
+            }
+        }
         if !values {
             self.objects_changed(si);
         }
         Ok(serde_json::json!({ "ids": ids }))
     }
 
-    /// The edits made on the bytes written: those [`Book::edit_objects`] left to the file, then
-    /// those of `set_saved_op` (by their keys: those of keys starting with `chart` first, those
-    /// starting with `order` last), those of sheets that are no longer there left out.
-    pub(super) fn ops_for_file(&self) -> Result<Vec<Op>> {
-        let name_of = |uid: u64| {
-            self.sheets
-                .iter()
-                .position(|s| s.uid == uid)
-                .and_then(|si| self.sheet_name(si))
-                .map(str::to_string)
+    /// The cell `range` of the sheet `sheet` linked to a control gets `text`, as a control
+    /// writes it (typed in, as plain text; nothing when the sheet is not there).
+    fn set_linked(
+        &mut self,
+        sheet: &str,
+        range: gridcraft_core::RangeRef,
+        text: &str,
+    ) -> Result<()> {
+        let Some(si) = self.sheet_index(sheet) else {
+            return Ok(());
         };
-        let with_sheet = |edit: &serde_json::Value, name: &str| -> Vec<serde_json::Value> {
-            let list = match edit {
-                serde_json::Value::Array(a) => a.clone(),
-                e => vec![e.clone()],
-            };
-            list.into_iter()
-                .map(|mut e| {
-                    e["sheet"] = serde_json::Value::String(name.to_string());
-                    e
-                })
-                .collect()
-        };
-        let mut all = Vec::new();
-        for (uid, edit) in &self.deferred {
-            if let Some(name) = name_of(*uid) {
-                all.extend(with_sheet(edit, &name));
-            }
+        if text.is_empty() {
+            self.clear(si, range, false)?;
+        } else {
+            self.set_formulas(si, range, &[vec![super::Val::Text(text.to_string())]], true)?;
         }
-        let mut first = Vec::new();
-        let mut rest = Vec::new();
-        let mut last = Vec::new();
-        for (uid, key, edit) in &self.saved_ops {
-            let Some(name) = name_of(*uid) else {
-                continue;
-            };
-            let to = if key.starts_with("chart") {
-                &mut first
-            } else if key.starts_with("order") {
-                &mut last
-            } else {
-                &mut rest
-            };
-            to.extend(with_sheet(edit, &name));
-        }
-        all.extend(first);
-        all.extend(rest);
-        all.extend(last);
-        if all.is_empty() {
-            return Ok(Vec::new());
-        }
-        patch::parse_ops(&serde_json::Value::Array(all), None)
+        self.clear_rich(si, range);
+        Ok(())
     }
 
     /// An edit made on the model of the sheet `si` (sized `s`), as `patch` makes it on the file;
@@ -1073,7 +1038,6 @@ mod tests {
                 ]),
             )
             .unwrap();
-        assert!(later.ops_for_file().unwrap().is_empty());
         assert_eq!(later.controls_state(0)[0]["macro"], "Module1.run");
         let names: Vec<String> = later
             .shapes_state(0)
@@ -1187,11 +1151,6 @@ mod tests {
             .unwrap();
             let mut b = Book::open_bytes(&sample).unwrap();
             b.edit_objects(0, &serde_json::json!([op])).unwrap();
-            let rest = b.ops_for_file().unwrap();
-            assert!(
-                rest.iter().all(|op| matches!(op, Op::Set { .. })),
-                "{edit}: {rest:?}"
-            );
             // (The state the model gives of them is what is read from the file it writes.)
             let state = b.controls_state(0);
             let by_model = b.to_bytes().unwrap();
@@ -1351,7 +1310,6 @@ mod tests {
             .unwrap();
             let mut b = Book::open_bytes(&base).unwrap();
             b.edit_objects(0, &edits).unwrap();
-            assert!(b.ops_for_file().unwrap().is_empty(), "{edits}");
             let by_model = b.to_bytes().unwrap();
             let made = shapes(&by_model);
             // (What the model gives of them is what is read from the file it writes.)
