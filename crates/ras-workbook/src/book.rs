@@ -1272,6 +1272,35 @@ impl Book {
             .collect()
     }
 
+    /// The names as the grid lists them ("名前の管理", the name box; Excel's own, `_xlnm.` and
+    /// the like, and the hidden ones left out): `{ name, sheet (of a sheet's own), ref (without
+    /// `=`), comment }`, in the workbook's order.
+    pub fn names_listed(&self) -> Vec<serde_json::Value> {
+        let sheets = self.file.sheet_count();
+        self.file
+            .defined_names()
+            .iter()
+            .filter(|d| {
+                let n = d.name();
+                !n.starts_with("_xlnm.") && !n.starts_with("_Filter") && !d.hidden()
+            })
+            .map(|d| {
+                let refers = gridcraft_xlsx_formulas::fmla::from_file(d.text());
+                let mut j = serde_json::json!({ "name": d.name(), "ref": refers.trim_start_matches('=') });
+                if d.has_local_sheet_id()
+                    && (d.local_sheet_id() as usize) < sheets
+                    && let Some(s) = self.sheet_name(d.local_sheet_id() as usize)
+                {
+                    j["sheet"] = serde_json::json!(s);
+                }
+                if let Some(c) = d.comment().filter(|c| !c.is_empty()) {
+                    j["comment"] = serde_json::json!(ras_ovba::xml::decode_xstring(c));
+                }
+                j
+            })
+            .collect()
+    }
+
     /// `PageSetup.PrintArea` of sheet `si`: the absolute addresses of the print area without the
     /// sheet (`$A$1:$F$20`, areas joined by `,`), "" when none is set.
     pub fn print_area(&self, si: usize) -> String {
@@ -2661,6 +2690,7 @@ mod pages;
 pub use pages::{BreakMove, font_digit, set_font_digits};
 mod paste;
 mod print;
+mod project;
 pub mod rich;
 pub(crate) mod rules;
 pub mod search;

@@ -49,7 +49,7 @@ mod validation;
 #[cfg(test)]
 pub(crate) use comments::threads_of;
 pub(crate) use conditional::rules_of as conditional_rules;
-pub(crate) use conditional::{check_managed, formula_of, operand};
+pub(crate) use conditional::{COND_SIDES, check_managed, formula_of, operand};
 
 /// The media type of a picture (`image/png` when it is not known).
 pub(crate) fn picture_mime(data: &[u8]) -> &'static str {

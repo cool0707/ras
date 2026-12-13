@@ -1327,3 +1327,258 @@ impl Book {
         Ok(Json::Array(list))
     }
 }
+
+/// `#RRGGBB` of a color of a rule, as the grid draws it; None for "自動" and the system's.
+fn rgb_hash(c: Option<&Color>, css: Css) -> Option<String> {
+    hex(c, css).map(|h| format!("#{}", h.to_ascii_uppercase()))
+}
+
+/// The values (`cfvo`) of a bar, a scale or an icon set as the edits give them: `{ type,
+/// value, gte }`.
+fn thresholds_json(list: &[ConditionalFormatValueObject]) -> Json {
+    Json::Array(
+        list.iter()
+            .map(|v| {
+                let t = threshold_of(v);
+                json!({ "type": t.kind, "value": t.value, "gte": t.gte })
+            })
+            .collect(),
+    )
+}
+
+/// A rule's format as the edits give it (`color`, `fill`, `bold`, ...).
+fn format_json(d: &CondFormat) -> Json {
+    let mut f = serde_json::Map::new();
+    let hash = |c: &String| json!(format!("#{}", c.to_ascii_uppercase()));
+    for (k, v) in [("bold", d.bold), ("italic", d.italic), ("strike", d.strike)] {
+        if let Some(v) = v {
+            f.insert(k.into(), json!(v));
+        }
+    }
+    if let Some(u) = &d.underline {
+        f.insert("underline".into(), json!(u));
+    }
+    if let Some(c) = &d.color {
+        f.insert("color".into(), hash(c));
+    }
+    if let Some(n) = &d.number_format {
+        f.insert("numberFormat".into(), json!(n));
+    }
+    if let Some(p) = &d.pattern {
+        f.insert("pattern".into(), json!(p));
+        if let Some(c) = &d.pattern_color {
+            f.insert("patternColor".into(), hash(c));
+        }
+    }
+    if let Some(c) = &d.fill {
+        f.insert("fill".into(), hash(c));
+    }
+    let mut sides = serde_json::Map::new();
+    for (name, side) in crate::patch::COND_SIDES.iter().zip(&d.sides) {
+        if let Some((style, color)) = side {
+            let mut line = json!({ "style": style });
+            if let Some(c) = color {
+                line["color"] = hash(c);
+            }
+            sides.insert((*name).into(), line);
+        }
+    }
+    if !sides.is_empty() {
+        f.insert("borders".into(), Json::Object(sides));
+    }
+    Json::Object(f)
+}
+
+/// A rule as the grid's dialog lists and edits it (`id`: `m<n>` the n-th rule of the sheet,
+/// `x<n>` the n-th of Excel 2010's): its settings as a `conditional` edit gives them, `range`,
+/// `format`, `stop`, and whether the dialog can edit it (`editable`). `half`: its half of Excel
+/// 2010 (a data bar's look).
+fn describe(
+    id: &str,
+    range: &str,
+    r: &ConditionalFormattingRule,
+    half: Option<&ConditionalFormattingRule>,
+    css: Css,
+) -> Json {
+    use crate::rules::{COND_KINDS, X14_ICONS};
+    let kind = r.get_type().value_string().to_string();
+    let ext = id.starts_with('x');
+    let mut j = json!({ "id": id, "type": kind, "range": range, "stop": r.stop_if_true() });
+    let mut formulas: Vec<String> = r
+        .formula_collection()
+        .iter()
+        .map(|f| f.text().trim().to_string())
+        .collect();
+    if formulas.is_empty()
+        && let Some(f) = r.formula()
+        && !f.text().trim().is_empty()
+    {
+        formulas.push(f.text().trim().to_string());
+    }
+    match kind.as_str() {
+        "cellIs" => {
+            j["operator"] = json!(r.operator().value_string());
+            j["values"] = json!(formulas.iter().map(|f| value_of(f)).collect::<Vec<_>>());
+        }
+        "expression" => {
+            j["formula"] = json!(
+                formulas
+                    .first()
+                    .map(|f| format!("={f}"))
+                    .unwrap_or_default()
+            )
+        }
+        "containsText" | "notContainsText" | "beginsWith" | "endsWith" => {
+            j["text"] = json!(r.text())
+        }
+        "top10" => {
+            j["rank"] = json!(match r.rank() {
+                0 => 10,
+                n => n,
+            });
+            j["bottom"] = json!(r.bottom());
+            j["percent"] = json!(r.percent());
+        }
+        "aboveAverage" => {
+            j["below"] = json!(!r.above_average());
+            j["equal"] = json!(r.equal_average());
+            j["stdDev"] = json!(r.std_dev().max(0));
+        }
+        "timePeriod" => j["period"] = json!(r.time_period().value_string()),
+        "dataBar" => {
+            let bar = r.data_bar();
+            let color = bar.and_then(|b| {
+                rgb_hash(b.color_collection().first(), css).or_else(|| rgb_hash(b.fill_color(), css))
+            });
+            j["colors"] = json!(color.iter().collect::<Vec<_>>());
+            if let Some(b) = bar {
+                j["thresholds"] = thresholds_json(b.cfvo_collection());
+                j["barOnly"] = json!(!b.show_value());
+            }
+            // Its look, as its half has it (Excel 2007's: a gradient without a border, the
+            // defaults of the rest); the values too (自動 there).
+            j["solid"] = json!(false);
+            j["barBorder"] = json!(false);
+            j["direction"] = json!("context");
+            j["negativeFill"] = json!("#FF0000");
+            j["negativeFillSame"] = json!(false);
+            j["negativeBorder"] = json!("#FF0000");
+            j["negativeBorderSame"] = json!(false);
+            j["axis"] = json!("automatic");
+            j["axisColor"] = json!("#000000");
+            if let Some(b) = half.and_then(|h| h.data_bar()) {
+                j["solid"] = json!(!b.gradient());
+                if b.border() {
+                    j["barBorder"] = json!(rgb_hash(b.border_color(), css).or(color.clone()));
+                }
+                if !b.direction().is_empty() {
+                    j["direction"] = json!(b.direction());
+                }
+                j["negativeFillSame"] = json!(b.negative_bar_color_same_as_positive());
+                j["negativeBorderSame"] = json!(b.negative_bar_border_color_same_as_positive());
+                for (key, c) in [
+                    ("negativeFill", b.negative_fill_color()),
+                    ("negativeBorder", b.negative_border_color()),
+                    ("axisColor", b.axis_color()),
+                ] {
+                    if let Some(c) = rgb_hash(c, css) {
+                        j[key] = json!(c);
+                    }
+                }
+                if !b.axis_position().is_empty() {
+                    j["axis"] = json!(b.axis_position());
+                }
+                if b.cfvo_collection().len() == 2 {
+                    j["thresholds"] = thresholds_json(b.cfvo_collection());
+                }
+            }
+        }
+        "colorScale" => {
+            if let Some(cs) = r.color_scale() {
+                j["thresholds"] = thresholds_json(cs.cfvo_collection());
+                j["colors"] = json!(
+                    cs.color_collection()
+                        .iter()
+                        .map(|c| rgb_hash(Some(c), css).unwrap_or_else(|| "#FFFFFF".into()))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        "iconSet" => {
+            if let Some(is) = r.icon_set() {
+                let set = is.icon_set();
+                j["icons"] = json!(if set.is_empty() { "3TrafficLights1" } else { set });
+                j["reverse"] = json!(is.reverse());
+                j["iconOnly"] = json!(!is.show_value());
+                j["thresholds"] = thresholds_json(is.cfvo_collection());
+            }
+        }
+        _ => {}
+    }
+    // (A format of the styles' `dxfs`: Excel 2010's own, in the rule, is not listed.)
+    if !ext && let Some(st) = r.style() {
+        j["format"] = format_json(&format_of(st, css));
+    }
+    let known = COND_KINDS.contains(&kind.as_str())
+        && (kind != "iconSet"
+            || ICON_SETS
+                .iter()
+                .any(|(s, _)| j["icons"].as_str() == Some(s)));
+    // Of Excel 2010's alone: an icon set of Excel 2010 (not one of icons chosen one by one).
+    let x14_icons = kind == "iconSet"
+        && j["icons"].as_str().is_some_and(|s| X14_ICONS.contains(&s))
+        && r.icon_set()
+            .is_some_and(|is| !is.custom() && is.cf_icon_collection().is_empty());
+    j["editable"] = json!(known && (!ext || x14_icons));
+    j
+}
+
+impl Book {
+    /// The conditional formats of sheet `si` as the grid's "ルールの管理" lists them, in
+    /// priority order ([`describe`]).
+    pub fn cond_rules(&self, si: usize) -> Vec<Json> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        let theme = self.file.theme().clone();
+        let css = |c: &Color| super::view::css_color(c, &theme);
+        fn list(
+            cfs: &[umya_spreadsheet::ConditionalFormatting],
+        ) -> Vec<(&ConditionalFormattingRule, String)> {
+            cfs.iter()
+                .flat_map(|cf| {
+                    let sqref = cf.sequence_of_references().get_sqref();
+                    cf.conditional_collection()
+                        .iter()
+                        .map(move |r| (r, sqref.clone()))
+                })
+                .collect()
+        }
+        let main = list(ws.conditional_formatting_collection());
+        let ext = list(ws.conditional_formatting_2010_collection());
+        let halves = join_halves(
+            &main
+                .iter()
+                .map(|(r, _)| Some(r.ext_id()))
+                .collect::<Vec<_>>(),
+            &ext.iter().map(|(x, _)| Some(x.id())).collect::<Vec<_>>(),
+        );
+        let priority = |r: &ConditionalFormattingRule| match r.priority() {
+            0 => i64::MAX,
+            p => p as i64,
+        };
+        let mut out: Vec<(i64, Json)> = Vec::new();
+        for (i, ((r, range), half)) in main.iter().zip(&halves).enumerate() {
+            let half = half.map(|h| ext[h].0);
+            out.push((priority(r), describe(&format!("m{i}"), range, r, half, &css)));
+        }
+        let taken: std::collections::HashSet<usize> = halves.iter().flatten().copied().collect();
+        for (i, (x, range)) in ext.iter().enumerate() {
+            if !taken.contains(&i) {
+                out.push((priority(x), describe(&format!("x{i}"), range, x, None, &css)));
+            }
+        }
+        out.sort_by_key(|(p, _)| *p);
+        out.into_iter().map(|(_, j)| j).collect()
+    }
+}

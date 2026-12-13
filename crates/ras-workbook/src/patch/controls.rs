@@ -720,10 +720,10 @@ fn has(object: &str, what: &str) -> bool {
 }
 
 /// What a kind of form control is called in a message.
-fn kind_name(object: &str) -> &'static str {
+pub(crate) fn kind_name(object: &str) -> &'static str {
     match object {
         "Button" => ras_i18n::tr!("ボタン", "The button"),
-        "Checkbox" => ras_i18n::tr!("チェック ボックス", "The check box"),
+        "Checkbox" | "CheckBox" => ras_i18n::tr!("チェック ボックス", "The check box"),
         "Radio" => ras_i18n::tr!("オプション ボタン", "The option button"),
         "Label" => ras_i18n::tr!("ラベル", "The label"),
         "GBox" => ras_i18n::tr!("グループ ボックス", "The group box"),

@@ -2620,6 +2620,19 @@ fn controls_of(bytes: &[u8], sheet: usize) -> Vec<(String, u64, Json, Json)> {
         .collect()
 }
 
+/// A part with the ids of its relationships left out (`r:id="rId"`): the writer numbers them.
+fn rids(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(r#"r:id="rId"#) {
+        let (head, tail) = rest.split_at(at + r#"r:id="rId"#.len());
+        out.push_str(head);
+        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
+}
+
 #[test]
 fn form_controls_in_vml_put_moved_and_deleted() {
     // A sheet whose controls are in VML alone (XlsxWriter's button, as Excel 2007 writes them):
@@ -2651,7 +2664,7 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     let sheet = part(&out, "xl/worksheets/sheet1.xml");
     assert!(sheet.contains(r#"name="Button 1"><controlPr defaultSize="0" print="0" autoFill="0" autoPict="0" macro="[0]!say_hello"><anchor moveWithCells="1" sizeWithCells="1""#), "{sheet}");
     assert!(
-        sheet.contains(r#"<control shapeId="1027" r:id="rId6" name="チェック 3">"#),
+        rids(&sheet).contains(r#"<control shapeId="1027" r:id="rId" name="チェック 3">"#),
         "{sheet}"
     );
     let props = part(&out, "xl/ctrlProps/ctrlProp1.xml");
@@ -2707,11 +2720,11 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     let sheet2 = part(&out, SHEET2);
     assert!(
-        sheet2.contains(r#"<legacyDrawing r:id="rId3"/><controls>"#),
+        rids(&sheet2).contains(r#"<legacyDrawing r:id="rId"/><controls>"#),
         "{sheet2}"
     );
     assert!(
-        sheet2.contains(r#"<control shapeId="2049" r:id="rId2" name="ボタン 1">"#),
+        rids(&sheet2).contains(r#"<control shapeId="2049" r:id="rId" name="ボタン 1">"#),
         "{sheet2}"
     );
     assert_eq!(
@@ -2794,15 +2807,15 @@ fn form_controls_as_excel_2010_keeps_them() {
     );
     assert!(part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/ctrlProps/ctrlProp4.xml" ContentType="application/vnd.ms-excel.controlproperties+xml"/>"#));
     let doc = part(&out, sheet1);
-    assert!(doc.contains(r#"<control shapeId="1031" r:id="rId5" name="リスト 7"><controlPr defaultSize="0" autoFill="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>1</xdr:col>"#), "{doc}");
-    assert!(doc.contains(r#"<mc:Fallback><control shapeId="1031" r:id="rId5" name="リスト 7"/></mc:Fallback></mc:AlternateContent></controls>"#));
-    assert!(part(&out, "xl/drawings/drawing1.xml").contains(r#"<xdr:cNvPr id="1031" name="リスト 7" hidden="1"><a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt spid="_x0000_s1031"/>"#));
+    assert!(rids(&doc).contains(r#"<control shapeId="1029" r:id="rId" name="リスト 5"><controlPr defaultSize="0" autoFill="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>1</xdr:col>"#), "{doc}");
+    assert!(rids(&doc).contains(r#"<mc:Fallback><control shapeId="1029" r:id="rId" name="リスト 5"/></mc:Fallback></mc:AlternateContent></controls>"#));
+    assert!(part(&out, "xl/drawings/drawing1.xml").contains(r#"<xdr:cNvPr id="1029" name="リスト 5" hidden="1"><a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt spid="_x0000_s1029"/>"#));
     assert!(
         part(&out, "xl/drawings/vmlDrawing1.vml").contains(r#"<x:ClientData ObjectType="List">"#)
     );
     let drawn = controls_of(&out, 0);
-    let list = drawn.iter().find(|c| c.0 == "リスト 7").unwrap();
-    assert_eq!((list.1, list.2.clone()), (1031, json!([1, 0.0, 1, 0.0])));
+    let list = drawn.iter().find(|c| c.0 == "リスト 5").unwrap();
+    assert_eq!((list.1, list.2.clone()), (1029, json!([1, 0.0, 1, 0.0])));
 
     // Moved by its name: its entry, its VML shape and its mirror.
     let moved = ed(&sample, r#"{"op":"object","name":"Button 1","at":"B3"}"#).unwrap();
@@ -3698,11 +3711,11 @@ fn activex_controls_put_on_a_sheet() {
         let doc = part(&out, SHEET1);
         // (After XlsxWriter's button, written as Excel 2010 saves it.)
         assert!(
-            doc.contains(r#"<legacyDrawing r:id="rId3"/><controls>"#),
+            rids(&doc).contains(r#"<legacyDrawing r:id="rId"/><controls>"#),
             "{doc}"
         );
-        assert!(doc.contains(&format!(r#"<mc:AlternateContent><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId6" name="{name}"><controlPr defaultSize="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>17</xdr:row><xdr:rowOff>0</xdr:rowOff></from>"#)), "{doc}");
-        assert!(doc.ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId6" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
+        assert!(rids(&doc).contains(&format!(r#"<mc:AlternateContent><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId" name="{name}"><controlPr defaultSize="0" autoLine="0" autoPict="0"><anchor moveWithCells="1"><from><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>17</xdr:row><xdr:rowOff>0</xdr:rowOff></from>"#)), "{doc}");
+        assert!(rids(&doc).ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
         // Its VML shape, named after it.
         let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
         assert!(vml.contains(&format!(r##"<v:shape id="{name}" o:spid="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;margin-left:384pt;margin-top:270pt;width:72pt;height:24pt""##)), "{vml}");
@@ -3765,7 +3778,7 @@ fn activex_controls_put_on_a_sheet() {
     let doc = part(&two, SHEET1);
     assert_eq!(doc.matches("<controls>").count(), 1);
     assert!(
-        doc.contains(r#"<control shapeId="1028" r:id="rId7" name="CommandButton2">"#),
+        rids(&doc).contains(r#"<control shapeId="1028" r:id="rId" name="CommandButton2">"#),
         "{doc}"
     );
     // Refused: a name the sheet has, names VBA does not take, kinds there are not, a text a
@@ -3799,7 +3812,7 @@ fn activex_controls_put_on_a_sheet() {
     );
     let doc = part(&out, SHEET2);
     assert!(
-        doc.contains(r#"<legacyDrawing r:id="rId1"/><controls><mc:AlternateContent"#),
+        rids(&doc).contains(r#"<legacyDrawing r:id="rId"/><controls><mc:AlternateContent"#),
         "{doc}"
     );
     assert_eq!(
@@ -7314,4 +7327,104 @@ fn the_objects_of_a_group_are_changed_in_it() {
     .unwrap();
     // (The drawing goes with its last object.)
     assert!(!part_if(&none, "xl/drawings/drawing1.xml").contains("absoluteAnchor"));
+}
+
+#[test]
+fn the_modules_of_a_macro_workbook_follow_its_sheets() {
+    use umya_spreadsheet::vba::{
+        DocumentKind, DocumentSpec, ModuleKind, ProjectEdit, VbaModule, VbaProject,
+        write_project_bin,
+    };
+    // A macro workbook whose project has its document modules and a standard one.
+    let file = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Data"]);
+    let mut wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(file)).unwrap();
+    let documents = [
+        DocumentSpec {
+            code_name: "ThisWorkbook".into(),
+            kind: DocumentKind::Workbook,
+        },
+        DocumentSpec {
+            code_name: "Sheet1".into(),
+            kind: DocumentKind::Worksheet,
+        },
+    ];
+    let edit = ProjectEdit {
+        upsert: vec![VbaModule {
+            name: "Sheet2".into(),
+            kind: ModuleKind::Standard,
+            source: "Sub Hello()\r\nEnd Sub\r\n".into(),
+        }],
+        ..ProjectEdit::default()
+    };
+    wb.set_macros_code(write_project_bin(None, &documents, &edit).unwrap());
+    wb.sheet_mut(0).unwrap().set_code_name("Sheet1");
+    let mut bytes = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&wb, std::io::Cursor::new(&mut bytes)).unwrap();
+    let modules = |bytes: &[u8]| -> Vec<String> {
+        let wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).unwrap();
+        let mut names: Vec<String> = VbaProject::read(wb.macros_code().unwrap())
+            .unwrap()
+            .modules()
+            .iter()
+            .map(|m| m.name().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    let codes = |bytes: &[u8]| -> Vec<String> {
+        let wb = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).unwrap();
+        wb.sheet_collection()
+            .iter()
+            .map(|ws| ws.code_name().unwrap_or_default().to_string())
+            .collect()
+    };
+    // Added: its code name the first that neither a sheet nor a module has, and its module.
+    let added = apply(
+        &bytes,
+        &parse_ops(&json!({"op":"sheet","action":"add","name":"New"}), Some("Data")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&added), ["Sheet1", "Sheet3"]);
+    assert_eq!(modules(&added), ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]);
+    // A code name a module has is refused.
+    let taken = apply(
+        &bytes,
+        &parse_ops(
+            &json!({"op":"sheet","action":"add","name":"New","codeName":"sheet2"}),
+            Some("Data"),
+        )
+        .unwrap(),
+    )
+    .unwrap_err();
+    assert!(taken.contains("sheet2"), "{taken}");
+    // Given another code name: its module is renamed (found by the code name too).
+    let renamed = apply(
+        &added,
+        &parse_ops(
+            &json!({"op":"sheet","sheet":"Sheet3","action":"rename","codeName":"Input"}),
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&renamed), ["Sheet1", "Input"]);
+    assert_eq!(modules(&renamed), ["Input", "Sheet1", "Sheet2", "ThisWorkbook"]);
+    // Copied: the copy gets a module of its own; removed: its module goes.
+    let copied = apply(
+        &renamed,
+        &parse_ops(&json!({"op":"sheet","sheet":"New","action":"copy"}), None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&copied), ["Sheet1", "Input", "Sheet3"]);
+    assert_eq!(
+        modules(&copied),
+        ["Input", "Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
+    );
+    let removed = apply(
+        &copied,
+        &parse_ops(&json!({"op":"sheet","sheet":"New","action":"remove"}), None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(codes(&removed), ["Sheet1", "Sheet3"]);
+    assert_eq!(modules(&removed), ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]);
 }

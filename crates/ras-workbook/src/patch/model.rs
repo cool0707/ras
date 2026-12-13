@@ -54,6 +54,14 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::Macro { .. }
                         | Op::Conditional { .. }
                         | Op::ConditionalRules { .. }
+                        | Op::Shape { .. }
+                        | Op::Picture { .. }
+                        | Op::Object { .. }
+                        | Op::Duplicate { .. }
+                        | Op::Control { .. }
+                        | Op::ActiveX { .. }
+                        | Op::Chart { .. }
+                        | Op::Sheet { .. }
                 )
         }
     }
@@ -116,6 +124,145 @@ fn name(book: &mut Book, change: &NameChange) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A sheet added, copied, removed or renamed from its tab (its code name too), as `ras-ovba`
+/// does it on a file ([`ras_ovba::edit_sheet_bytes`]), refused as it refuses it: the sheets are
+/// found by their names or their code names, and the document modules of the VBA project
+/// follow them.
+fn sheet(book: &mut Book, edit: &ras_ovba::SheetEdit) -> Result<()> {
+    use ras_ovba::{Place, SheetEdit, SheetError, valid_code_name, valid_sheet_name};
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    if book.project_protected() {
+        return Err(ras_i18n::tr!(
+            "VBA プロジェクトがロックされているため、シートを変更できません",
+            "The VBA project is locked, so the sheets cannot be changed"
+        )
+        .to_string());
+    }
+    // (Written down first: another sheet coming or going would change them.)
+    book.pin_code_names();
+    let modules = book.project_modules();
+    let find = |book: &Book, wanted: &str| -> Result<usize> {
+        (0..book.sheet_count())
+            .find(|&si| book.sheet_name(si).is_some_and(|n| same(n, wanted)))
+            .or_else(|| {
+                (0..book.sheet_count())
+                    .find(|&si| book.code_name(si).is_some_and(|c| same(&c, wanted)))
+            })
+            .ok_or_else(|| SheetError::NotFound(wanted.to_string()).message())
+    };
+    let check_name = |book: &Book, name: &str, but: Option<usize>| -> Result<()> {
+        if !valid_sheet_name(name) {
+            return Err(SheetError::BadName(name.to_string()).message());
+        }
+        let taken = (0..book.sheet_count())
+            .any(|si| Some(si) != but && book.sheet_name(si).is_some_and(|n| same(n, name)));
+        if taken {
+            return Err(SheetError::NameTaken(name.to_string()).message());
+        }
+        Ok(())
+    };
+    // The code names in use: those of the sheets and the workbook, and the modules (but the
+    // sheet `but`'s own).
+    let code_taken = |book: &Book, code: &str, but: Option<usize>| -> bool {
+        let own = but.and_then(|si| book.code_name(si));
+        std::iter::once(book.workbook_code_name())
+            .chain((0..book.sheet_count()).filter_map(|si| book.code_name(si)))
+            .chain(modules.iter().cloned())
+            .any(|c| same(&c, code) && !own.as_deref().is_some_and(|o| same(o, &c)))
+    };
+    let check_code = |book: &Book, code: &str, but: Option<usize>| -> Result<()> {
+        if !valid_code_name(code) {
+            return Err(SheetError::BadCodeName(code.to_string()).message());
+        }
+        if code_taken(book, code, but) {
+            return Err(SheetError::CodeNameTaken(code.to_string()).message());
+        }
+        Ok(())
+    };
+    let code_of = |book: &Book, given: &Option<String>| -> Result<String> {
+        match given {
+            Some(c) => check_code(book, c, None).map(|()| c.clone()),
+            None => Ok((1..)
+                .map(|n| format!("Sheet{n}"))
+                .find(|c| !code_taken(book, c, None))
+                .unwrap_or_default()),
+        }
+    };
+    let place_of = |book: &Book, place: &Place| -> Result<usize> {
+        Ok(match place {
+            Place::End => book.sheet_count(),
+            Place::Before(s) => find(book, s)?,
+            Place::After(s) => find(book, s)? + 1,
+        })
+    };
+    let mut rename = None;
+    match edit {
+        SheetEdit::Add {
+            name,
+            code_name,
+            place,
+        } => {
+            check_name(book, name, None)?;
+            let code = code_of(book, code_name)?;
+            let at = place_of(book, place)?;
+            let si = book.add_sheet(at, Some(name))?;
+            book.set_code_name(si, &code)?;
+        }
+        SheetEdit::Copy {
+            sheet,
+            name,
+            code_name,
+            place,
+        } => {
+            let from = find(book, sheet)?;
+            if let Some(name) = name {
+                check_name(book, name, None)?;
+            }
+            let code = code_of(book, code_name)?;
+            let at = match place {
+                Some(p) => place_of(book, p)?,
+                None => from + 1,
+            };
+            let si = book.copy_sheet(from, at)?;
+            if let Some(name) = name {
+                book.rename_sheet(si, name)?;
+            }
+            book.set_code_name(si, &code)?;
+        }
+        SheetEdit::Remove { sheet } => {
+            let si = find(book, sheet)?;
+            if !(0..book.sheet_count()).any(|i| i != si && book.visible(i) == -1) {
+                return Err(SheetError::LastVisibleSheet.message());
+            }
+            book.delete_sheet(si)?;
+        }
+        SheetEdit::Rename {
+            sheet,
+            name,
+            code_name,
+        } => {
+            let si = find(book, sheet)?;
+            if let Some(name) = name {
+                check_name(book, name, Some(si))?;
+            }
+            if let Some(code) = code_name {
+                check_code(book, code, Some(si))?;
+            }
+            if let Some(name) = name {
+                book.rename_sheet(si, name)?;
+            }
+            if let Some(code) = code_name {
+                let old = book.code_name(si).unwrap_or_default();
+                book.set_code_name(si, code)?;
+                if old != *code {
+                    rename = Some((old, code.clone()));
+                }
+            }
+        }
+    }
+    book.project_follows_sheets(rename)
 }
 
 /// Makes the edits `ops` (each [`on_model`]) on `book`, in order: none is made on the file. An
@@ -188,6 +335,18 @@ fn edit_one(
         }
         match op {
             Op::Name { change } => name(book, change)?,
+            Op::Sheet { edit } => sheet(book, edit)?,
+            // The objects drawn over the sheet, as the model's edits of the objects make them.
+            Op::Shape { sheet, .. }
+            | Op::Picture { sheet, .. }
+            | Op::Object { sheet, .. }
+            | Op::Duplicate { sheet, .. }
+            | Op::Control { sheet, .. }
+            | Op::ActiveX { sheet, .. }
+            | Op::Chart { sheet, .. } => {
+                let si = sheet_index(book, sheet)?;
+                book.edit_object_ops(si, std::slice::from_ref(op))?;
+            }
             Op::Table {
                 sheet,
                 range,
