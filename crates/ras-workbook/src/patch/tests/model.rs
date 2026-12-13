@@ -75,6 +75,12 @@ const CASES: &[&str] = &[
     r##"[{"op":"filterBy","column":"A","values":["みかん"]},{"op":"showAll"}]"##,
     r##"{"op":"outline","summaryBelow":false}"##,
     r##"[{"op":"outline","summaryBelow":false,"summaryRight":false},{"op":"outline","summaryRight":true}]"##,
+    r##"{"op":"filterBy","sheet":"Tbl","table":"Table1","column":"B","values":["1","7"]}"##,
+    r##"[{"op":"filterBy","sheet":"Tbl","table":"table1","column":"C","values":["5"]},{"op":"filterBy","sheet":"Tbl","table":"Table1","column":"C","clear":true}]"##,
+    r##"[{"op":"format","sheet":"Tbl","range":"B4","set":{"fill":"#FFFF00"}},{"op":"filterBy","sheet":"Tbl","table":"Table1","column":"B","fillColor":"#FFFF00"}]"##,
+    r##"[{"op":"format","range":"A3","set":{"fill":"#FF0000"}},{"op":"filterBy","column":"A","fillColor":"#FF0000"}]"##,
+    r##"[{"op":"format","range":"B2:B3","set":{"color":"#0000FF"}},{"op":"filterBy","column":"B","fontColor":"#0000FF"}]"##,
+    r##"{"op":"filterBy","column":"A","fillColor":"none"}"##,
 ];
 
 /// The edits of the sheets of each case, made both ways.
@@ -147,6 +153,12 @@ const SHEET_CASES: &[&str] = &[
     r##"[{"op":"filterBy","column":"A","values":["みかん"]},{"op":"showAll"}]"##,
     r##"{"op":"outline","summaryBelow":false}"##,
     r##"[{"op":"outline","summaryBelow":false,"summaryRight":false},{"op":"outline","summaryRight":true}]"##,
+    r##"{"op":"filterBy","sheet":"Tbl","table":"Table1","column":"B","values":["1","7"]}"##,
+    r##"[{"op":"filterBy","sheet":"Tbl","table":"table1","column":"C","values":["5"]},{"op":"filterBy","sheet":"Tbl","table":"Table1","column":"C","clear":true}]"##,
+    r##"[{"op":"format","sheet":"Tbl","range":"B4","set":{"fill":"#FFFF00"}},{"op":"filterBy","sheet":"Tbl","table":"Table1","column":"B","fillColor":"#FFFF00"}]"##,
+    r##"[{"op":"format","range":"A3","set":{"fill":"#FF0000"}},{"op":"filterBy","column":"A","fillColor":"#FF0000"}]"##,
+    r##"[{"op":"format","range":"B2:B3","set":{"color":"#0000FF"}},{"op":"filterBy","column":"B","fontColor":"#0000FF"}]"##,
+    r##"{"op":"filterBy","column":"A","fillColor":"none"}"##,
 ];
 
 #[test]
@@ -180,8 +192,12 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
                         notes(b, si),
                         links(b, si),
                         b.tables_of(si).unwrap(),
-                        b.workbook().sheet(si).unwrap().filter_mode(),
-                        b.outline_summary(si),
+                        (
+                            b.workbook().sheet(si).unwrap().filter_mode(),
+                            b.outline_summary(si),
+                            format!("{:?}", b.auto_filter(si)),
+                            format!("{:?}", b.table_filters(si)),
+                        ),
                     )
                 })
                 .collect()
