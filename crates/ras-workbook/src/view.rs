@@ -25,60 +25,26 @@ pub use again::{live_data, patch, put_heads};
 pub use drawing::Parts;
 
 /// The drawings of a workbook file (the objects drawn over its sheets, its controls, its
-/// notes): the file read into umya-spreadsheet's model without the cells of its sheets. What
-/// the objects of a file are drawn and listed from.
+/// notes): the file read into umya-spreadsheet's model without the cells of its sheets
+/// (`read_reader_without_cells`). What the objects of a file are drawn and listed from.
 #[derive(Default)]
 pub struct Drawings {
-    /// None for a file that has no drawing, or cannot be read.
+    /// None for a file that cannot be read.
     model: Option<umya_spreadsheet::Workbook>,
     theme: std::collections::HashMap<String, String>,
-    /// The names of the sheets of a file that has no drawing.
-    bare: Vec<String>,
 }
 
 impl Drawings {
     /// Those of the workbook file `data` (the bytes of an .xlsx / .xlsm).
     pub fn read(data: &[u8]) -> Drawings {
-        // (Every object and control has a part among the drawings: a file without them is
-        // not read.)
-        let Ok(mut zr) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
-            return Drawings::default();
-        };
-        if !zr.file_names().any(|n| n.starts_with("xl/drawings/")) {
-            let mut text = String::new();
-            if let Ok(f) = zr.by_name("xl/workbook.xml") {
-                use std::io::Read as _;
-                let _ = f.take(1 << 26).read_to_string(&mut text);
-            }
-            let mut sheets = Vec::new();
-            let root = umya_spreadsheet::xml_tree::parse_lenient(text.as_bytes());
-            if let Some(list) = root.as_ref().and_then(|r| r.child("sheets")) {
-                list.find_all("sheet", &mut sheets);
-            }
-            return Drawings {
-                bare: sheets
-                    .iter()
-                    .filter_map(|s| s.attr("name").map(str::to_string))
-                    .collect(),
-                ..Default::default()
-            };
-        }
-        let read = |bytes: &[u8]| {
-            umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).ok()
-        };
-        let model = crate::patch::live::without_cells(data)
-            .ok()
-            .and_then(|light| read(&light))
-            .or_else(|| read(data));
+        let model =
+            umya_spreadsheet::reader::xlsx::read_reader_without_cells(std::io::Cursor::new(data))
+                .ok();
         let theme = model
             .as_ref()
             .map(umya_spreadsheet::Workbook::theme_colors)
             .unwrap_or_default();
-        Drawings {
-            model,
-            theme,
-            bare: Vec::new(),
-        }
+        Drawings { model, theme }
     }
 
     /// The sheet named `sheet`.
@@ -146,7 +112,6 @@ impl Drawings {
     pub(crate) fn shapes(&self, sheet: &str) -> Vec<Json> {
         match self.sheet(sheet) {
             Some(ws) => drawing::model_shapes(ws, &self.theme),
-            None if self.bare.iter().any(|n| n == sheet) => drawing::note_entries(&[]),
             None => Vec::new(),
         }
     }
@@ -604,7 +569,11 @@ fn data_parted(
     };
     // ブックの保護 (シート構成): `{ structure, password }`, as the file has it.
     let protection = match source {
-        Some(b) => crate::patch::book_protection(b).ok().flatten(),
+        Some(b) => {
+            umya_spreadsheet::reader::xlsx::read_reader_without_cells(std::io::Cursor::new(b))
+                .ok()
+                .and_then(|file| crate::patch::book_protection(&file))
+        }
         None => {
             let (structure, password) = book.book_protection();
             structure.then(|| json!({ "structure": true, "password": password }))
@@ -641,13 +610,16 @@ impl Extras {
     }
 
     fn read(book: &Book, source: &[u8], of: (usize, u64)) -> Extras {
+        let file =
+            umya_spreadsheet::reader::xlsx::read_reader_without_cells(std::io::Cursor::new(source))
+                .ok();
         Extras {
             of,
             cond: crate::patch::conditional_rules(source, book.theme()).ok(),
-            rules: crate::patch::validation_rules(source).ok(),
-            hidden: crate::patch::hidden_headings(source).ok(),
-            advanced: crate::patch::advanced_sheets(source).ok(),
-            protections: crate::patch::protections(source).ok(),
+            rules: file.as_ref().map(crate::book::rules::validations_by_sheet),
+            hidden: file.as_ref().map(crate::patch::hidden_headings),
+            advanced: file.as_ref().map(crate::patch::advanced_sheets),
+            protections: file.as_ref().map(crate::patch::protections),
         }
     }
 }

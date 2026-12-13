@@ -553,28 +553,12 @@ fn set_own_with(
 
 /// The sheets of the file filtered in place by an advanced filter (in filter mode, without an
 /// AutoFilter): "クリア" shows their rows again.
-pub(crate) fn advanced_sheets(bytes: &[u8]) -> Result<std::collections::HashSet<String>> {
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "xl/workbook.xml がありません",
-        "xl/workbook.xml is missing"
-    ))?;
-    let parts = super::sheet_parts(&mut pack, &workbook)?;
-    let mut out = std::collections::HashSet::new();
-    for (name, part) in parts {
-        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
-            continue;
-        };
-        let Some(root) = scan::tree(&doc, &["sheetData", "extLst"]) else {
-            continue;
-        };
-        let filtered = root
-            .child("sheetPr")
-            .and_then(|pr| pr.attr(&doc, "filterMode"))
-            .is_some_and(|m| m == "1" || m == "true");
-        if filtered && root.child("autoFilter").is_none() {
-            out.insert(name);
-        }
-    }
-    Ok(out)
+pub(crate) fn advanced_sheets(
+    file: &umya_spreadsheet::Workbook,
+) -> std::collections::HashSet<String> {
+    file.sheet_collection()
+        .iter()
+        .filter(|ws| ws.filter_mode() && ws.auto_filter().is_none())
+        .map(|ws| ws.name().to_string())
+        .collect()
 }

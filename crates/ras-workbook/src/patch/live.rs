@@ -899,8 +899,8 @@ impl PartsUndo {
             all = more.all;
         }
         // What a page has of the sheets from the file itself.
-        let hidden = hidden_headings(&light).unwrap_or_default();
-        let protected = protections(&light).unwrap_or_default();
+        let hidden = hidden_headings(fresh.workbook());
+        let protected = protections(fresh.workbook());
         // (The rules "条件付き書式ルールの管理" lists.)
         let mut listed = match meta.cond.is_empty() {
             true => HashMap::new(),
@@ -934,9 +934,9 @@ impl PartsUndo {
                 ..Default::default()
             },
             heads,
-            rules: validation_rules(&light).ok(),
+            rules: Some(crate::book::rules::validations_by_sheet(fresh.workbook())),
             book: meta.book.then(|| {
-                let protection = super::book_protection(&light).ok().flatten();
+                let protection = super::book_protection(fresh.workbook());
                 let mut book = serde_json::Map::new();
                 book.insert("protection".into(), protection.unwrap_or(Json::Null));
                 book
@@ -1883,7 +1883,15 @@ fn run_ops(
         if let Op::Validate { sheet, range } = op {
             let list = match rules.list {
                 Some(r) => r,
-                None => rules.list.insert(validation::rules_of(rules.base)?),
+                None => {
+                    let file = umya_spreadsheet::reader::xlsx::read_reader_without_cells(
+                        std::io::Cursor::new(rules.base),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    rules
+                        .list
+                        .insert(crate::book::rules::validations_by_sheet(&file))
+                }
             };
             let si = sheet_index(book, sheet)?;
             let name = book.sheet_name(si).unwrap_or_default().to_string();

@@ -31,6 +31,7 @@ mod insert;
 pub mod live;
 mod macros;
 mod metadata;
+mod model;
 mod names;
 mod objects;
 mod outline;
@@ -63,6 +64,7 @@ pub(crate) use chart::chart_json;
 pub use chart::{Categories, Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle, SeriesName};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use drawing::shape_base;
+pub use model::{apply_on_model, edit_book, on_model};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
@@ -111,7 +113,6 @@ pub(crate) use tabs::{
     book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
 };
 pub use validation::Validation;
-pub(crate) use validation::rules_of as validation_rules;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -4760,13 +4761,14 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     };
     let sizes_before: Vec<_> = (0..book.sheet_count()).map(|si| book.sizes(si)).collect();
     let (mut written, mut moved) = (Vec::new(), None);
-    let mut rules = None;
+    // (The input rules of the file, as read.)
+    let rules = ops
+        .iter()
+        .any(|op| matches!(op, Op::Validate { .. }))
+        .then(|| crate::book::rules::validations_by_sheet(book.workbook()))
+        .unwrap_or_default();
     for op in ops {
         if let Op::Validate { sheet, range } = op {
-            let rules = match &mut rules {
-                Some(r) => r,
-                None => rules.insert(validation::rules_of(bytes)?),
-            };
             let si = sheet_index(&book, sheet)?;
             let name = book.sheet_name(si).unwrap_or_default().to_string();
             if let Some(list) = rules.get(&name) {

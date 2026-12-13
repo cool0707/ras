@@ -766,9 +766,10 @@ const OBJECT_EDITS: [&str; 7] = [
 ];
 
 /// The workbook `file` with the edits `values` made on umya-spreadsheet's model and written by
-/// it, when they are all edits of the drawing objects and the controls (of the sheet named in
-/// each, or `sheet`) and the model makes them all. `None` otherwise: `patch` makes them on the
-/// file then (and tells why when it cannot).
+/// it, when the model makes them all: the edits of the drawing objects and the controls
+/// (`Book::edit_objects`), and those of the cells, the rows and the columns the stand-in makes
+/// itself (`patch::on_model`), of the sheet named in each, or `sheet`. `None` otherwise: `patch`
+/// makes them on the file then (and tells why when it cannot).
 fn edit_on_model(
     file: &Path,
     values: &[serde_json::Value],
@@ -779,13 +780,29 @@ fn edit_on_model(
             .and_then(serde_json::Value::as_str)
             .is_some_and(|k| OBJECT_EDITS.contains(&k))
     };
-    if values.is_empty() || !values.iter().all(object) {
+    let mut ops = Vec::new();
+    for value in values {
+        if object(value) {
+            ops.push(None);
+            continue;
+        }
+        let list = patch::parse_ops(&serde_json::Value::Array(vec![value.clone()]), sheet).ok()?;
+        if !list.iter().all(patch::on_model) {
+            return None;
+        }
+        ops.push(Some(list));
+    }
+    if ops.is_empty() {
         return None;
     }
     // (With the values the file has: Excel does not calculate RAND, NOW... again for an edit
     // of its shapes.)
     let mut book = open_as(file, false).ok()?;
-    for value in values {
+    for (value, op) in values.iter().zip(ops) {
+        if let Some(list) = op {
+            patch::edit_book(&mut book, &list).ok()?;
+            continue;
+        }
         let name = value
             .get("sheet")
             .and_then(serde_json::Value::as_str)
@@ -850,8 +867,9 @@ fn edit_file(
         )
     };
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    // The edits of the drawing objects and the controls are made on umya-spreadsheet's model
-    // and written by it; the others still on the file.
+    // The edits the model makes (the drawing objects and the controls, the cells, the rows and
+    // the columns) are made on umya-spreadsheet's model and written by it; the others still on
+    // the file.
     let new = match edit_on_model(file, &values, edit_args.sheet) {
         Some(new) => new,
         None => patch::apply(&bytes, &ops)?,

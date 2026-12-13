@@ -9,6 +9,11 @@ use crate::book::Read;
 /// A workbook made by XlsxWriter (`tests/data/edit.py`).
 const BOOK: &[u8] = include_bytes!("../../tests/data/edit.xlsm");
 
+/// The workbook file `bytes` read into the model without its cells.
+fn light(bytes: &[u8]) -> umya_spreadsheet::Workbook {
+    umya_spreadsheet::reader::xlsx::read_reader_without_cells(Cursor::new(bytes)).unwrap()
+}
+
 fn ops(json: &str) -> Vec<Op> {
     parse_ops(&serde_json::from_str(json).unwrap(), Some("Data")).unwrap()
 }
@@ -6141,7 +6146,7 @@ fn the_structure_of_the_workbook_protected() {
         "{xml}"
     );
     assert_eq!(
-        book_protection(&on).unwrap(),
+        book_protection(&light(&on)),
         Some(json!({ "structure": true, "password": true }))
     );
     assert_eq!(
@@ -6165,12 +6170,12 @@ fn the_structure_of_the_workbook_protected() {
     )
     .unwrap();
     assert!(!workbook(&off).contains("workbookProtection"));
-    assert_eq!(book_protection(&off).unwrap(), None);
+    assert_eq!(book_protection(&light(&off)), None);
     // Without a password: any takes it off. A workbook not protected stays as it is.
     let plain = apply(BOOK, &ops(r#"{"op":"protectWorkbook"}"#)).unwrap();
     assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#));
     assert_eq!(
-        book_protection(&plain).unwrap(),
+        book_protection(&light(&plain)),
         Some(json!({ "structure": true, "password": false }))
     );
     let off = apply(
@@ -6886,6 +6891,7 @@ fn a_table_grows_and_its_calculated_columns_go_on() {
     }
 }
 mod live;
+mod model;
 
 /// A drawing of a group of two rectangles (`A` 5, `B` 6, 50 px each) 100 px square at the top
 /// left of the sheet.

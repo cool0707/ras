@@ -5,4 +5,6 @@
 //! `parse` reads as much as can be read, with end tags not matched against their start (VML
 //! from old writers is not always well-formed: `<br>` and the like without an end).
 
-pub(crate) use umya_spreadsheet::xml_tree::{Node, parse_lenient as parse};
+pub(crate) use umya_spreadsheet::xml_tree::Node;
+#[cfg(test)]
+pub(crate) use umya_spreadsheet::xml_tree::parse_lenient as parse;

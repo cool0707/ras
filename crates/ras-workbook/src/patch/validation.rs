@@ -8,15 +8,13 @@
 //! The rules of the sheets as the grid reads them ([`rules_of`]): the file's attributes as they
 //! are.
 
-use std::collections::HashMap;
-
 use gridcraft_core::RangeRef;
 use serde_json::Value as Json;
 
+use super::Result;
 use super::insert::{Sheet, place, tree};
-use super::scan::{self, Edits, El};
-use super::{Pack, Result, WORKBOOK, sheet_parts};
-use crate::rules::{ERROR_STYLES, IME_MODES, OPERATORS, VALIDATION_KINDS, cleared, ranges, sqref};
+use super::scan::{self, Edits};
+use crate::rules::{ERROR_STYLES, IME_MODES, OPERATORS, VALIDATION_KINDS, cleared, sqref};
 
 /// An input rule.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -270,48 +268,6 @@ impl Validation {
         }
     }
 
-    /// The rule of a `<dataValidation>` (of the sheet, or of Excel 2010's `x14:dataValidation`,
-    /// its formulas in `xm:f` and its cells in `xm:sqref`).
-    fn read(doc: &str, el: &El) -> Validation {
-        let text = |k: &str| el.attr(doc, k).unwrap_or_default();
-        let flag = |k: &str| el.attr(doc, k).is_some_and(|v| v == "1" || v == "true");
-        let formula = |k: &str| {
-            el.child(k)
-                .map(|f| match f.child("f") {
-                    Some(inner) => inner.text(doc),
-                    None => f.text(doc),
-                })
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        };
-        let sqref = el
-            .attr(doc, "sqref")
-            .or_else(|| el.child("sqref").map(|s| s.text(doc)))
-            .unwrap_or_default();
-        let mut kind = text("type");
-        if kind == "none" {
-            kind.clear();
-        }
-        Validation {
-            kind,
-            operator: text("operator"),
-            formula1: formula("formula1"),
-            formula2: formula("formula2"),
-            allow_blank: flag("allowBlank"),
-            no_drop_down: flag("showDropDown"),
-            show_input: flag("showInputMessage"),
-            prompt_title: ras_ovba::xml::decode_xstring(&text("promptTitle")),
-            prompt: ras_ovba::xml::decode_xstring(&text("prompt")),
-            show_error: flag("showErrorMessage"),
-            error_style: text("errorStyle"),
-            error_title: ras_ovba::xml::decode_xstring(&text("errorTitle")),
-            error: ras_ovba::xml::decode_xstring(&text("error")),
-            ime: text("imeMode"),
-            ranges: ranges(&sqref),
-        }
-    }
-
     /// The operator as the rule means it (`between` when the file has none).
     pub fn op(&self) -> &str {
         if self.operator.is_empty() {
@@ -343,63 +299,6 @@ impl Validation {
             "ime": if self.ime.is_empty() { "noControl" } else { self.ime.as_str() },
         })
     }
-}
-
-/// The input rules of the sheets, by name: those of the sheet first, then those of Excel 2010.
-pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Validation>>> {
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "xl/workbook.xml がありません",
-        "xl/workbook.xml is missing"
-    ))?;
-    let parts = sheet_parts(&mut pack, &workbook)?;
-    let mut out = HashMap::new();
-    for (name, part) in parts {
-        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
-            continue;
-        };
-        if !doc.contains("dataValidation") {
-            continue;
-        }
-        let list = sheet_rules(&doc);
-        if !list.is_empty() {
-            out.insert(name, list);
-        }
-    }
-    Ok(out)
-}
-
-/// The input rules of a sheet's XML.
-pub(crate) fn sheet_rules(doc: &str) -> Vec<Validation> {
-    let Some(root) = scan::tree(doc, &["sheetData"]) else {
-        return Vec::new();
-    };
-    let mut list: Vec<Validation> = root
-        .children
-        .iter()
-        .filter(|c| c.local() == "dataValidations")
-        .flat_map(|dvs| {
-            dvs.children
-                .iter()
-                .filter(|c| c.local() == "dataValidation")
-        })
-        .map(|el| Validation::read(doc, el))
-        .collect();
-    if let Some(ext_list) = root.child("extLst") {
-        for ext in ext_list.children.iter().filter(|c| c.local() == "ext") {
-            let Some(dvs) = ext.child("dataValidations") else {
-                continue;
-            };
-            list.extend(
-                dvs.children
-                    .iter()
-                    .filter(|c| c.local() == "dataValidation")
-                    .map(|el| Validation::read(doc, el)),
-            );
-        }
-    }
-    list.retain(|v| !v.ranges.is_empty());
-    list
 }
 
 /// The file with `rule` put on the cells `on` of the sheet `sheet` (the rules they had taken

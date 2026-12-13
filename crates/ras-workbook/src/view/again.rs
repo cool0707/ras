@@ -426,7 +426,13 @@ pub fn patch(
         if cache.rules.is_none() {
             cache.rules = Some(
                 source
-                    .and_then(|b| crate::patch::validation_rules(b).ok())
+                    .and_then(|b| {
+                        umya_spreadsheet::reader::xlsx::read_reader_without_cells(
+                            std::io::Cursor::new(b),
+                        )
+                        .ok()
+                    })
+                    .map(|file| crate::book::rules::validations_by_sheet(&file))
                     .unwrap_or_default(),
             );
         }

@@ -803,6 +803,11 @@ impl Book {
         self.file.sheet(si).ok().map(|ws| ws.name())
     }
 
+    /// The workbook as the model has it.
+    pub(crate) fn workbook(&self) -> &umya_spreadsheet::Workbook {
+        &self.file
+    }
+
     pub fn sheet_index(&self, name: &str) -> Option<usize> {
         self.about().sheet_index(name)
     }
@@ -2476,7 +2481,7 @@ pub use pages::{BreakMove, font_digit, set_font_digits};
 mod paste;
 mod print;
 pub mod rich;
-mod rules;
+pub(crate) mod rules;
 pub mod search;
 mod sheet_view;
 pub mod snapshot;

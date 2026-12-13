@@ -94,6 +94,30 @@ fn rule_of_2010(v: &DataValidation2010) -> Validation {
     rule
 }
 
+/// The input rules of the sheet `ws`, those of Excel 2010 too.
+pub(crate) fn sheet_validations(ws: &umya_spreadsheet::Worksheet) -> Vec<Validation> {
+    let main = ws
+        .data_validations()
+        .into_iter()
+        .flat_map(|d| d.data_validation_list().iter().map(rule_of));
+    let x14 = ws
+        .data_validations_2010()
+        .into_iter()
+        .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
+    main.chain(x14).filter(|v| !v.ranges.is_empty()).collect()
+}
+
+/// The input rules of the sheets of `file` that have some, by name.
+pub(crate) fn validations_by_sheet(
+    file: &umya_spreadsheet::Workbook,
+) -> std::collections::HashMap<String, Vec<Validation>> {
+    file.sheet_collection()
+        .iter()
+        .map(|ws| (ws.name().to_string(), sheet_validations(ws)))
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
 /// A rule of the file side as umya-spreadsheet keeps it, on the cells `on`.
 fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
     use std::str::FromStr;
@@ -196,18 +220,10 @@ impl Book {
 
     /// The input rules of sheet `si`, those of Excel 2010 too.
     pub(crate) fn validation_rules(&self, si: usize) -> Vec<Validation> {
-        let Ok(ws) = self.file.sheet(si) else {
-            return Vec::new();
-        };
-        let main = ws
-            .data_validations()
-            .into_iter()
-            .flat_map(|d| d.data_validation_list().iter().map(rule_of));
-        let x14 = ws
-            .data_validations_2010()
-            .into_iter()
-            .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
-        main.chain(x14).filter(|v| !v.ranges.is_empty()).collect()
+        self.file
+            .sheet(si)
+            .map(sheet_validations)
+            .unwrap_or_default()
     }
 
     /// Takes the input rules off the cells of `r` (`Validation.Delete`), those of Excel 2010

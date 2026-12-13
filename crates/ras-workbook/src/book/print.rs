@@ -515,7 +515,10 @@ mod tests {
         third.unprotect_book("anything").unwrap();
         assert_eq!(third.book_protection(), (false, false));
         let bytes = third.to_bytes().unwrap();
-        assert_eq!(crate::patch::book_protection(&bytes).unwrap(), None);
+        assert_eq!(
+            crate::patch::book_protection(Book::open_bytes(&bytes).unwrap().workbook()),
+            None
+        );
     }
 
     #[test]

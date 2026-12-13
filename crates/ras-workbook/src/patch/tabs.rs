@@ -435,78 +435,55 @@ pub(super) fn protect(bytes: &[u8], sheet: &str, change: &Protect) -> Result<Vec
 /// The sheets of the file that are protected: `{ password, allow: { selectLockedCells, ... } }`
 /// (what each still allows), by name.
 pub(crate) fn protections(
-    bytes: &[u8],
-) -> Result<std::collections::HashMap<String, serde_json::Value>> {
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "xl/workbook.xml がありません",
-        "xl/workbook.xml is missing"
-    ))?;
-    let parts = sheet_parts(&mut pack, &workbook)?;
+    file: &umya_spreadsheet::Workbook,
+) -> std::collections::HashMap<String, serde_json::Value> {
     let mut out = std::collections::HashMap::new();
-    for (name, part) in parts {
-        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
+    for ws in file.sheet_collection() {
+        let Some(p) = ws.sheet_protection().filter(|p| p.sheet()) else {
             continue;
         };
-        let Some(tag) =
-            scan::tags(&doc, 0).find(|t| !t.is_close() && t.local() == "sheetProtection")
-        else {
-            continue;
-        };
-        let span = tag.start..tag.end;
-        let flag = |k: &str, default: bool| {
-            scan::attr(&doc, span.clone(), k).map_or(default, |v| v == "1" || v == "true")
-        };
-        if !flag("sheet", false) {
-            continue;
-        }
         let mut allow = serde_json::Map::new();
         for key in ALLOWS {
-            let default = !matches!(
-                *key,
-                "selectLockedCells" | "selectUnlockedCells" | "objects" | "scenarios"
-            );
-            allow.insert(
-                key.to_string(),
-                serde_json::Value::Bool(!flag(key, default)),
-            );
+            let forbids = match *key {
+                "selectLockedCells" => p.select_locked_cells(),
+                "selectUnlockedCells" => p.select_unlocked_cells(),
+                "formatCells" => p.format_cells(),
+                "formatColumns" => p.format_columns(),
+                "formatRows" => p.format_rows(),
+                "insertColumns" => p.insert_columns(),
+                "insertRows" => p.insert_rows(),
+                "insertHyperlinks" => p.insert_hyperlinks(),
+                "deleteColumns" => p.delete_columns(),
+                "deleteRows" => p.delete_rows(),
+                "sort" => p.sort(),
+                "autoFilter" => p.auto_filter(),
+                "pivotTables" => p.pivot_tables(),
+                "objects" => p.objects(),
+                _ => p.scenarios(),
+            };
+            allow.insert(key.to_string(), serde_json::Value::Bool(!forbids));
         }
-        let password = ["hashValue", "password"]
-            .iter()
-            .any(|k| scan::attr(&doc, span.clone(), k).is_some_and(|v| !v.is_empty()));
+        let password = !p.hash_value().is_empty() || !p.password_raw().is_empty();
         out.insert(
-            name,
+            ws.name().to_string(),
             serde_json::json!({ "password": password, "allow": allow }),
         );
     }
-    Ok(out)
+    out
 }
 
-/// The sheets of the file that do not show their row and column headings (表示 > 見出し off:
-/// `showRowColHeaders="0"` on the first `sheetView`), by name.
-pub(crate) fn hidden_headings(bytes: &[u8]) -> Result<HashSet<String>> {
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "xl/workbook.xml がありません",
-        "xl/workbook.xml is missing"
-    ))?;
-    let parts = sheet_parts(&mut pack, &workbook)?;
-    let mut out = HashSet::new();
-    for (name, part) in parts {
-        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
-            continue;
-        };
-        let Some(tag) = scan::tags(&doc, 0).find(|t| !t.is_close() && t.local() == "sheetView")
-        else {
-            continue;
-        };
-        if scan::attr(&doc, tag.start..tag.end, "showRowColHeaders")
-            .is_some_and(|v| v == "0" || v == "false")
-        {
-            out.insert(name);
-        }
-    }
-    Ok(out)
+/// The sheets of the file that hide their row and column headings (表示 > 見出し), by name.
+pub(crate) fn hidden_headings(file: &umya_spreadsheet::Workbook) -> HashSet<String> {
+    file.sheet_collection()
+        .iter()
+        .filter(|ws| {
+            ws.sheets_views()
+                .sheet_view_list()
+                .first()
+                .is_some_and(|v| !v.show_row_col_headers())
+        })
+        .map(|ws| ws.name().to_string())
+        .collect()
 }
 
 /// The password is the one the sheet was protected with (any, when it has none).
@@ -695,25 +672,10 @@ pub(super) fn protect_book(bytes: &[u8], change: &BookProtect) -> Result<Vec<u8>
 
 /// The protection of the workbook's structure in the file: `{ structure: true, password }`
 /// (whether it has a password), None when it is not protected.
-pub(crate) fn book_protection(bytes: &[u8]) -> Result<Option<serde_json::Value>> {
-    let mut pack = Pack::open(bytes)?;
-    let Some(doc) = pack.text(WORKBOOK)? else {
-        return Ok(None);
-    };
-    let Some(tag) =
-        scan::tags(&doc, 0).find(|t| !t.is_close() && t.local() == "workbookProtection")
-    else {
-        return Ok(None);
-    };
-    let span = tag.start..tag.end;
-    let attr = |k: &str| scan::attr(&doc, span.clone(), k).filter(|v| !v.is_empty());
-    if !attr("lockStructure").is_some_and(|v| v == "1" || v == "true") {
-        return Ok(None);
-    }
-    let password = attr("workbookHashValue").is_some() || attr("workbookPassword").is_some();
-    Ok(Some(
-        serde_json::json!({ "structure": true, "password": password }),
-    ))
+pub(crate) fn book_protection(file: &umya_spreadsheet::Workbook) -> Option<serde_json::Value> {
+    let p = file.workbook_protection().filter(|p| p.lock_structure())?;
+    let password = !p.workbook_hash_value().is_empty() || !p.workbook_password_raw().is_empty();
+    Some(serde_json::json!({ "structure": true, "password": password }))
 }
 
 fn sha512_spun(salt: &[u8], password: &str, spin: u32) -> Vec<u8> {
