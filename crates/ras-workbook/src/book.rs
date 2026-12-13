@@ -1385,6 +1385,52 @@ impl Book {
         self.rebuild_all();
     }
 
+    /// The names of the file (Excel's own too), lowercase.
+    pub(crate) fn all_defined_names(&self) -> HashSet<String> {
+        self.file
+            .defined_names()
+            .iter()
+            .map(|d| d.name().to_lowercase())
+            .collect()
+    }
+
+    /// The table of sheet `si` named `name` (case ignored) changed by `edit`; the formulas are
+    /// worked out again (they may use its range). None when there is no such table.
+    pub(crate) fn edit_table<T>(
+        &mut self,
+        si: usize,
+        name: &str,
+        edit: impl FnOnce(&mut umya_spreadsheet::Table) -> T,
+    ) -> Result<Option<T>> {
+        self.check_sheet(si)?;
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        let Some(t) = ws.tables_mut().iter_mut().find(|t| {
+            let shown = if t.display_name().is_empty() {
+                t.name()
+            } else {
+                t.display_name()
+            };
+            shown.eq_ignore_ascii_case(name)
+        }) else {
+            return Ok(None);
+        };
+        let out = edit(t);
+        self.names = Names::default();
+        self.rebuild_values();
+        Ok(Some(out))
+    }
+
+    /// Puts the table `table` on sheet `si` (its cells as they are): the formulas are worked out
+    /// again (they may name it).
+    pub(crate) fn add_table(&mut self, si: usize, table: umya_spreadsheet::Table) -> Result<()> {
+        self.check_sheet(si)?;
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        ws.add_table(table);
+        self.names = Names::default();
+        self.rebuild_values();
+        Ok(())
+    }
+
     /// The names of the tables of the workbook (`name` and `displayName`, lowercase).
     pub(crate) fn all_table_names(&self) -> HashSet<String> {
         self.file

@@ -54,6 +54,8 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::Validation { .. }
                         | Op::Note { .. }
                         | Op::Link { .. }
+                        | Op::Table { .. }
+                        | Op::TableResize { .. }
                 )
         }
     }
@@ -140,6 +142,23 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
         }
         match op {
             Op::Name { change } => name(book, change)?,
+            Op::Table {
+                sheet,
+                range,
+                header,
+                name,
+            } => {
+                // The cells first (the row of headings inserted, the headings made texts), then
+                // the table over them.
+                let (ops, range) = super::insert::table_cells_on(book, sheet, *range, *header)?;
+                edit_book(book, &ops)?;
+                super::insert::table_on_model(book, sheet, range, name.as_deref())?;
+            }
+            Op::TableResize {
+                sheet,
+                table,
+                range,
+            } => super::insert::table_resize_on_model(book, sheet, table, *range)?,
             Op::Link { sheet, range, link } => {
                 if range.count() > 1_000_000 {
                     return Err(ras_i18n::tr!(

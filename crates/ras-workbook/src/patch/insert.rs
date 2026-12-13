@@ -1029,28 +1029,7 @@ pub(super) fn table_on(
             taken.insert(n.to_lowercase());
         }
     }
-    let name = match name {
-        Some(n) => {
-            let n = n.trim();
-            if !table_name_ok(n) {
-                return Err(ras_i18n::trf!(
-                    "テーブル名 `{n}` は使えません（先頭は文字か _、ほかは文字・数字・_・. で、セルの番地と同じものは使えません）",
-                    "The table name `{n}` cannot be used (it starts with a letter or _, the rest are letters, digits, _ and ., and it cannot be a cell address)"
-                ));
-            }
-            if taken.contains(&n.to_lowercase()) {
-                return Err(ras_i18n::trf!(
-                    "名前 `{n}` は既に使われています",
-                    "The name `{n}` is already used"
-                ));
-            }
-            n.to_string()
-        }
-        None => (1..)
-            .map(|n| format!("テーブル{n}"))
-            .find(|n| !taken.contains(&n.to_lowercase()))
-            .unwrap_or_default(),
-    };
+    let name = table_name(name, &taken)?;
     let id = top + 1;
     let a1 = range.a1();
     let cols: String = columns
@@ -1115,6 +1094,65 @@ pub(super) fn table_on(
     }
     let doc = edits.apply(&sdoc);
     s.finish(Some(doc))
+}
+
+/// [`table`] made on the workbook's model: the same name (given, or テーブル<n>), columns
+/// (named by the headings) and style.
+pub(super) fn table_on_model(
+    book: &mut Book,
+    sheet: &str,
+    range: RangeRef,
+    name: Option<&str>,
+) -> Result<()> {
+    use umya_spreadsheet::{ShowColumn, ShowStripes, Table, TableColumn, TableStyleInfo};
+    let si = sheet_index(book, sheet)?;
+    let head = RangeRef::new(range.start, CellRef::new(range.start.row, range.end.col));
+    let shown: Vec<String> = book.cells(si, head)?.into_iter().map(|c| c.text).collect();
+    let columns = headings(&shown);
+    let mut taken = book.all_table_names();
+    taken.extend(book.all_defined_names());
+    let name = table_name(name, &taken)?;
+    let at = |c: CellRef| (c.col + 1, c.row + 1);
+    let mut table = Table::new(&name, (at(range.start), at(range.end)));
+    for c in &columns {
+        table.add_column(TableColumn::new(c));
+    }
+    table.set_totals_row_shown(false);
+    table.set_style_info(Some(TableStyleInfo::new(
+        "TableStyleMedium2",
+        ShowColumn::Hide,
+        ShowColumn::Hide,
+        ShowStripes::Show,
+        ShowStripes::Hide,
+    )));
+    book.add_table(si, table)
+}
+
+/// The name of a new table: `name` as given (a name Excel takes, not one of `taken`, the names
+/// of the workbook lowercase), or the first テーブル<n> free.
+fn table_name(name: Option<&str>, taken: &HashSet<String>) -> Result<String> {
+    Ok(match name {
+        Some(n) => {
+            let n = n.trim();
+            if !table_name_ok(n) {
+                return Err(ras_i18n::trf!(
+                    "テーブル名 `{n}` は使えません（先頭は文字か _、ほかは文字・数字・_・. で、セルの番地と同じものは使えません）",
+                    "The table name `{n}` cannot be used (it starts with a letter or _, the rest are letters, digits, _ and ., and it cannot be a cell address)"
+                ));
+            }
+            if taken.contains(&n.to_lowercase()) {
+                return Err(ras_i18n::trf!(
+                    "名前 `{n}` は既に使われています",
+                    "The name `{n}` is already used"
+                ));
+            }
+            n.to_string()
+        }
+        None => (1..)
+            .map(|n| format!("テーブル{n}"))
+            .find(|n| !taken.contains(&n.to_lowercase()))
+            .unwrap_or_default(),
+    })
 }
 
 /// The table `name` of sheet `sheet` made to cover `range` (テーブルのサイズ変更,
@@ -1196,6 +1234,105 @@ pub(super) fn table_resize_plan(
         .attr(&doc, "totalsRowCount")
         .and_then(|n| n.parse().ok())
         .unwrap_or(0);
+    let names_now: Vec<String> = root
+        .child("tableColumns")
+        .map(|c| {
+            c.children
+                .iter()
+                .filter(|c| c.local() == "tableColumn")
+                .filter_map(|c| c.attr(&doc, "name"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let had = Had {
+        old,
+        header,
+        totals,
+        names: names_now,
+    };
+    let Some((ops, names)) = resize_cells(book, sheet, &had, range)? else {
+        return Ok(None);
+    };
+    Ok(Some(Resize {
+        ops,
+        old,
+        part,
+        names,
+        totals,
+    }))
+}
+
+/// [`table_resize`] on the workbook `book`.
+pub(super) fn table_resize_on_model(
+    book: &mut Book,
+    sheet: &str,
+    name: &str,
+    range: RangeRef,
+) -> Result<()> {
+    let si = sheet_index(book, sheet)?;
+    let missing = || ras_i18n::trf!("テーブル `{name}` がありません", "No table `{name}`");
+    let had = book
+        .edit_table(si, name, |t| {
+            let (a, b) = t.area();
+            let at =
+                |c: &umya_spreadsheet::Coordinate| CellRef::new(c.row_num() - 1, c.col_num() - 1);
+            Had {
+                old: RangeRef::new(at(a), at(b)),
+                header: t.header_row_count() != 0,
+                totals: t.totals_row_count(),
+                names: t.columns().iter().map(|c| c.name().to_string()).collect(),
+            }
+        })?
+        .ok_or_else(missing)?;
+    let totals = had.totals;
+    let Some((ops, names)) = resize_cells(book, sheet, &had, range)? else {
+        return Ok(());
+    };
+    super::model::edit_book(book, &ops)?;
+    book.edit_table(si, name, |t| {
+        let at = |c: CellRef| (c.col + 1, c.row + 1);
+        t.set_area((at(range.start), at(range.end)));
+        if !t.auto_filter().range().range().is_empty() {
+            let filter = RangeRef::new(
+                range.start,
+                CellRef::new(range.end.row - totals, range.end.col),
+            );
+            t.auto_filter_mut().set_range(filter.a1());
+        }
+        let keep = t.columns().len().min(names.len());
+        t.truncate_columns(keep);
+        for n in &names[keep..] {
+            t.add_column(umya_spreadsheet::TableColumn::new(n));
+        }
+    })?
+    .ok_or_else(missing)?;
+    Ok(())
+}
+
+/// What a table had before it is given another range.
+struct Had {
+    old: RangeRef,
+    header: bool,
+    totals: u32,
+    names: Vec<String>,
+}
+
+/// The edits of the cells giving the table that `had` the range `range` makes (the headings of
+/// the columns added, the formulas of its calculated columns continued), and the names of its
+/// columns then. None when the table has that range already.
+fn resize_cells(
+    book: &mut Book,
+    sheet: &str,
+    had: &Had,
+    range: RangeRef,
+) -> Result<Option<(Vec<Op>, Vec<String>)>> {
+    let Had {
+        old,
+        header,
+        totals,
+        names: names_now,
+    } = had;
+    let (old, header, totals) = (*old, *header, *totals);
     if range.start != old.start {
         return Err(ras_i18n::tr!(
             "テーブルの見出しは同じ行のままで、範囲は元のテーブルと同じセルから始めてください",
@@ -1216,16 +1353,6 @@ pub(super) fn table_resize_plan(
     // The headings of the columns added, and the formulas to continue.
     let si = sheet_index(book, sheet)?;
     let mut ops: Vec<Op> = Vec::new();
-    let names_now: Vec<String> = root
-        .child("tableColumns")
-        .map(|c| {
-            c.children
-                .iter()
-                .filter(|c| c.local() == "tableColumn")
-                .filter_map(|c| c.attr(&doc, "name"))
-                .collect()
-        })
-        .unwrap_or_default();
     let keep = names_now.len().min(range.width() as usize);
     let mut names: Vec<String> = names_now[..keep].to_vec();
     if header && range.width() as usize > keep {
@@ -1288,13 +1415,7 @@ pub(super) fn table_resize_plan(
             }
         }
     }
-    Ok(Some(Resize {
-        ops,
-        old,
-        part,
-        names,
-        totals,
-    }))
+    Ok(Some((ops, names)))
 }
 
 impl Resize {

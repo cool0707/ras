@@ -57,6 +57,17 @@ const CASES: &[&str] = &[
     r##"{"op":"filterBy","column":"D","top":1}"##,
     r##"[{"op":"set","sheet":"Summary","range":"B1","text":"=Total*10"},{"op":"set","range":"F1","text":"=SUM(Items)"},{"op":"name","name":"Sum","ref":"=Data!$D$6","old":{"name":"Total"}},{"op":"name","name":"Fruits","ref":"=Data!$A$2:$A$5","old":{"name":"items"}}]"##,
     r##"[{"op":"name","name":"Rate","scope":"Summary","ref":"=0.1"},{"op":"set","sheet":"Summary","range":"B1","text":"=Rate*10"},{"op":"set","range":"F1","text":"=Summary!Rate*2"},{"op":"name","name":"Tax","ref":"=0.2","old":{"name":"Rate","scope":"Summary"}}]"##,
+    r##"{"op":"filter","off":true}"##,
+    r##"{"op":"filter","range":"B2:C4"}"##,
+    r##"{"op":"filter","sheet":"Summary","range":"A1:B3"}"##,
+    r##"{"op":"table","range":"A1:D5"}"##,
+    r##"{"op":"table","sheet":"Summary","range":"A1:B3","name":"集計"}"##,
+    r##"{"op":"table","range":"F2:G4","header":false}"##,
+    r##"[{"op":"values","at":"F1","rows":[["a","","a",""],["1","2","3","4"]]},{"op":"table","range":"F1:I2"}]"##,
+    r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:F8"}]"##,
+    r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:B3"}]"##,
+    r##"[{"op":"table","range":"A1:D4","name":"T"},{"op":"tableResize","table":"t","range":"A1:D5"}]"##,
+    r##"[{"op":"table","range":"F2:G4","header":false},{"op":"tableResize","table":"テーブル1","range":"F2:H6"}]"##,
 ];
 
 /// The edits of the sheets of each case, made both ways.
@@ -114,6 +125,14 @@ const SHEET_CASES: &[&str] = &[
     r##"[{"op":"link","range":"C2","to":"Summary!A1"},{"op":"link","range":"A1:C10","off":true}]"##,
     r##"{"op":"link","sheet":"Summary","range":"B2","url":"mailto:a@example.com"}"##,
     r##"{"op":"link","range":"B2","off":true}"##,
+    r##"{"op":"table","range":"A1:D5"}"##,
+    r##"{"op":"table","sheet":"Summary","range":"A1:B3","name":"集計"}"##,
+    r##"{"op":"table","range":"F2:G4","header":false}"##,
+    r##"[{"op":"values","at":"F1","rows":[["a","","a",""],["1","2","3","4"]]},{"op":"table","range":"F1:I2"}]"##,
+    r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:F8"}]"##,
+    r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:B3"}]"##,
+    r##"[{"op":"table","range":"A1:D4","name":"T"},{"op":"tableResize","table":"t","range":"A1:D5"}]"##,
+    r##"[{"op":"table","range":"F2:G4","header":false},{"op":"tableResize","table":"テーブル1","range":"F2:H6"}]"##,
 ];
 
 #[test]
@@ -146,6 +165,7 @@ fn the_edits_of_the_sheets_made_on_the_model_are_those_made_on_the_file() {
                         b.validation_rules(si),
                         notes(b, si),
                         links(b, si),
+                        b.tables_of(si).unwrap(),
                     )
                 })
                 .collect()
