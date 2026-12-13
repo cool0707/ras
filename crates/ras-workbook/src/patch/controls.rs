@@ -2412,7 +2412,7 @@ fn vml_shape(k: &Kind, id: u32, style: &str, anchor: &str, c: &FormControl, text
     let link = opt("FmlaLink", &c.link);
     let macro_ = opt(
         "FmlaMacro",
-        &c.macro_name.as_ref().map(|m| format!("[0]!{m}")),
+        &c.macro_name.as_deref().map(super::macro_value),
     );
     let range = opt("FmlaRange", &c.range);
     let (attrs, inner, data) = match k.key {
@@ -2674,7 +2674,7 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
         let macro_ = c
             .macro_name
             .as_ref()
-            .map(|m| format!(" macro=\"[0]!{}\"", scan::escape(m)))
+            .map(|m| format!(" macro=\"{}\"", scan::escape(&super::macro_value(m))))
             .unwrap_or_default();
         put_entry(&mut s, &rid, |e| {
             let (p, r) = (&e.p, &e.r);
@@ -3455,6 +3455,8 @@ pub(super) fn shown_and_macro(
     hidden: Option<bool>,
     macro_: Option<&Option<String>>,
 ) -> Result<Vec<u8>> {
+    let macro_ = macro_.map(|m| m.as_deref().map(super::macro_value));
+    let macro_ = macro_.as_ref();
     let mut s = Sheet::open(bytes, sheet)?;
     let sdoc = s.doc.clone();
     let root = tree(&sdoc, &s.part)?;

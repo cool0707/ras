@@ -20,7 +20,7 @@ pub(super) fn assign(
     shape: Option<u32>,
     name: &str,
 ) -> Result<Vec<u8>> {
-    let value = format!("[0]!{name}");
+    let value = super::macro_value(name);
     let mut pack = Pack::open(bytes)?;
     let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",

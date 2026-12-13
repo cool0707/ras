@@ -51,6 +51,7 @@ pub fn on_model(op: &Op) -> bool {
                         | Op::ShowAll { .. }
                         | Op::Comment { .. }
                         | Op::ExternalLink { .. }
+                        | Op::Macro { .. }
                 )
         }
     }
@@ -275,6 +276,34 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             } => {
                 let si = sheet_index(book, sheet)?;
                 book.set_outline_summary(si, *below, *right)?;
+            }
+            Op::Macro {
+                sheet,
+                object,
+                shape,
+                name,
+            } => {
+                // (The edit of the object that runs it, as the model's edits of the objects make it.)
+                let si = sheet_index(book, sheet)?;
+                let mut edit = serde_json::json!({ "op": "object", "macro": name });
+                if !object.is_empty() {
+                    edit["name"] = object.as_str().into();
+                }
+                if let Some(s) = shape {
+                    edit["shape"] = (*s).into();
+                }
+                // (Refused as the file refuses it: no such object, or one that runs none, a group.)
+                book.edit_objects(si, &edit).map_err(|_| {
+                    ras_i18n::trf!(
+                        "シート `{sheet}` に、マクロを登録できるオブジェクト `{}` がありません",
+                        "The sheet `{sheet}` has no object `{}` that a macro can be assigned to",
+                        if object.is_empty() {
+                            shape.map(|s| format!("_x0000_s{s}")).unwrap_or_default()
+                        } else {
+                            object.to_string()
+                        }
+                    )
+                })?;
             }
             Op::ExternalLink {
                 action,

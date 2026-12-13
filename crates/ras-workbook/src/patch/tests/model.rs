@@ -672,3 +672,41 @@ fn external_links_edited_on_the_model_are_those_edited_on_the_file() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn macros_assigned_on_the_model_are_those_assigned_on_the_file() {
+    let ops = ops(
+        r#"[{"op":"macro","shape":1025,"macro":"Sheet1.runIt"},{"op":"macro","object":"Chart 1","macro":"Sheet1.chartClick"}]"#,
+    );
+    assert!(ops.iter().all(on_model));
+    let by_file = apply(BOOK, &ops).unwrap();
+    let by_model = apply_on_model(BOOK, &ops).unwrap();
+    let vml = super::part(&by_model, "xl/drawings/vmlDrawing1.vml");
+    assert!(
+        vml.contains("<x:FmlaMacro>[0]!Sheet1.runIt</x:FmlaMacro>"),
+        "{vml}"
+    );
+    assert!(!vml.contains("say_hello"));
+    let drawing = super::part(&by_model, "xl/drawings/drawing1.xml");
+    assert!(
+        drawing.contains("macro=\"[0]!Sheet1.chartClick\""),
+        "{drawing}"
+    );
+    // The controls and objects as the workbook reads them. (The model writes the button, which
+    // has only its VML shape, in full: with the name Excel gives it, "Button 1".)
+    let state = |bytes: &[u8]| {
+        let b = Book::open_bytes(bytes).unwrap();
+        let mut list = b.controls_state(0);
+        for c in list.as_array_mut().into_iter().flatten() {
+            c.as_object_mut().unwrap().remove("name");
+        }
+        (list, b.controls_state(1))
+    };
+    assert_eq!(state(&by_file), state(&by_model));
+    // Refused alike.
+    let none = self::ops(r#"{"op":"macro","object":"なし","macro":"Sheet1.a"}"#);
+    assert_eq!(
+        apply(BOOK, &none).unwrap_err(),
+        apply_on_model(BOOK, &none).unwrap_err()
+    );
+}

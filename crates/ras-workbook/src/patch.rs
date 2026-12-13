@@ -4198,6 +4198,16 @@ fn deduped_rows(
     Ok(Some((rows, columns)))
 }
 
+/// A macro as Excel writes it where an object or a control runs it: one of the workbook
+/// (`Module1.run`) as `[0]!Module1.run`; one named with its workbook as it is.
+pub(super) fn macro_value(name: &str) -> String {
+    if name.contains('!') {
+        name.to_string()
+    } else {
+        format!("[0]!{name}")
+    }
+}
+
 /// The range `Op::Filter` puts the filter on (a single cell stands for the data around it).
 fn filter_range(book: &mut Book, si: usize, range: Option<RangeRef>) -> Option<RangeRef> {
     range.map(|r| {

@@ -1388,7 +1388,10 @@ fn group_member(
                 label()
             ));
         }
-        own.push(("macro", Some(m.clone().unwrap_or_default())));
+        own.push((
+            "macro",
+            Some(m.as_deref().map(super::macro_value).unwrap_or_default()),
+        ));
     }
     if !own.is_empty() {
         edits.replace(member.open.clone(), tag_with(doc, member, &own));
@@ -1780,7 +1783,10 @@ fn properties(
                     "A macro cannot be assigned to `{name}`"
                 )
             })?;
-        own.push(("macro", Some(m.clone().unwrap_or_default())));
+        own.push((
+            "macro",
+            Some(m.as_deref().map(super::macro_value).unwrap_or_default()),
+        ));
     }
     if let Some(obj) = object_of(a).filter(|_| !own.is_empty()) {
         edits.replace(obj.open.clone(), tag_with(doc, obj, &own));
