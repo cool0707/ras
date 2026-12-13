@@ -1088,10 +1088,8 @@ impl Book {
                 .filter(|c| *c.style() != plain)
                 .map(|c| c.col_num())
                 .collect();
-            let own = |c: &umya_spreadsheet::Cell| {
-                *c.style() != plain
-                    || lined_rows.contains(&c.coordinate().row_num())
-                    || lined_cols.contains(&c.coordinate().col_num())
+            let own = |col: u32, row: u32, c: &umya_spreadsheet::Cell| {
+                *c.style() != plain || lined_rows.contains(&row) || lined_cols.contains(&col)
             };
             match &only {
                 Some(list) => {
@@ -1099,7 +1097,9 @@ impl Book {
                     for p in list {
                         let key = (p.row, p.col);
                         if !by_at.contains_key(&key)
-                            && (ws.cell((p.col + 1, p.row + 1)).is_some_and(own)
+                            && (ws
+                                .cell((p.col + 1, p.row + 1))
+                                .is_some_and(|c| own(p.col + 1, p.row + 1, c))
                                 || tables.contains_key(&key)
                                 || cond.contains_key(&key))
                         {
@@ -1108,9 +1108,12 @@ impl Book {
                     }
                 }
                 None => {
-                    for c in ws.cells() {
-                        let p = at_of(c);
-                        if shown.contains(p) && !by_at.contains_key(&(p.row, p.col)) && own(c) {
+                    for (col, row, c) in ws.cells() {
+                        let p = at_of(col, row);
+                        if shown.contains(p)
+                            && !by_at.contains_key(&(p.row, p.col))
+                            && own(col, row, c)
+                        {
                             at.push((p.row, p.col));
                         }
                     }

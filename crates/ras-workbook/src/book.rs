@@ -2178,8 +2178,8 @@ impl Book {
         }
         // Formatted cells count too, as in Excel.
         if let Ok(ws) = self.file.sheet(si) {
-            for c in ws.cells() {
-                let at = at_of(c);
+            for (col, row, _) in ws.cells() {
+                let at = at_of(col, row);
                 r = Some(r.map_or(RangeRef::cell(at), |x| x.union(&RangeRef::cell(at))));
             }
         }

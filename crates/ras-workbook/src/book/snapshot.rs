@@ -326,9 +326,9 @@ impl Book {
         self.flush();
         let mut kept: HashMap<(usize, CellRef), Formula> = HashMap::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
-            for c in ws.cell_collection().iter_collection() {
+            for (col, row, c) in ws.cells() {
                 let Some(f) = c.formula_obj() else { continue };
-                let at = at_of(c);
+                let at = at_of(col, row);
                 if overwritten.iter().any(|(s, r)| *s == si && r.contains(at)) || f.has_parsed() {
                     continue;
                 }
@@ -349,8 +349,9 @@ impl Book {
             };
             // (With the cells the file has for what the arrays spill.)
             let spilled = ws.spilled_cells();
-            for c in ws.cells().into_iter().chain(spilled.iter()) {
-                let at = at_of(c);
+            let spilled = spilled.iter().map(|(col, row, c)| (*col, *row, c));
+            for (col, row, c) in ws.cells().chain(spilled) {
+                let at = at_of(col, row);
                 // (`store` keeps such a formula in the file's cell with the value it has now.)
                 let held = kept.remove(&(si, at));
                 let formula = match c.formula_obj() {

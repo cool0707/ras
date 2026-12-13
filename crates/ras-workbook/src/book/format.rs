@@ -226,9 +226,8 @@ impl Book {
         if let Ok(ws) = self.file.sheet(si) {
             out.extend(
                 ws.cells()
-                    .iter()
-                    .filter(|c| r.contains(at_of(c)))
-                    .map(|c| c.style().clone()),
+                    .filter(|(col, row, _)| r.contains(at_of(*col, *row)))
+                    .map(|(_, _, c)| c.style().clone()),
             );
         }
         out
@@ -330,8 +329,8 @@ impl Book {
             }
         }
         if passed {
-            for c in ws.cells_mut() {
-                if r.contains(at_of(c)) {
+            for (col, row, c) in ws.cells_mut() {
+                if r.contains(at_of(col, row)) {
                     from_normal(c.style_mut());
                 }
             }

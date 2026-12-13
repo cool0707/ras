@@ -159,8 +159,8 @@ impl Book {
         // The cells of `r`: those stored in the file (formatted ones too) and those with values.
         let mut cells: BTreeSet<(u32, u32)> = BTreeSet::new();
         if let Ok(ws) = self.file.sheet(si) {
-            for c in ws.cells() {
-                let at = super::at_of(c);
+            for (col, row, _) in ws.cells() {
+                let at = super::at_of(col, row);
                 if r.contains(at) {
                     cells.insert((at.row, at.col));
                 }

@@ -158,8 +158,7 @@ impl Book {
                 .collect();
         }
         ws.cells()
-            .iter()
-            .map(|c| (super::at_of(c), c))
+            .map(|(col, row, c)| (super::at_of(col, row), c))
             .filter(|(at, c)| r.contains(*at) && *c.style() != plain)
             .map(|(at, c)| (at, c.style().clone()))
             .collect()

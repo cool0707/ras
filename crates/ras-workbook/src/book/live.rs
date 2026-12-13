@@ -118,7 +118,7 @@ pub struct Saved {
     si: usize,
     range: RangeRef,
     model: Vec<(CellRef, Held)>,
-    file: Vec<Cell>,
+    file: Vec<(CellRef, Cell)>,
 }
 
 /// `r` and the cells around it: those drawn again when the formats of the cells of `r` change
@@ -430,8 +430,7 @@ impl Book {
                 .collect()
         } else {
             ws.cells()
-                .into_iter()
-                .map(at_of)
+                .map(|(col, row, _)| at_of(col, row))
                 .filter(|at| r.contains(*at))
                 .collect()
         }
@@ -548,7 +547,7 @@ impl Book {
             Ok(ws) => self
                 .file_cells_in(si, r)
                 .into_iter()
-                .filter_map(|at| ws.cell(coord(at)).cloned())
+                .filter_map(|at| ws.cell(coord(at)).map(|c| (at, c.clone())))
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -606,9 +605,9 @@ impl Book {
             for at in &drawn {
                 ws.remove_cell(coord(*at));
             }
-            for c in file {
-                drawn.push(at_of(&c));
-                ws.set_cell(c);
+            for (at, c) in file {
+                drawn.push(at);
+                ws.set_cell(coord(at), c);
             }
         }
         for (at, _) in model {

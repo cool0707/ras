@@ -1126,9 +1126,8 @@ fn taken_and_made(
                 };
                 let places: Vec<(u32, u32)> = ws
                     .cells()
-                    .into_iter()
-                    .filter(|c| c.is_formula() && c.formula().contains('['))
-                    .map(|c| (c.coordinate().col_num(), c.coordinate().row_num()))
+                    .filter(|(_, _, c)| c.is_formula() && c.formula().contains('['))
+                    .map(|(col, row, _)| (col, row))
                     .collect();
                 if !places.is_empty() {
                     back.push(

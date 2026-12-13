@@ -365,9 +365,9 @@ impl Book {
     pub(crate) fn kept_formulas(&self) -> Vec<(usize, CellRef, String, Option<RangeRef>)> {
         let mut out = Vec::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
-            for c in ws.cell_collection().iter_collection() {
+            for (col, row, c) in ws.cells() {
                 let Some(f) = c.formula_obj() else { continue };
-                let at = at_of(c);
+                let at = at_of(col, row);
                 // (The formulas the engine calculates are kept as parsed.)
                 if f.has_parsed() {
                     continue;
@@ -479,12 +479,11 @@ impl Book {
         for ws in self.file.sheet_collection_mut() {
             let cells: Vec<(u32, u32)> = ws
                 .cells()
-                .iter()
-                .filter(|c| {
+                .filter(|(_, _, c)| {
                     c.formula_obj()
                         .is_some_and(|f| !link_refs(f.text()).is_empty())
                 })
-                .map(|c| (c.coordinate().col_num(), c.coordinate().row_num()))
+                .map(|(col, row, _)| (col, row))
                 .collect();
             for at in cells {
                 let c = ws.cell_mut(at);

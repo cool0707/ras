@@ -352,7 +352,7 @@ impl Book {
                 continue;
             };
             let mut written = Vec::new();
-            for c in ws.cells_mut() {
+            for (col, row, c) in ws.cells_mut() {
                 let Some(old) = super::grid::parsed_arc(c) else {
                     continue;
                 };
@@ -368,7 +368,7 @@ impl Book {
                 // (The text the file has of it is written when the file is saved.)
                 // (Where the cell is now, though it may be about to move: the cells that move
                 // together still read as one shape.)
-                let at = super::at_of(c);
+                let at = super::at_of(col, row);
                 self.shapes.share(&mut new, at);
                 if let Some(f) = c.cell_value_mut().formula_obj_mut() {
                     f.set_parsed(Some(super::grid::kept(Arc::new(new))));
@@ -450,9 +450,8 @@ impl Book {
         };
         let styles: Vec<(u32, umya_spreadsheet::Style)> = ws
             .cells()
-            .iter()
-            .filter_map(|c| {
-                let (row, col) = (c.coordinate().row_num() - 1, c.coordinate().col_num() - 1);
+            .filter_map(|(col, row, c)| {
+                let (row, col) = (row - 1, col - 1);
                 let (line, other) = if axis == Axis::Rows {
                     (row, col)
                 } else {
