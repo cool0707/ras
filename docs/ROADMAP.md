@@ -39,7 +39,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 64 | P3 | Excel の実機での確認 | 埋め込みが Excel 2021・Microsoft 365・Excel for the web での保存（上書き・名前を付けて・`.xlsb`）で残ること、`ras sync` での `CustomXMLParts` の書き込み |
+| 64 | P3 | Excel の実機での確認 | 埋め込みが Microsoft 365・Excel for the web での保存で残ること。Excel 2021 では確認した（2026-12-14: 上書き・名前を付けて・`.xlsb`・`.xlsb` から `.xlsm` で残り、`ras unpack --web` で同じソースが取り出せる。`ras sync` は開いているブックに書き・変わったソースで置き換え・同じなら触らず・`web = false` で消し、保存したファイルもそうなる） |
 
 ## テスト・Excel での実行
 
@@ -55,8 +55,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 7 | P3 | Excel で開いているブックの編集 | 今はエラーにする |
 | 7 | P3 | シートプレビューに無い Excel の機能 | ブックの共有（レガシの共有ブックと変更履歴）、スレッド形式のコメントの Microsoft 365 での確認とメンション（@） |
 | 7 | P3 | シートプレビューの操作の細かい残り | 数式の入力中にほかのシートのセルをクリックして参照を入れる、Shift+ドラッグでの挿入、アイコンを 1 つずつ選んだアイコン セット、図形のグラデーション・線の種類・ぼかしと 3-D・文字の書式 |
-| 7 | P3 | 図形の文字のはみ出しの Excel での確認 | 「はみ出す文字を表示しない」で文字を切る範囲（図形の四角から内部の余白を引くか）と、「テキストに合わせて図形のサイズを調整する」の高さが、角丸四角形・扇形などで Excel と同じかを確かめる |
-| 81 | P3 | ふりがな | `PHONETIC` はセルのふりがな（`rPh`）と種類（`phoneticPr`）を読むが、書く側がない。(1) 互換レイヤーの `Range.Phonetic`・`Phonetics`・`SetPhonetic`、`Characters.PhoneticCharacters`、`Application.GetPhonetic`（読みを作る逆変換は IME が要るので、辞書なしでできる範囲を決める）。(2) ふりがなだけを変えたときに、そのセルを読む `PHONETIC` を計算し直す（変えたセルを `Calc::cells_changed` に渡す）。(3) セルに値を書いたときのふりがな: 今は同じ文字列を書き直すと残る。Excel の動きに合わせる。(4) シートプレビューでのふりがなの表示・編集（「ふりがなの表示」「ふりがなの編集」「ふりがなの設定」）と `ras book edit`。(5) Excel の実機での確認: 文字列が種類の設定を持たないときにシートの既定を使うか、数式の結果・スピルした値のかなを変換するか、結合セルの左上以外を指したときの結果 |
+| 81 | P3 | ふりがな | `PHONETIC` はセルのふりがな（`rPh`）と種類（`phoneticPr`）を読むが、書く側がない。(1) 互換レイヤーの `Range.Phonetic`・`Phonetics`・`SetPhonetic`、`Characters.PhoneticCharacters`、`Application.GetPhonetic`（読みを作る逆変換は IME が要るので、辞書なしでできる範囲を決める）。(2) ふりがなだけを変えたときに、そのセルを読む `PHONETIC` を計算し直す（変えたセルを `Calc::cells_changed` に渡す）。(3) セルに値を書いたときのふりがな: 今は同じ文字列を書き直すと残る。Excel の動きに合わせる。(4) シートプレビューでのふりがなの表示・編集（「ふりがなの表示」「ふりがなの編集」「ふりがなの設定」）と `ras book edit`。(5) は Excel 2021 で確認して合わせた（2026-12-14: 読みの無い文字列はシートの既定の種類、読みがあり `phoneticPr` の無い文字列はシートによらず半角カタカナ、数式のセルとスピルした値は空の文字列、結合セルの左上以外は空の文字列。ファイルの数式の `PHONETIC` の引数は参照のまま読む） |
 
 ## 言語・コンパイラ
 
@@ -83,7 +82,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 4 | 機械可読の診断（`--message-format json`）とエラーの説明（`ras explain`） | CLI | §14.15 |
 | 5 | 互換レイヤーで使えない API の事前警告（`ras check --target stand-in`） | 互換レイヤー | §14.15、§14.10.8 |
 | 6 | ダイアログ・外部呼び出しの置き換え（`ras run` のオプション、`launch.json` の `answers`） | 実行 | §14.13、[Excel なしで動かす](site/guide/run.md) |
-| 7 | シートの表示と編集（シートプレビュー、`ras book view` / `edit`）。すべての編集を Excel で開いて確認（残りは上） | シートプレビュー | §14.14、[ブックを編集する](site/guide/book-edit.md) |
+| 7 | シートの表示と編集（シートプレビュー、`ras book view` / `edit`）。すべての編集を Excel で開いて確認（残りは上）。図形の文字は Excel 2021 と同じ範囲で切り、「テキストに合わせて図形のサイズを調整する」は図形の種類の文字の領域で高さを決め、行の高さは文字とフォントで変える（2026-12-14） | シートプレビュー | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 8 | AI 向けの短いドキュメント（`AGENTS.md`・[早見表](cheatsheet.md)・`llms.txt`） | CLI | [AI エージェントと使う](site/guide/ai.md) |
 | 9 | 生成 VBA の構文検査（32bit / 64bit、`E0904`） | コンパイラ | §13.8 |
 | 10 | Windows と Excel のある self-hosted runner での CI の例（`ras agent` は上） | テスト | [テスト](site/guide/test.md) |

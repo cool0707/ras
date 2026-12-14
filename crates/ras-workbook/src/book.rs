@@ -2773,6 +2773,7 @@ mod ext_links;
 mod fit;
 mod grid;
 pub use fit::text_box_size;
+pub(crate) use fit::wide;
 mod format;
 mod inspect;
 mod links;

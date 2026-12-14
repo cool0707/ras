@@ -1489,7 +1489,11 @@ fn pack_web_embeds_the_sources_and_unpack_web_takes_them_out() {
         std::fs::read_to_string(dir.join("src/report.ras")).unwrap()
     );
     let restored = std::fs::read_to_string(out_dir.join("ras.toml")).unwrap();
-    assert!(restored.contains("Book.xlsm"), "{restored}");
+    // Relative to the extracted project (not Windows' `\\?\C:\…`).
+    assert!(
+        restored.contains("workbook = \"../proj/Book.xlsm\""),
+        "{restored}"
+    );
     let (ok, out) = ras(&out_dir, &["check"]);
     assert!(ok, "{out}");
     // Not over files that are there.

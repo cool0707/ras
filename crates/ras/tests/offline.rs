@@ -3927,6 +3927,17 @@ export function go() {
     t2.textRange.text = "L1\rL2\rL3";
     debug.print(`${s.top} ${Math.round(s.height * 10) / 10} ${s.width}`);
     try { t.verticalOverflow = 3; debug.print("3 ok"); } catch (e) { debug.print(`3 ${e.code}`); }
+    // Japanese lines (18.6 points), in the text box of the geometry: Excel 2021 gives 63.0,
+    // 69.7, 88.6 and 125.2 (a little less than the geometry's text box would hold).
+    let heights = "";
+    for (const k of [msoShapeRectangle, msoShapeRoundedRectangle, msoShapeOval, msoShapeDiamond]) {
+        const o = ws.shapes.addShape(k, 300, 20, 90, 40);
+        const o2: any = o.textFrame2;
+        o2.textRange.text = "行1\r行2\r行3";
+        o2.autoSize = 1;
+        heights += ` ${Math.round(o.height * 10) / 10}`;
+    }
+    debug.print(heights.trim());
 }
 "#,
     )
@@ -3941,7 +3952,8 @@ export function go() {
             "1 1 false 0",
             "0 2 true 1",
             "20 47.9 100",
-            "3 1004"
+            "3 1004",
+            "63 69.8 89.1 126"
         ],
         "{out}"
     );

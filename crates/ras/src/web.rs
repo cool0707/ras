@@ -152,14 +152,15 @@ pub fn unpack(book: &Path, out: &Path) -> Result<std::process::ExitCode, String>
             there.join(", ")
         ));
     }
-    let book_abs = std::fs::canonicalize(book).unwrap_or_else(|_| book.to_path_buf());
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let book_path = workbook_path(book, out);
     for (path, data) in &embedded.files {
         let target = out.join(path);
         if let Some(dir) = target.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let data = if path == "ras.toml" {
-            with_workbook(&String::from_utf8_lossy(data), &book_abs).into_bytes()
+            with_workbook(&String::from_utf8_lossy(data), &book_path).into_bytes()
         } else {
             data.clone()
         };
@@ -177,6 +178,32 @@ pub fn unpack(book: &Path, out: &Path) -> Result<std::process::ExitCode, String>
         )
     );
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// `book` as the extracted project in `out` names it: relative to `out` when both are on the
+/// same drive, else the full path (without Windows' `\\?\` prefix).
+fn workbook_path(book: &Path, out: &Path) -> std::path::PathBuf {
+    fn full(p: &Path) -> std::path::PathBuf {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        match p.to_string_lossy().strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with(r"UNC\") => rest.into(),
+            _ => p.clone(),
+        }
+    }
+    let (book, out) = (full(book), full(out));
+    let (b, o): (Vec<_>, Vec<_>) = (book.components().collect(), out.components().collect());
+    if b.first() != o.first() {
+        return book;
+    }
+    let same = b.iter().zip(&o).take_while(|(x, y)| x == y).count();
+    let mut rel = std::path::PathBuf::new();
+    for _ in same..o.len() {
+        rel.push("..");
+    }
+    for c in &b[same..] {
+        rel.push(c);
+    }
+    rel
 }
 
 /// `ras.toml` with `project.workbook` set to `book`.

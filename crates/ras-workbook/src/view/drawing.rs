@@ -18,6 +18,9 @@ use umya_spreadsheet::drawingml::EMU_PT;
 use umya_spreadsheet::drawingml::anchor::{Anchor, Xfrm, anchor_of, xfrm};
 use umya_spreadsheet::drawingml::color::{alpha_of, color_of, fill_color, style_ref};
 use umya_spreadsheet::drawingml::geometry as geom;
+use umya_spreadsheet::metrics::shape_line_height;
+
+use crate::book::wide;
 use umya_spreadsheet::drawingml::model::SheetDrawing;
 use umya_spreadsheet::drawingml::package::Package;
 use umya_spreadsheet::tree::Tree;
@@ -1248,7 +1251,8 @@ fn overflow_of(tx: Option<Element<'_>>) -> (u8, u8) {
 }
 
 /// The text box of a shape as the stand-in sizes the shape to its text: `{ anchor ("t", "ctr",
-/// "b"), wrap, inset: [left, top, right, bottom] (points), align ("l", "ctr", "r"), font, size }`
+/// "b"), wrap, inset: [left, top, right, bottom] (points), align ("l", "ctr", "r"), font, size,
+/// room (`geometry_room`) }
 /// (the font of its first run, else Calibri 11, as Excel's shapes have it).
 fn fit_box_of(sp: Element<'_>) -> serde_json::Value {
     let tx = sp.child("txBody");
@@ -1283,14 +1287,18 @@ fn fit_box_of(sp: Element<'_>) -> serde_json::Value {
         .and_then(|x| x.attr("algn"))
         .filter(|a| matches!(*a, "ctr" | "r"))
         .unwrap_or("l");
-    serde_json::json!({
+    let mut out = serde_json::json!({
         "anchor": anchor,
         "wrap": body.and_then(|b| b.attr("wrap")) != Some("none"),
         "inset": [ins("lIns", 91440.0), ins("tIns", 45720.0), ins("rIns", 91440.0), ins("bIns", 45720.0)],
         "align": align,
         "font": font,
         "size": size,
-    })
+    });
+    if let Some(room) = geometry_room(sp) {
+        out["room"] = room;
+    }
+    out
 }
 
 /// The text box of a shape as `text_html` draws it (a shape without text: as one is given,
@@ -1316,7 +1324,7 @@ fn text_box_of(ctx: &Ctx, sp: Element<'_>) -> serde_json::Value {
         .map(|(c, _)| c)
         .unwrap_or_else(|| "#000000".into());
     let (horz, vert) = overflow_of(tx);
-    serde_json::json!({
+    let mut out = serde_json::json!({
         "anchor": anchor,
         "wrap": body.and_then(|b| b.attr("wrap")) != Some("none"),
         // テキストを図形からはみ出して表示する (both ways), テキストに合わせて図形のサイズを調整する.
@@ -1324,7 +1332,57 @@ fn text_box_of(ctx: &Ctx, sp: Element<'_>) -> serde_json::Value {
         "autoFit": body.is_some_and(|b| b.child("spAutoFit").is_some()),
         "inset": [ins("lIns", 91440.0), ins("tIns", 45720.0), ins("rIns", 91440.0), ins("bIns", 45720.0)],
         "color": color,
-    })
+    });
+    if let Some(room) = geometry_room(sp) {
+        out["room"] = room;
+    }
+    // The height of a line per point, of letters and of Japanese, in the fonts of its first run
+    // (the text typed into it is laid out so).
+    let p = tx.and_then(|t| t.children("p").next());
+    let def = p
+        .and_then(|p| p.child("pPr"))
+        .and_then(|x| x.child("defRPr"))
+        .or_else(|| {
+            tx.and_then(|t| t.child("lstStyle"))
+                .and_then(|l| l.child("lvl1pPr"))
+                .and_then(|x| x.child("defRPr"))
+        });
+    let rpr = p
+        .and_then(|p| p.elements().find(|c| c.name() == "r"))
+        .and_then(|r| r.child("rPr"));
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    out["lines"] = serde_json::json!([
+        round(line_ratio(rpr, def, false)),
+        round(line_ratio(rpr, def, true))
+    ]);
+    out
+}
+
+/// What the text box of a shape's geometry leaves out of the shape at other heights, at its
+/// width: `[[height, across, down], …]` in points (across: left plus right, down: top plus
+/// bottom), heights from a 16th of its width to 64 times it (a rounded rectangle's corners
+/// follow the shorter side). Excel sizes a shape to its text (テキストに合わせて図形のサイズを
+/// 調整する) by that box: an oval as tall as its text over cos 45°, a diamond twice it. None
+/// for a geometry whose text box is the shape's box (a rectangle, a text box).
+fn geometry_room(sp: Element<'_>) -> Option<serde_json::Value> {
+    let g = sp.child("spPr").and_then(|p| p.child("prstGeom"))?;
+    let prst = g.attr("prst").unwrap_or("rect");
+    let w = xfrm(sp)?.ext.0;
+    if w <= 0.0 {
+        return None;
+    }
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    let mut any = false;
+    let rows: Vec<serde_json::Value> = (0..=40)
+        .filter_map(|i| {
+            let h = w * 2f64.powf(i as f64 / 4.0 - 4.0);
+            let (l, t, r, b) = geom::preset(prst, Some(g), w, h)?.text?;
+            let (across, down) = (l.max(0.0) + (w - r).max(0.0), t.max(0.0) + (h - b).max(0.0));
+            any |= across > 0.005 || down > 0.005;
+            Some(serde_json::json!([round(h), round(across), round(down)]))
+        })
+        .collect();
+    any.then_some(serde_json::Value::Array(rows))
 }
 
 fn shape_html(ctx: &Ctx, sp: Element<'_>, x: &Xfrm, w: f64, h: f64) -> String {
@@ -1528,6 +1586,8 @@ pub(crate) fn text_html(
             .and_then(|d| d.attr("sz"))
             .and_then(|v| v.parse::<f64>().ok())
             .map(|v| v / 100.0);
+        // The height of its lines per point: the tallest of its runs' (`line_ratio`).
+        let mut ratio: f64 = 0.0;
         for c in p.elements() {
             match c.name() {
                 "r" | "fld" => {
@@ -1540,6 +1600,7 @@ pub(crate) fn text_html(
                     }
                     any = true;
                     let rpr = c.child("rPr");
+                    ratio = ratio.max(line_ratio(rpr, def, s.chars().any(wide)));
                     let css = run_css(ctx, rpr, def, &base_color, rot);
                     if reflect.is_empty() {
                         reflect = reflect_css(
@@ -1570,7 +1631,14 @@ pub(crate) fn text_html(
                 .unwrap_or(11.0);
             runs = format!("<span style=\"font-size:{}pt\">&nbsp;</span>", n(sz));
         }
-        let _ = write!(paras, "<p style=\"margin:0;text-align:{align}\">{runs}</p>");
+        if ratio == 0.0 {
+            ratio = line_ratio(p.child("endParaRPr"), def, false);
+        }
+        let _ = write!(
+            paras,
+            "<p style=\"margin:0;text-align:{align};line-height:{}\">{runs}</p>",
+            n((ratio * 1000.0).round() / 1000.0)
+        );
     }
     if !any {
         return String::new();
@@ -1630,11 +1698,11 @@ pub(crate) fn text_html(
     if vert {
         style.push_str("writing-mode:vertical-rl;");
     }
-    // Text that is not let out of the shape: the lines that do not fit in the box of the shape
-    // less its margins are not drawn (the page cuts them off: `clipShapeText`), across too when
-    // the text is not wrapped. That box, not the geometry's text box: as Excel, the text of a
-    // pie is laid out in the box inside the pie but is let out of the pie up to its rectangle.
-    // (`data-clip-in`: the margins, top right bottom left, in points.)
+    // Text that is not let out of the shape: the lines that do not fit in the geometry's text
+    // box less the margins are not drawn (the page cuts them off: `clipShapeText`), across too
+    // when the text is not wrapped. As Excel 2021 cuts them: an oval or a pie keeps the lines
+    // in the box inside it, a triangle those in its lower half.
+    // (`data-clip-in`: that box from the shape's, top right bottom left, in points.)
     // A shape sized to its text (テキストに合わせて図形のサイズを調整する) lets nothing out, and
     // Excel ignores the setting then (its check box is off): its text is not cut, though the box
     // the stand-in sized it to be a little short of a geometry's text box (a rounded rectangle's,
@@ -1655,13 +1723,30 @@ pub(crate) fn text_html(
     } else {
         format!(
             "{clip} data-clip-in=\"{} {} {} {}\"",
-            n(t - bx.1),
-            n(r - bx.2),
-            n(b - bx.3),
-            n(l - bx.0)
+            n(t),
+            n(r),
+            n(b),
+            n(l)
         )
     };
     format!("<div class=\"stext\"{clip} style=\"{style}\">{paras}</div>")
+}
+
+/// The height of a line of a run of a shape's text per point of its size, as Excel lays it out
+/// (umya-spreadsheet's `shape_line_height`): by its fonts (a:latin and a:ea of the run or of the
+/// paragraph's defaults; the theme's, Calibri and 游ゴシック, for what they do not name) and
+/// whether it has Japanese characters (`wide`).
+fn line_ratio(rpr: Option<Element<'_>>, def: Option<Element<'_>>, wide: bool) -> f64 {
+    let face = |k: &str| {
+        [rpr, def]
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.child(k).and_then(|c| c.attr("typeface")))
+            .find(|f| !f.is_empty() && !f.starts_with('+'))
+    };
+    let latin = face("latin").unwrap_or("Calibri");
+    let ea = face("ea").unwrap_or("游ゴシック");
+    shape_line_height(latin, ea, wide, 1.0)
 }
 
 fn run_css(
@@ -2042,15 +2127,20 @@ mod tests {
             fitted.contains("class=\"stext\" style=") && !fitted.contains("data-clip"),
             "{fitted}"
         );
+        // (Cut at the text box inside its corners less the margins: the padding.)
+        let cut = html("");
         assert!(
-            html("").contains("class=\"stext\" data-clip=\"v\" data-clip-in=\"3.6 7.2 3.6 7.2\"")
+            cut.contains(
+                "class=\"stext\" data-clip=\"v\" data-clip-in=\"4.576 8.176 4.576 8.176\""
+            ) && cut.contains("padding:4.576pt 8.176pt 4.576pt 8.176pt"),
+            "{cut}"
         );
     }
 
-    /// A pie's text not let out of it: laid out in the box inside the pie (the padding), cut at
-    /// its rectangle less the margins (`data-clip-in`), as Excel.
+    /// A pie's text not let out of it: laid out in the box inside the pie (the padding) and cut
+    /// there (`data-clip-in`), as Excel 2021 cuts it (the lines of an oval's box).
     #[test]
-    fn clipped_at_the_rectangle() {
+    fn clipped_at_the_text_box_of_the_geometry() {
         let parts = Parts::default();
         let (ids, images) = (Cell::new(0), RefCell::new(Images::default()));
         let ctx = ctx(&parts, HashMap::new(), &ids, &images);
@@ -2060,8 +2150,8 @@ mod tests {
         .unwrap();
         let html = object_html(&ctx, sp, None, Some((100.0, 100.0)));
         assert!(
-            html.contains("data-clip=\"v\" data-clip-in=\"0 0 0 0\"")
-                && !html.contains("padding:0pt 0pt 0pt 0pt"),
+            html.contains("data-clip=\"v\" data-clip-in=\"14.645 14.645 14.645 14.645\"")
+                && html.contains("padding:14.645pt 14.645pt 14.645pt 14.645pt"),
             "{html}"
         );
     }
