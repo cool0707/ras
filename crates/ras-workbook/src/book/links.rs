@@ -48,26 +48,22 @@ fn info(h: &Hyperlink) -> LinkInfo {
 }
 
 impl Book {
-    /// The hyperlinks that meet the cells of `within` on sheet `si`, by the rows of their first
-    /// cells.
+    /// The hyperlinks of the cells of `within` on sheet `si` (those whose range holds it or lies
+    /// in it, as Excel's `Range.Hyperlinks` has them), by the rows of their first cells.
     pub fn hyperlinks(&self, si: usize, within: RangeRef) -> Result<Vec<LinkInfo>> {
         self.check_sheet(si)?;
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(Vec::new());
         };
-        let mut out: Vec<LinkInfo> = ws
-            .hyperlinks()
-            .iter()
-            .filter(|h| h.range().intersects(&within))
-            .map(info)
-            .collect();
+        let mut out: Vec<LinkInfo> = ws.hyperlinks_of(within).map(info).collect();
         out.sort_by_key(|l| (l.at.row, l.at.col));
         Ok(out)
     }
 
-    /// Gives the cells of `range` on sheet `si` one hyperlink, in place of the links they meet:
-    /// to `address` (with `sub_address` in it), or to the place `sub_address` of the workbook. A
-    /// link of the same range keeps its text (`display`).
+    /// Gives the cells of `range` on sheet `si` one hyperlink, as Excel's `Hyperlinks.Add` does:
+    /// to `address` (with `sub_address` in it), or to the place `sub_address` of the workbook. It
+    /// is in place of a link of the same range (whose text, `display`, it keeps); the links that
+    /// only meet the range stay (Excel keeps both, a cell of both has two).
     pub fn set_hyperlink(
         &mut self,
         si: usize,
@@ -105,8 +101,8 @@ impl Book {
         Ok(())
     }
 
-    /// Takes away the hyperlinks that meet the cells of `within` (all of each, as Excel keeps a
-    /// link whole); returns how many there were.
+    /// Takes away the hyperlinks of the cells of `within` (whose range holds it or lies in it;
+    /// all of each, as Excel keeps a link whole); returns how many there were.
     pub fn remove_hyperlinks(&mut self, si: usize, within: RangeRef) -> Result<u32> {
         self.check_sheet(si)?;
         Ok(self
@@ -116,12 +112,15 @@ impl Book {
     }
 
     /// The cells of `range` on sheet `si` given the link `link` (None: their links taken away),
-    /// as an edit of the file (`ras book edit`'s `link`) gives it: the links they meet go.
+    /// as an edit of the file (`ras book edit`'s `link`) gives it, as Excel's ハイパーリンクの挿入
+    /// and ハイパーリンクの削除 do (`set_hyperlink`, `remove_hyperlinks`); `exact`: only the link
+    /// of exactly `range` taken away.
     pub(crate) fn link_range(
         &mut self,
         si: usize,
         range: RangeRef,
         link: Option<Hyperlink>,
+        exact: bool,
     ) -> Result<()> {
         self.check_sheet(si)?;
         let ws = self
@@ -132,6 +131,9 @@ impl Book {
             Some(mut h) => {
                 h.set_range(range);
                 ws.set_hyperlink(h);
+            }
+            None if exact => {
+                ws.remove_hyperlink(range);
             }
             None => {
                 ws.remove_hyperlinks(range);

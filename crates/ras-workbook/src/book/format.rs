@@ -879,23 +879,18 @@ impl Book {
                 values.extend(stored.into_iter().map(Val::Num));
             }
             "rowheight" => {
-                let font = self.metrics();
-                let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
-                let default = ws.default_row_height(font);
-                let stored: Vec<f64> = ws
-                    .row_dimensions()
-                    .iter()
-                    .filter(|x| (r.start.row + 1..=r.end.row + 1).contains(&x.row_num()))
-                    .map(|x| {
-                        if x.height() > 0.0 {
-                            x.height()
-                        } else {
-                            default
-                        }
-                    })
+                // (As Excel shows them: umya-spreadsheet's sizes, the rows it fits too.)
+                let sizes = self.sizes(si).ok_or_else(|| {
+                    ras_i18n::tr!("シートがありません", "No such sheet").to_string()
+                })?;
+                let pt = |px: f64| px * 0.75;
+                let stored: Vec<f64> = sizes
+                    .heights()
+                    .range(r.start.row..=r.end.row)
+                    .map(|(_, h)| pt(*h))
                     .collect();
                 if (stored.len() as u32) < r.height() {
-                    values.push(Val::Num(default));
+                    values.push(Val::Num(pt(sizes.default_h())));
                 }
                 values.extend(stored.into_iter().map(Val::Num));
             }
@@ -1157,10 +1152,11 @@ impl Book {
     }
 
     /// The sizes the default font of the workbook gives its cells: the width of its digits,
-    /// which the widths of columns are counted in, and the height of a row of it.
+    /// which the widths of columns are counted in, and the height of a row of it. Of the font
+    /// Japanese Excel shows (umya-spreadsheet's `font_metrics`: a font of the theme is the
+    /// theme's, which may not be `default_font`'s name).
     pub(crate) fn metrics(&self) -> umya_spreadsheet::metrics::FontMetrics {
-        let (name, size) = self.default_font();
-        umya_spreadsheet::metrics::FontMetrics::of(&name, size)
+        self.file.font_metrics()
     }
 
     pub fn tab_color(&self, si: usize) -> Option<f64> {

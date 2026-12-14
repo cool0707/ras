@@ -1,6 +1,7 @@
-//! `Range.AutoFit` without a browser: rows as tall as their text, columns as wide. The fonts are
-//! not at hand, so their sizes are estimated from their names (the grid measures them in the
-//! browser and gives the rows it fits to the `fit` edit).
+//! `Range.AutoFit` without a browser: rows as tall as their text, columns as wide. The height of
+//! a line of a font is the one Excel gives it (umya-spreadsheet's `FontMetrics`, measured on
+//! Excel); the widths of texts are not at hand, so they are estimated from the fonts' names (the
+//! grid measures them in the browser and gives the rows it fits to the `fit` edit).
 
 use std::collections::BTreeSet;
 
@@ -16,32 +17,31 @@ const FIT_PADDING: f64 = 8.0;
 /// The margin wrapped text leaves in a cell.
 const WRAP_PADDING: f64 = 3.0;
 
-/// The sizes of a font, for its size (em) and by its name: the height of a line (its ascent
-/// and descent), the width of a half-width character (an average of letters and digits) and of
-/// a full-width one. Taken from what Japanese Excel 2021 fits (2026-12-06): 游ゴシック 11 fits a
-/// row of 25 px, Calibri 20 of 35, Meiryo UI 20 of 38; fonts without Japanese characters draw
-/// them in 游ゴシック.
-fn metrics(name: &str) -> (f64, f64, f64) {
+/// The widths of the characters of a font, for its size (em) and by its name: of a half-width
+/// character (an average of letters and digits) and of a full-width one. Taken from what
+/// Japanese Excel 2021 fits (2026-12-06); fonts without Japanese characters draw them in
+/// 游ゴシック.
+fn metrics(name: &str) -> (f64, f64) {
     let n = name.to_lowercase();
     let ms = n.starts_with("ms ") || n.starts_with("ｍｓ");
     if n.contains("meiryo ui") || n.contains("メイリオ ui") {
-        (1.33, 0.5, 1.0)
+        (0.5, 1.0)
     } else if n.contains("meiryo") || n.contains("メイリオ") {
-        (1.53, 0.6, 1.0)
+        (0.6, 1.0)
     } else if n.contains('游') || n.starts_with("yu ") {
-        (1.53, 0.6, 1.1)
+        (0.6, 1.1)
     } else if ms && (n.contains('p') || n.contains('ｐ')) {
-        (1.07, 0.565, 0.96)
+        (0.565, 0.96)
     } else if ms {
-        (1.07, 0.59, 0.96)
+        (0.59, 0.96)
     } else if n.starts_with("calibri") {
-        (1.22, 0.52, 1.15)
+        (0.52, 1.15)
     } else if n.starts_with("arial") {
-        (1.16, 0.57, 1.1)
+        (0.57, 1.1)
     } else if n.starts_with("times") {
-        (1.2, 0.535, 1.1)
+        (0.535, 1.1)
     } else {
-        (1.2, 0.57, 1.1)
+        (0.57, 1.1)
     }
 }
 
@@ -62,25 +62,20 @@ fn wide(c: char) -> bool {
         | 0x20000..=0x3FFFD)
 }
 
-/// The font of a cell: its name, size in points and boldness (the workbook's font when the cell
-/// has none of its own).
+/// The font of a cell: its name (as shown), size in points and boldness (the workbook's font
+/// when the cell has none of its own), and the height of a line of it (px).
 struct Font {
     name: String,
     pt: f64,
     bold: bool,
+    line_px: f64,
 }
 
 impl Font {
-    /// The height a row is fit to for a line of this font (px): its ascent and descent at its
-    /// size in whole pixels, and 2 px.
-    fn line_px(&self) -> f64 {
-        ((self.pt * 96.0 / 72.0).round() * metrics(&self.name).0).round() + 2.0
-    }
-
     /// The width of `text` in this font (px).
     fn text_px(&self, text: &str) -> f64 {
         let em = self.pt * 96.0 / 72.0;
-        let (_, half, full) = metrics(&self.name);
+        let (half, full) = metrics(&self.name);
         let w: f64 = text
             .chars()
             .map(|c| em * if wide(c) { full } else { half })
@@ -97,7 +92,7 @@ impl Font {
 /// shape to its text, in Calibri and 游ゴシック).
 pub fn text_box_size(text: &str, font: &str, size: f64, wrap: Option<f64>) -> (f64, f64) {
     let size = if size > 0.0 { size } else { 11.0 };
-    let (_, half, full) = metrics(font);
+    let (half, full) = metrics(font);
     let width = |line: &str| -> f64 {
         line.chars()
             .map(|c| size * if wide(c) { full } else { half })
@@ -125,37 +120,34 @@ impl Book {
     pub fn auto_fit(&mut self, si: usize, r: RangeRef, columns: bool) -> Result<()> {
         self.check_sheet(si)?;
         self.flush();
-        let default = self.default_font();
+        use umya_spreadsheet::metrics::FontMetrics;
+        let fonts = self.file.shown_fonts();
+        let (default_name, default_pt) = fonts.normal_font();
         let default_px = {
             let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
-            let h = ws.sheet_format_properties().default_row_height();
-            if h > 0.0 {
-                (h * 96.0 / 72.0).round()
-            } else {
-                25.0
-            }
+            FontMetrics::height_px(ws.default_row_height(fonts.normal()))
         };
         let font_of = |style: &Style| -> Font {
-            let f = style.font();
-            Font {
-                name: f
-                    .map(|f| f.name().to_string())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| default.0.clone()),
-                pt: f
-                    .map(|f| f.size())
-                    .filter(|s| *s > 0.0)
-                    .unwrap_or(default.1),
-                bold: f.is_some_and(|f| f.bold()),
+            match style.font() {
+                Some(f) => Font {
+                    name: if f.name().is_empty() {
+                        default_name.to_string()
+                    } else {
+                        fonts.name(f.name(), f.scheme()).to_string()
+                    },
+                    pt: if f.size() > 0.0 { f.size() } else { default_pt },
+                    bold: f.bold(),
+                    line_px: FontMetrics::height_px(fonts.of(f).row_height),
+                },
+                None => Font {
+                    name: default_name.to_string(),
+                    pt: default_pt,
+                    bold: false,
+                    line_px: default_px,
+                },
             }
         };
-        let line_px = |f: &Font| {
-            if f.name == default.0 && f.pt == default.1 {
-                default_px
-            } else {
-                f.line_px()
-            }
-        };
+        let line_px = |f: &Font| f.line_px;
         // The cells of `r`: those stored in the file (formatted ones too) and those with values.
         let mut cells: BTreeSet<(u32, u32)> = BTreeSet::new();
         if let Ok(ws) = self.file.sheet(si) {
@@ -268,13 +260,7 @@ impl Book {
 
     /// The width of a column in pixels at 100%.
     fn column_px(&self, si: usize, col: u32) -> f64 {
-        let font = self.metrics();
-        let Ok(ws) = self.file.sheet(si) else {
-            return font.default_width_px(0);
-        };
-        match ws.column_dimension_by_number(col + 1) {
-            Some(c) if c.has_width() && c.width() > 0.0 => font.width_px(c.width()),
-            _ => ws.default_column_px(font),
-        }
+        self.sizes(si)
+            .map_or_else(|| self.metrics().default_width_px(0), |s| s.w(col))
     }
 }

@@ -995,6 +995,31 @@ export function follow() {
     ws.hyperlinks(2).follow();
 }
 
+export function ranges() {
+    const ws = Sheet1;
+    using _ = fastMode();
+    // A range has one link; its first cell shows the address, all its cells look like a link.
+    ws.range("M3").value = "x";
+    const h = ws.hyperlinks.add(ws.range("M1:N2"), "https://example.com/r");
+    console.log(`${h.range.address(false, false)} ${ws.range("N2").hyperlinks.count} [${ws.range("M1").value}] [${ws.range("N1").value}] ${ws.range("N2").font.underline}`);
+    // A link inside it: both stay. The same range again: in place of it.
+    ws.hyperlinks.add(ws.range("N2"), "https://example.com/in");
+    ws.hyperlinks.add(ws.range("M1:N2"), "https://example.com/r2");
+    console.log(`inner ${ws.range("N2").hyperlinks.count} ${ws.range("M1").hyperlinks.count} ${ws.range("M1:N2").hyperlinks.count}`);
+    console.log(`N2 ${ws.range("M1:N2").hyperlinks(1).address}`);
+    // Areas: a link each; the text in the first cell; the link of the last area returned.
+    const m = ws.hyperlinks.add(ws.range("P1:P2,R1:R2"), "https://example.com/m", "", "", "disp");
+    console.log(`${m.range.address(false, false)} [${ws.range("P1").value}] [${ws.range("R1").value}] ${ws.range("P1:R2").hyperlinks.count} ${ws.range("R2").font.underline}`);
+    // The links of a range: those that hold it or lie in it, not those that only overlap it.
+    console.log(`of ${ws.range("N2:O3").hyperlinks.count} ${ws.range("N2").hyperlinks.count}`);
+    ws.range("N2:O3").clearHyperlinks();
+    console.log(`cleared ${ws.range("M1:N2").hyperlinks.count}`);
+    // Of several areas: those that lie in an area.
+    console.log(`areas ${ws.range("P1,R1:R2").hyperlinks.count}`);
+    ws.range("P1,R1:R2").hyperlinks.delete();
+    console.log(`deleted ${ws.range("P1:P2").hyperlinks.count} ${ws.range("R1").hyperlinks.count} ${ws.range("R2").font.underline}`);
+}
+
 export function edit() {
     const ws = Sheet1;
     const h = ws.hyperlinks(1);
@@ -1114,6 +1139,27 @@ fn hyperlinks_are_followed_with_their_event() {
             links[0].tip.as_str()
         ),
         ("A2".to_string(), "https://example.com/b", "ヒント")
+    );
+    // Links of ranges (run last: the workbook is saved with them).
+    let (stdout, stderr, ok) = p.run("Main.ranges");
+    assert!(
+        ok,
+        "{stderr}
+{stdout}"
+    );
+    // As Excel 2021 gives them for the same calls (checked on Excel).
+    assert_eq!(
+        lines(&stdout),
+        vec![
+            "M1:N2 1 [https://example.com/r] [] 2",
+            "inner 2 1 2",
+            "N2 https://example.com/r2",
+            "R1:R2 [disp] [] 2 2",
+            "of 1 2",
+            "cleared 1",
+            "areas 1",
+            "deleted 1 0 -4142",
+        ]
     );
 }
 
