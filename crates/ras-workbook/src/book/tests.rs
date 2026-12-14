@@ -2319,6 +2319,32 @@ fn moving_range_timings() {
 }
 
 #[test]
+fn a_hyperlink_replaces_only_a_link_of_the_same_range() {
+    // (As Excel's Hyperlinks.Add: the links that only meet the range stay.)
+    let mut b = Book::new_book();
+    b.set_hyperlink(0, rng("A1:C3"), "https://example.com/a", "", "")
+        .unwrap();
+    b.set_hyperlink(0, rng("B2"), "https://example.com/b", "", "")
+        .unwrap();
+    assert_eq!(b.hyperlinks(0, rng("B2")).unwrap().len(), 2);
+    assert_eq!(b.hyperlinks(0, rng("A1")).unwrap().len(), 1);
+    b.set_hyperlink(0, rng("B2:D4"), "https://example.com/c", "", "")
+        .unwrap();
+    assert_eq!(b.hyperlinks(0, rng("A1:Z9")).unwrap().len(), 3);
+    // The same range: in place of it.
+    b.set_hyperlink(0, rng("A1:C3"), "https://example.com/d", "", "")
+        .unwrap();
+    let all = b.hyperlinks(0, rng("A1:Z9")).unwrap();
+    assert_eq!(all.len(), 3);
+    assert!(
+        all.iter()
+            .any(|l| l.range == rng("A1:C3") && l.address == "https://example.com/d")
+    );
+    // Taken away from a cell: every link that meets it.
+    assert_eq!(b.remove_hyperlinks(0, rng("B2")).unwrap(), 3);
+}
+
+#[test]
 fn a_hyperlink_of_a_range_is_one_link() {
     let mut b = Book::new_book();
     b.set_values(

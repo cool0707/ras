@@ -2743,7 +2743,8 @@ module.exports = function createExcel(rt, addon, options) {
 
     /**
      * A hyperlink (`Hyperlink`), known by the first cell of its range: read from the workbook
-     * each time, so that it is what the cell has now. One whose cell has lost it raises error 424.
+     * each time, so that it is what the cell has now (the link that begins there, of the links
+     * that meet it). One whose cell has lost it raises error 424.
      */
     class Hyperlink {
         constructor(sheet, row, col) {
@@ -2758,7 +2759,8 @@ module.exports = function createExcel(rt, addon, options) {
             const i = this.$sheet.$index();
             const list = book(() => this.$sheet.$wb.$book.hyperlinks(i, this.$row, this.$col, this.$row, this.$col));
             if (!list.length) rt.raise(424, L("ハイパーリンク", "hyperlink"));
-            return list[0];
+            // (A link inside another's range: the one that begins at the cell.)
+            return list.find((l) => l.row === this.$row && l.col === this.$col) ?? list[0];
         }
         $set(address, subAddress, tip) {
             const e = this.$entry;
@@ -2896,25 +2898,31 @@ module.exports = function createExcel(rt, addon, options) {
             return all[Math.floor(i) - 1];
         }
         /**
-         * A hyperlink on the cell `anchor` (the first of a range), in place of the one it had.
-         * The cell shows `textToDisplay`, or — when it is empty — the address; it gets the look of
-         * a link.
+         * A hyperlink on the cells of `anchor`, as Excel adds it: one link for each of its areas,
+         * in place of a link of the same range (the links that only meet it stay). The first cell
+         * shows `textToDisplay`, or — when it is empty — the address; all the cells get the look
+         * of a link. The link of the last area is returned.
          */
         Add(anchor, address, subAddress, screenTip, textToDisplay) {
             if (!(anchor instanceof Range)) fail(L("Anchor はセル範囲を指定してください（図形のハイパーリンクは使えません）", "Anchor must be a range of cells (hyperlinks of shapes are not supported)"));
-            const cell = anchor.$at(anchor.$r1, anchor.$c1);
-            const sheet = cell.$sheet;
+            const sheet = anchor.$sheet;
             const addr = rt.cstr(opt(address) ?? "");
             const sub = rt.cstr(opt(subAddress) ?? "");
             if (addr === "" && sub === "") fail(L("Address か SubAddress を指定してください", "give Address or SubAddress"));
             sheet.$wb.$changed();
-            book(() => sheet.$wb.$book.setHyperlink(sheet.$index(), cell.$r1, cell.$c1, cell.$r1, cell.$c1, addr, sub, rt.cstr(opt(screenTip) ?? "")));
+            const tip = rt.cstr(opt(screenTip) ?? "");
+            const areas = anchor.$list();
+            for (const a of areas) book(() => sheet.$wb.$book.setHyperlink(sheet.$index(), ...a.$bounds(), addr, sub, tip));
+            const cell = anchor.$at(anchor.$r1, anchor.$c1);
             if (opt(textToDisplay) !== undefined) cell.Value = rt.cstr(textToDisplay);
             else if (rt.cstr(cell.Formula) === "") cell.Value = addr !== "" ? addr : sub;
-            const font = cell.Font;
-            font.Underline = LINK_UNDERLINE;
-            font.Color = LINK_COLOR;
-            return new Hyperlink(sheet, cell.$r1, cell.$c1);
+            for (const a of areas) {
+                const font = a.Font;
+                font.Underline = LINK_UNDERLINE;
+                font.Color = LINK_COLOR;
+            }
+            const last = areas[areas.length - 1];
+            return new Hyperlink(sheet, last.$r1, last.$c1);
         }
         /** The hyperlinks taken away, with their look. */
         Delete() {

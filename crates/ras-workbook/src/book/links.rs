@@ -65,9 +65,10 @@ impl Book {
         Ok(out)
     }
 
-    /// Gives the cells of `range` on sheet `si` one hyperlink, in place of the links they meet:
-    /// to `address` (with `sub_address` in it), or to the place `sub_address` of the workbook. A
-    /// link of the same range keeps its text (`display`).
+    /// Gives the cells of `range` on sheet `si` one hyperlink, as Excel's `Hyperlinks.Add` does:
+    /// to `address` (with `sub_address` in it), or to the place `sub_address` of the workbook. It
+    /// is in place of a link of the same range (whose text, `display`, it keeps); the links that
+    /// only meet the range stay (Excel keeps both, a cell of both has two).
     pub fn set_hyperlink(
         &mut self,
         si: usize,
@@ -101,7 +102,9 @@ impl Book {
             h.set_target_location(sub_address);
         }
         h.set_tooltip(ras_ovba::xml::encode_xstring(tip));
-        ws.set_hyperlink(h);
+        let links = ws.hyperlinks_mut();
+        links.retain(|h| h.range() != range);
+        links.push(h);
         Ok(())
     }
 

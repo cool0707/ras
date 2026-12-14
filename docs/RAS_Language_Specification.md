@@ -2801,7 +2801,7 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
   * `LinkInfo(name, xlLinkInfoStatus)`: `xlLinkStatusOK`（0。この実行で読み直した）・`xlLinkStatusMissingFile`（1。ファイルが無い）・`xlLinkStatusOld`（3。開いてから読み直していない）、無いリンクは `#VALUE!` のエラー値。ブックのリンクのほかの情報（`xlUpdateState` など）は `#N/A`（Excel 2021 と同じ）。
   * OLE・DDE のリンクは扱えない。数式の参照を `ChangeLink` で付け替えるのはセルと名前だけで、グラフの系列・条件付き書式・入力規則の参照は変えない。
 * **ハイパーリンク:** `Worksheet.Hyperlinks` / `Range.Hyperlinks`（`Count`・`Item`・`For Each`・`Add`・`Delete`）、`Hyperlink`（`Address`・`SubAddress`・`ScreenTip`・`TextToDisplay`・`Name`・`EmailSubject`・`Range`・`Type`・`Follow`・`Delete`）、`Range.ClearHyperlinks`、`Workbook.FollowHyperlink`。ハイパーリンクはファイルと同じくセルに持ち（ブックに保存する）、セルの挿入・削除で一緒に動く。
-  * `Hyperlinks.Add`: `Anchor` のセル（範囲なら左上のセル）のリンクを置き換える。`TextToDisplay` があればセルに入力し、無ければ空のセルにだけアドレスを入力する（`Change` が起きる）。Excel の「ハイパーリンク」スタイルと同じく下線と色（`#0563C1`）を付ける。図形のハイパーリンクは作れない。
+  * `Hyperlinks.Add`: Excel と同じく、`Anchor` の範囲に 1 つのリンクを付ける（複数の領域なら領域ごとに 1 つ。返すのは最後の領域のリンク）。同じ範囲のリンクは置き換え、範囲が重なるだけのリンクは残す（両方のリンクがあるセルの `Hyperlinks.Count` は 2）。`TextToDisplay` があれば最初のセルに入力し、無ければ最初のセルが空のときだけアドレスを入力する（`Change` が起きる）。Excel の「ハイパーリンク」スタイルと同じく、範囲のすべてのセルに下線と色（`#0563C1`）を付ける。範囲のどのセルから消しても（`Delete`・`ClearHyperlinks`）リンクごと消える。図形のハイパーリンクは作れない。
   * `Follow`: ブックの中の場所（`SubAddress`。アドレスが無いか、このブックのファイル）なら、その範囲を選択する（シートの切り替えと `SelectionChange` が起きる）。それ以外のアドレス（URL・ほかのファイル）は開かず、開く旨をデバッグ コンソールに表示する。続いてリンクのあるシートの `FollowHyperlink` とブックの `SheetFollowHyperlink` を起こす（下の表）。`Workbook.FollowHyperlink` は場所への移動だけで、イベントは起こさない。
   * `Hyperlinks.Delete` / `Hyperlink.Delete` はリンクと下線・色を取り除き、`ClearHyperlinks` はリンクだけを取り除く（表示はそのまま）。`Clear` はリンクも取り除き、`ClearContents` は残す。
   * 並べ替え・切り取り・コピーでは、ハイパーリンクは動かない（コピーもされない）。アドレスと場所の両方を持つリンク（ほかのブックのセルへのリンクなど）は、両方を保つ（`Address` と `SubAddress`）。
