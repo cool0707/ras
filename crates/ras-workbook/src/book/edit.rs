@@ -121,9 +121,15 @@ impl Book {
             (false, true) => Edit::InsertCells { axis, range: r },
             (false, false) => Edit::DeleteCells { axis, range: r },
         };
+        // While the cells that change are listed: those listed so far move with the cells (a
+        // page moves the cells it has, [`Shift`]).
+        let tracking = self.touched.is_some();
+        if tracking {
+            self.shift_noted(si, &edit);
+        }
         // The formulas and the names are rewritten by the file, with its cells (`edit_lines`):
-        // noted here are those it will change, where they are now.
-        self.note_refs(&name, &edit);
+        // noted here are those it will change.
+        self.note_refs(si, &name, &edit);
         // Array formulas move with their cells.
         for (at, f) in self.formulas(si) {
             if let Some(area) = f.array
@@ -134,7 +140,17 @@ impl Book {
                 self.set_parsed(si, at, Arc::new(f));
             }
         }
-        // What formulas spilled is laid out again when they are calculated.
+        // What formulas spilled is laid out again when they are calculated (where the page has
+        // it, moved with the cells, is listed).
+        if tracking && let Some(ws) = self.file.sheet_collection().get(si) {
+            let areas: Vec<RangeRef> = ws.spills().areas().values().copied().collect();
+            for area in areas {
+                self.marked.push((si, area));
+                if let Some(to) = moved(area, &edit) {
+                    self.marked.push((si, to));
+                }
+            }
+        }
         self.clear_spills(si);
         // The filter, with the columns it filters by.
         let filter = self.filter(si).map(|f| {
@@ -192,10 +208,91 @@ impl Book {
         }
         self.names = Names::default();
         self.pending.clear();
-        self.rebuild_all();
+        if tracking {
+            // The cells inserted (with the formats they were given, and those next to them,
+            // which draw the borders between them), and the tables of the sheet (their styles
+            // band their rows); what the formulas give is listed where it changes, as the cells
+            // stored their values with them.
+            if insert {
+                let (lo, hi) = match axis {
+                    Axis::Rows => (r.start.row, r.end.row),
+                    Axis::Cols => (r.start.col, r.end.col),
+                };
+                let (a, b) = if whole {
+                    (
+                        0,
+                        match axis {
+                            Axis::Rows => MAX_COLS - 1,
+                            Axis::Cols => MAX_ROWS - 1,
+                        },
+                    )
+                } else {
+                    band
+                };
+                let made = match axis {
+                    Axis::Rows => RangeRef::new(CellRef::new(lo, a), CellRef::new(hi, b)),
+                    Axis::Cols => RangeRef::new(CellRef::new(a, lo), CellRef::new(b, hi)),
+                };
+                self.marked.push((si, super::live::around(made)));
+            }
+            let tables: Vec<RangeRef> = self.table_ranges(si).collect();
+            for t in tables {
+                self.marked.push((si, t));
+            }
+            self.marked_looks = 0;
+            self.shifted
+                .push(super::live::Moved::Shift(super::live::Shift {
+                    sheet: si,
+                    rows: matches!(axis, Axis::Rows),
+                    at,
+                    count,
+                    insert,
+                    band: (!whole).then_some(band),
+                }));
+            self.rebuild_values();
+        } else {
+            self.rebuild_all();
+        }
         // (Its objects moved with the cells.)
         self.objects_moved(si);
         Ok(())
+    }
+
+    /// The cells of sheet `si` listed as changed so far, moved as `edit` moves them (those it
+    /// deletes are no longer listed).
+    fn shift_noted(&mut self, si: usize, edit: &Edit) {
+        let shift = |list: &mut Vec<(usize, RangeRef)>| {
+            list.retain_mut(|(s, r)| {
+                if *s != si {
+                    return true;
+                }
+                match moved(*r, edit) {
+                    Some(to) => {
+                        *r = to;
+                        true
+                    }
+                    None => false,
+                }
+            });
+        };
+        if let Some(t) = &mut self.touched {
+            t.retain_mut(|(s, at)| {
+                if *s != si {
+                    return true;
+                }
+                match moved(RangeRef::cell(*at), edit) {
+                    Some(to) => {
+                        *at = to.start;
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
+        shift(&mut self.marked);
+        if let Some(log) = &mut self.calc.changes {
+            shift(log);
+        }
     }
 
     /// What Excel refuses: cells with content pushed off the sheet, and array formulas, merged
@@ -315,7 +412,7 @@ impl Book {
     /// Notes the formulas whose references to the cells of sheet `target` `edit` moves, as
     /// they are now, for who keeps them ([`Book::keep_refs`]) or draws them again: the file
     /// rewrites them itself.
-    fn note_refs(&mut self, target: &str, edit: &Edit) {
+    fn note_refs(&mut self, target_si: usize, target: &str, edit: &Edit) {
         if self.refs_kept.is_none() && self.touched.is_none() {
             return;
         }
@@ -331,8 +428,15 @@ impl Book {
                 if let Some(kept) = &mut self.refs_kept {
                     kept.cells.push((si, at, Some(old)));
                 }
+                // (Listed where the cell is after the edit.)
                 if let Some(t) = &mut self.touched {
-                    t.push((si, at));
+                    let to = match si == target_si {
+                        true => moved(RangeRef::cell(at), edit).map(|r| r.start),
+                        false => Some(at),
+                    };
+                    if let Some(to) = to {
+                        t.push((si, to));
+                    }
                 }
             }
         }

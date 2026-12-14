@@ -952,7 +952,7 @@ impl Book {
             }
         }
         self.objects_edited |= !changes.objects.is_empty();
-        self.structure_edited |= changes.all || changes.names;
+        self.structure_edited |= changes.all || changes.names || !changes.moves.is_empty();
         if !self.structure_edited {
             self.sheets_before = None;
         }
@@ -2380,7 +2380,7 @@ mod tests {
             )
         };
         let was = cell(&bytes, "A2");
-        // Typed, then rows inserted: the workbook is given again whole.
+        // Typed, then rows inserted: the page is told the rows moved, and given what changed.
         let typed = ok(edit_live(
             &bytes,
             r#"[{"op":"set","range":"B2","text":"typed"}]"#,
@@ -2395,23 +2395,14 @@ mod tests {
             Some(true),
         ));
         assert_eq!(made["live"], true, "{made}");
-        assert_eq!(made["data"], true, "{made}");
-        let data: Json = serde_json::from_str(&take_live_data().unwrap()).unwrap();
-        let shown = |data: &Json, r: u64, c: u64| -> Json {
-            data["sheets"][0]["cells"]
-                .as_array()
-                .and_then(|l| l.iter().find(|x| x["r"] == r && x["c"] == c))
-                .map_or(Json::Null, |x| x["t"].clone())
-        };
-        assert_eq!(shown(&data, 3, 1), "typed");
+        let sheet = &made["patch"]["sheets"][0];
+        assert_eq!(sheet["shift"][0]["at"], 1, "{made}");
+        assert_eq!(sheet["shift"][0]["count"], 2, "{made}");
+        assert_eq!(sheet["shift"][0]["insert"], true, "{made}");
         // Written: the cells moved, and what the page draws is what reading the file gives.
         let file = live_bytes(&bytes).ok().unwrap();
         assert!(cell(&file, "B4").contains("typed"));
         assert_eq!(cell(&file, "A4"), was);
-        let read = ok(view_page_data(&file, "c.xlsx", None, "", true, Some(true)));
-        ok(view_page_data(&file, "b.xlsx", None, "", true, Some(true)));
-        assert_eq!(data["sheets"][0]["cells"], read["sheets"][0]["cells"]);
-        assert_eq!(data["sheets"][0]["objects"], read["sheets"][0]["objects"]);
         // Undone: the rows go again, what was typed stays.
         let undone = ok(undo_live(
             &file,
@@ -2419,8 +2410,10 @@ mod tests {
             "b.xlsx",
             Some(true),
         ));
-        assert_eq!(undone["data"], true, "{undone}");
-        take_live_data();
+        assert_eq!(
+            undone["patch"]["sheets"][0]["shift"][0]["insert"], false,
+            "{undone}"
+        );
         let back = live_bytes(&file).ok().unwrap();
         assert!(cell(&back, "B2").contains("typed"));
         assert_eq!(cell(&back, "A2"), was);

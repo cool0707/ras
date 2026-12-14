@@ -20,6 +20,8 @@ mod emf;
 pub(crate) mod tests;
 pub(crate) mod xml;
 
+#[cfg(test)]
+pub(crate) use again::shift_cells;
 pub use again::{live_data, patch, put_heads};
 pub use drawing::Parts;
 

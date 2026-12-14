@@ -439,6 +439,11 @@ pub struct Book {
     marked_styled: Vec<usize>,
     /// Every formula was calculated again since [`Book::take_changes`] was last asked.
     all_changed: bool,
+    /// The cells inserted and deleted since then, while the cells that change are listed.
+    shifted: Vec<live::Moved>,
+    /// The last rows (columns) sorted, while the cells that change are listed: what puts them
+    /// back ([`Book::take_order`]).
+    last_order: Option<live::Order>,
     names: Names,
     /// Number formats parsed so far.
     formats: HashMap<String, NumberFormat>,
@@ -612,6 +617,8 @@ impl Book {
             marked_looks: 0,
             marked_styled: Vec::new(),
             all_changed: false,
+            shifted: Vec::new(),
+            last_order: None,
             names: Names::default(),
             formats: HashMap::new(),
             graph_built: false,

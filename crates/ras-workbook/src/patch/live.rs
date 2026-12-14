@@ -160,6 +160,8 @@ enum Step {
     /// Parts of sheets and of the workbook, cells, sheets, as spreadsheet-core puts them back
     /// ([`Book::run_command`]).
     Command(Command),
+    /// Rows (columns) sorted: the order that puts them back ([`Book::sort_back`]).
+    Order(crate::book::live::Order),
     /// The edit that undoes it (rows deleted of those inserted, a sheet renamed again).
     Op(Box<Op>),
     /// Steps put back from the last (what an edit made again took).
@@ -193,6 +195,7 @@ impl Step {
                 Step::Styles(book.restore_styles(s))
             }
             Step::Command(c) => Step::Command(book.run_command(c)?),
+            Step::Order(o) => Step::Order(book.sort_back(&o)?),
             Step::Op(op) => {
                 let mut steps = Vec::new();
                 on_model(book, &op, &mut steps, &mut Redraw::default())?;
@@ -738,6 +741,18 @@ fn in_place_one(
         {
             let si = sheet_index(book, sheet)?;
             let rows = sorted_rows(book, si, *range, keys, *header)?;
+            // While the cells that change are listed, the rows are told as moved (the page
+            // moves those it has) and put back in their places by the order they took; else
+            // their cells are saved and drawn again.
+            if book.tracks_changes() {
+                // (Not one a macro sorted before.)
+                book.take_order();
+                run(book, op, written, moved)?;
+                if let Some(order) = book.take_order() {
+                    undo.steps.push(Step::Order(order));
+                }
+                return Ok(());
+            }
             if let Some(rows) = rows {
                 undo.steps.push(Step::Cells(book.save_cells(si, rows)));
             }
@@ -873,6 +888,15 @@ fn take_ranges(book: &Book, targets: &[(usize, RangeRef)], steps: &mut Vec<Step>
     Ok(())
 }
 
+/// What cells inserted or deleted in sheet `si` change besides the cells (which the workbook
+/// tells as moved, [`crate::book::live::Shift`]): what the sheet has besides its cells (its
+/// merged cells, input rules and conditional formats moved with them), and the names.
+fn moved_cells(redraw: &mut Redraw, si: usize) {
+    Redraw::sheet(&mut redraw.heads, si);
+    Redraw::sheet(&mut redraw.cond, si);
+    redraw.names = true;
+}
+
 fn taken_and_made(
     book: &mut Book,
     op: &Op,
@@ -908,7 +932,7 @@ fn taken_and_made(
                 range: *range,
                 left: *right,
             })));
-            redraw.whole = true;
+            moved_cells(redraw, si);
         }
         // Cells deleted: inserted again, with what they held, the sizes of their rows or
         // columns, what the sheets had besides their cells (what refers to them on the
@@ -931,7 +955,7 @@ fn taken_and_made(
                 range: *range,
                 right: *left,
             })));
-            redraw.whole = true;
+            moved_cells(redraw, si);
         }
         Op::Sheet { edit } => {
             use ras_ovba::SheetEdit;

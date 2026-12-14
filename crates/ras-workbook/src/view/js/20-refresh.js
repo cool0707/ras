@@ -95,6 +95,13 @@
     //
     // `book` is what else of the workbook differs, by its key (`names`).
     //
+    // `shift` tells cells inserted and deleted in the sheet, in their order (`{ rows, at, count,
+    // insert, band }`: the cells move down or up, else right or left, from row or column `at`,
+    // by `count`; `band`, `[first, last]`, the columns or rows that move, null all): the cells
+    // the page has are moved first (those deleted go), then `cells` are put where they are.
+    // Rows or columns sorted are told as `{ order: [[to, from], ...], range: [first row, first
+    // column, last row, last column], across }` (`from` null: the line is emptied).
+    //
     // What of a sheet may differ (`head`) while its rows are drawn again in place: how far it
     // goes (with the sizes of its rows and columns, when those drawn keep theirs), what is read
     // of the sheet when it is needed, and its objects (drawn again over the cells: a chart, a
@@ -102,6 +109,64 @@
     // `imagesFrom`).
     const PATCH_SIZES = ["rows", "cols", "colWidths", "rowHeights", "moreWidths", "moreHeights", "maxRows", "maxCols", "customRows"];
     const PATCH_READ = ["usedRange", "spills", "lists", "invalid", "pages", "selection"];
+    // (The most rows and columns of a sheet: what is pushed past them goes.)
+    const SHIFT_END = [1048576, 16384];
+    function shiftCells(sheet, shifts) {
+        let cells = sheet.cells;
+        for (const s of shifts) {
+            const out = [];
+            if (s.order) {
+                // (Rows or columns sorted: within the range, each line taken to its place;
+                // one given nothing is emptied.)
+                const [r1, c1, r2, c2] = s.range;
+                const to = new Map();
+                const lines = new Set();
+                for (const [t, f] of s.order) {
+                    lines.add(t);
+                    if (f !== null) to.set(f, t);
+                }
+                for (const c of cells) {
+                    if (c.r < r1 || c.r > r2 || c.c < c1 || c.c > c2) {
+                        out.push(c);
+                        continue;
+                    }
+                    const line = s.across ? c.c : c.r;
+                    const t = to.get(line);
+                    if (t === undefined) {
+                        if (!lines.has(line)) out.push(c);
+                        continue;
+                    }
+                    if (s.across) c.c = t;
+                    else c.r = t;
+                    out.push(c);
+                }
+                out.sort((a, b) => a.r - b.r || a.c - b.c);
+                cells = out;
+                continue;
+            }
+            const end = SHIFT_END[s.rows ? 0 : 1];
+            for (const c of cells) {
+                const along = s.rows ? c.r : c.c;
+                const across = s.rows ? c.c : c.r;
+                if (along < s.at || (s.band && (across < s.band[0] || across > s.band[1]))) {
+                    out.push(c);
+                    continue;
+                }
+                let to;
+                if (s.insert) to = along + s.count;
+                else if (along < s.at + s.count) continue;
+                else to = along - s.count;
+                if (to >= end) continue;
+                if (s.rows) c.r = to;
+                else c.c = to;
+                out.push(c);
+            }
+            // (Cells of some columns moved down or up: no longer by rows.)
+            if (s.rows && s.band) out.sort((a, b) => a.r - b.r || a.c - b.c);
+            cells = out;
+        }
+        sheet.cells = cells;
+    }
     function patchSheets(patch) {
         if (patch.images && patch.images.length && patch.imagesFrom !== (data.images || []).length) return false;
         const list = [];
@@ -144,8 +209,10 @@
             };
             // (Not a sheet shown in part: its note tells how far it goes.)
             // (Nor one shown as its pages, which are drawn of copies of the cells.)
-            let inPlace = !!v && v.drawn && !sheet.truncated && viewMode(sheet) !== "pageLayout" && head.every((k) => PATCH_SIZES.includes(k) || PATCH_READ.includes(k) || k === "objects");
+            // (Cells moved: the sheet is drawn again of the cells it has, moved.)
+            let inPlace = !!v && v.drawn && !p.shift && !sheet.truncated && viewMode(sheet) !== "pageLayout" && head.every((k) => PATCH_SIZES.includes(k) || PATCH_READ.includes(k) || k === "objects");
             const before = inPlace ? sizes() : null;
+            if (p.shift) shiftCells(sheet, p.shift);
             const rows = new Set();
             if (p.restyled) {
                 for (const s of p.styles) sheet.styles.push(s);

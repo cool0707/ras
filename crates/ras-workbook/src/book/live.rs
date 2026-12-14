@@ -40,6 +40,181 @@ pub struct Changes {
     pub names: bool,
     /// The protection of the workbook is another.
     pub book: bool,
+    /// Cells inserted and deleted, rows (columns) sorted, in the order they were: the cells
+    /// moved as they tell, and `cells` are where the cells are after all of them
+    /// ([`Book::take_changes`]).
+    pub moves: Vec<Moved>,
+}
+
+/// Cells that moved in a sheet: a page that has them moves them as they moved
+/// ([`Changes::moves`]), instead of taking the sheet again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moved {
+    Shift(Shift),
+    Order(Order),
+}
+
+/// Rows (or columns) of a range given the cells of others ([`Book::sort`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub sheet: usize,
+    pub range: RangeRef,
+    /// Columns, not rows.
+    pub across: bool,
+    /// Each line (of the sheet) of the range given the cells of another, `(to, from)`: None,
+    /// emptied. The others keep theirs.
+    pub lines: Vec<(u32, Option<u32>)>,
+}
+
+impl Order {
+    /// The order that puts the lines back (None: some were emptied).
+    pub fn back(&self) -> Option<Order> {
+        let lines = self
+            .lines
+            .iter()
+            .map(|(to, from)| from.map(|f| (f, Some(*to))))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Order {
+            lines,
+            ..self.clone()
+        })
+    }
+}
+
+impl Moved {
+    pub fn sheet(&self) -> usize {
+        match self {
+            Moved::Shift(s) => s.sheet,
+            Moved::Order(o) => o.sheet,
+        }
+    }
+
+    /// Where it moves each cell of the sheet (None: it goes).
+    pub fn mover(&self) -> Box<dyn Fn(CellRef) -> Option<CellRef> + '_> {
+        match self {
+            Moved::Shift(s) => Box::new(|c| s.moved(c)),
+            Moved::Order(o) => {
+                let from: HashMap<u32, u32> = o
+                    .lines
+                    .iter()
+                    .filter_map(|(to, from)| Some(((*from)?, *to)))
+                    .collect();
+                let lines: HashSet<u32> = o.lines.iter().map(|(to, _)| *to).collect();
+                Box::new(move |c: CellRef| {
+                    if !o.range.contains(c) {
+                        return Some(c);
+                    }
+                    let line = if o.across { c.col } else { c.row };
+                    match from.get(&line) {
+                        Some(to) if o.across => Some(CellRef::new(c.row, *to)),
+                        Some(to) => Some(CellRef::new(*to, c.col)),
+                        None if lines.contains(&line) => None,
+                        None => Some(c),
+                    }
+                })
+            }
+        }
+    }
+
+    /// Whether the cells it moves may no longer be in the order of their rows.
+    pub fn reorders(&self) -> bool {
+        match self {
+            Moved::Shift(s) => s.rows && s.band.is_some(),
+            Moved::Order(_) => true,
+        }
+    }
+
+    /// As a page takes it: a [`Shift`] as `{ rows, at, count, insert, band }` (`band`:
+    /// `[first, last]` or null), an [`Order`] as `{ order: [[to, from], ...], range: [first row,
+    /// first column, last row, last column], across }` (`from` null: emptied).
+    pub fn json(&self) -> serde_json::Value {
+        match self {
+            Moved::Shift(s) => serde_json::json!({
+                "rows": s.rows,
+                "at": s.at,
+                "count": s.count,
+                "insert": s.insert,
+                "band": s.band.map(|(a, b)| vec![a, b]),
+            }),
+            Moved::Order(o) => serde_json::json!({
+                "order": o.lines,
+                "range": [o.range.start.row, o.range.start.col, o.range.end.row, o.range.end.col],
+                "across": o.across,
+            }),
+        }
+    }
+
+    /// What [`Moved::json`] gives, read back (of no sheet: 0).
+    pub fn of_json(j: &serde_json::Value) -> Option<Moved> {
+        let n = |v: &serde_json::Value| v.as_u64().map(|n| n as u32);
+        if let Some(lines) = j.get("order").and_then(|l| l.as_array()) {
+            let r = j["range"].as_array()?;
+            return Some(Moved::Order(Order {
+                sheet: 0,
+                range: RangeRef::new(
+                    CellRef::new(n(&r[0])?, n(&r[1])?),
+                    CellRef::new(n(&r[2])?, n(&r[3])?),
+                ),
+                across: j["across"].as_bool()?,
+                lines: lines
+                    .iter()
+                    .map(|l| Some((n(&l[0])?, n(&l[1]))))
+                    .collect::<Option<Vec<_>>>()?,
+            }));
+        }
+        Some(Moved::Shift(Shift {
+            sheet: 0,
+            rows: j["rows"].as_bool()?,
+            at: n(&j["at"])?,
+            count: n(&j["count"])?,
+            insert: j["insert"].as_bool()?,
+            band: j["band"]
+                .as_array()
+                .and_then(|b| Some((n(&b[0])?, n(&b[1])?))),
+        }))
+    }
+}
+
+/// Cells inserted or deleted in a sheet (rows, columns, or the cells of some of its columns or
+/// rows), told while the cells that change are listed: a page that has the cells moves them as
+/// they moved ([`Changes::shifts`]), instead of taking the sheet again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shift {
+    pub sheet: usize,
+    /// The cells move down or up (else right or left).
+    pub rows: bool,
+    /// The first row (column) inserted or deleted, and how many.
+    pub at: u32,
+    pub count: u32,
+    pub insert: bool,
+    /// The columns (of the cells that move down or up; else the rows) that move: None, all.
+    pub band: Option<(u32, u32)>,
+}
+
+impl Shift {
+    /// Where the cell at `c` of the sheet is after it (None: deleted, or pushed off the sheet).
+    pub fn moved(&self, c: CellRef) -> Option<CellRef> {
+        let (along, across, end) = if self.rows {
+            (c.row, c.col, super::MAX_ROWS)
+        } else {
+            (c.col, c.row, super::MAX_COLS)
+        };
+        if along < self.at || self.band.is_some_and(|(a, b)| across < a || across > b) {
+            return Some(c);
+        }
+        let to = if self.insert {
+            Some(along + self.count).filter(|to| *to < end)?
+        } else if along < self.at + self.count {
+            return None;
+        } else {
+            along - self.count
+        };
+        Some(if self.rows {
+            CellRef::new(to, c.col)
+        } else {
+            CellRef::new(c.row, to)
+        })
+    }
 }
 
 /// The sizes of the columns of a sheet, or of some of its rows, as they were
@@ -152,12 +327,82 @@ impl Book {
         }
     }
 
+    /// The cells listed as changed so far (of the sheet of `m`) moved as `m` moves them: those
+    /// it deletes are no longer listed. (A range partly in the lines an order moves is listed
+    /// with all of them.)
+    pub(super) fn move_noted(&mut self, m: &Moved) {
+        let si = m.sheet();
+        let mover = m.mover();
+        if let Some(t) = &mut self.touched {
+            t.retain_mut(|(s, at)| {
+                if *s != si {
+                    return true;
+                }
+                match mover(*at) {
+                    Some(to) => {
+                        *at = to;
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
+        let range = |r: &mut RangeRef| -> bool {
+            match m {
+                Moved::Shift(_) => {
+                    let (a, b) = (mover(r.start), mover(r.end));
+                    match (a, b) {
+                        (Some(a), Some(b)) => {
+                            *r = RangeRef::new(a, b);
+                            true
+                        }
+                        // (Partly deleted: what is left of it, at most.)
+                        (Some(a), None) => {
+                            *r = RangeRef::new(a, r.end);
+                            true
+                        }
+                        (None, Some(b)) => {
+                            *r = RangeRef::new(r.start, b);
+                            true
+                        }
+                        (None, None) => false,
+                    }
+                }
+                Moved::Order(o) => {
+                    if r.intersects(&o.range) {
+                        *r = RangeRef::new(
+                            CellRef::new(
+                                r.start.row.min(o.range.start.row),
+                                r.start.col.min(o.range.start.col),
+                            ),
+                            CellRef::new(
+                                r.end.row.max(o.range.end.row),
+                                r.end.col.max(o.range.end.col),
+                            ),
+                        );
+                    }
+                    true
+                }
+            }
+        };
+        self.marked.retain_mut(|(s, r)| *s != si || range(r));
+        if let Some(log) = &mut self.calc.changes {
+            log.retain_mut(|(s, r)| *s != si || range(r));
+        }
+    }
+
+    /// Whether the cells that change are listed ([`Book::track_changes`]).
+    pub fn tracks_changes(&self) -> bool {
+        self.touched.is_some()
+    }
+
     /// The cells that change are no longer listed.
     pub fn untrack_changes(&mut self) {
         self.touched = None;
         self.marked.clear();
         self.marked_looks = 0;
         self.marked_styled.clear();
+        self.shifted.clear();
         self.calc.changes = None;
     }
 
@@ -220,6 +465,7 @@ impl Book {
             written,
             sized: Vec::new(),
             styled: std::mem::take(&mut self.marked_styled),
+            moves: std::mem::take(&mut self.shifted),
             ..Default::default()
         }
     }
@@ -414,7 +660,11 @@ impl Book {
             before.names = Some(self.defined());
             self.set_defined(names);
             self.names = Names::default();
-            self.rebuild_all();
+            // (While the cells that change are listed: those whose values change.)
+            match self.touched.is_some() {
+                true => self.rebuild_values(),
+                false => self.rebuild_all(),
+            }
         }
         before
     }
@@ -674,6 +924,11 @@ impl Book {
         styled.extend(cmd.sheets_with(SheetPart::Merges));
         styled.extend(tables.iter().copied());
         let filtered = cmd.sheets_with(SheetPart::Filter);
+        // (The tables as they were: their cells are drawn again, where they were and are.)
+        let tables_were: Vec<(usize, RangeRef)> = tables
+            .iter()
+            .flat_map(|si| self.table_ranges(*si).map(move |t| (*si, t)))
+            .collect();
         let back = self.file.run(cmd).map_err(|e| e.to_string())?;
         for (insert, at) in &moved {
             if *insert {
@@ -685,11 +940,28 @@ impl Book {
         if links {
             self.links_read_again();
         }
-        if !moved.is_empty() || !cells.is_empty() || names || links || !tables.is_empty() {
+        let read_again = names || !tables.is_empty();
+        if !moved.is_empty() || !cells.is_empty() || links || (read_again && self.touched.is_none())
+        {
             // (What the formulas read is read again: every cell may show something else.)
             self.formulas_rewritten();
             self.pending.clear();
             self.mark_all();
+        } else if read_again {
+            // Only the names and the tables (put back with cells inserted or deleted taken
+            // back): what the formulas read is read again, and the cells whose values change
+            // are listed, with those of the tables (their styles), where they were and are.
+            self.share_again();
+            self.names = Names::default();
+            self.pending.clear();
+            self.rebuild_values();
+            let now: Vec<(usize, RangeRef)> = tables
+                .iter()
+                .flat_map(|si| self.table_ranges(*si).map(move |t| (*si, t)))
+                .collect();
+            for (si, t) in tables_were.into_iter().chain(now) {
+                self.mark_changed(si, t);
+            }
         } else if !filtered.is_empty() {
             self.rebuild_values();
         }

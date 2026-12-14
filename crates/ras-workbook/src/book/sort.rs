@@ -395,6 +395,21 @@ impl Book {
             .copied()
             .filter(|(t, s)| Some(*t) != *s)
             .collect();
+        // While the cells that change are listed: the cells are told as moved (a page moves
+        // those it has, [`super::live::Order`]), only the formulas (their references follow
+        // them) as changed.
+        let moved = super::live::Order {
+            sheet: si,
+            range: r,
+            across,
+            lines: order.clone(),
+        };
+        let tracking = self.touched.is_some();
+        if tracking {
+            self.move_noted(&super::live::Moved::Order(moved.clone()));
+        }
+        let listed = self.touched.as_ref().map_or(0, Vec::len);
+        let mut formulas: Vec<CellRef> = Vec::new();
         // Read first: lines are sources and targets.
         let mut cells: HashMap<u32, Vec<(CellRef, Held)>> = HashMap::new();
         let mut styles: HashMap<u32, Vec<(CellRef, Style)>> = HashMap::new();
@@ -434,6 +449,7 @@ impl Book {
                     new.dynamic = f.dynamic;
                     c.formula = Some(Arc::new(new));
                     c.value = Value::Empty;
+                    formulas.push(to);
                 }
                 self.store_cell(si, to, c);
                 self.touch(si, to);
@@ -451,6 +467,32 @@ impl Book {
                 }
             }
         }
+        if tracking {
+            if let Some(t) = &mut self.touched {
+                t.truncate(listed);
+                t.extend(formulas.into_iter().map(|at| (si, at)));
+            }
+            self.marked_looks = 0;
+            self.last_order = moved.back().is_some().then(|| moved.clone());
+            self.shifted.push(super::live::Moved::Order(moved));
+        }
+    }
+
+    /// The rows (columns) sorted last while the cells that change are listed, once: what
+    /// [`Book::sort_back`] puts back.
+    pub fn take_order(&mut self) -> Option<super::live::Order> {
+        self.last_order.take()
+    }
+
+    /// Puts the lines that `order` ordered back in their places (as [`Book::sort`] moved
+    /// them): the order that puts them back, which orders them again given to this.
+    pub fn sort_back(&mut self, order: &super::live::Order) -> Result<super::live::Order> {
+        self.check_sheet(order.sheet)?;
+        self.flush();
+        let back = order.back().ok_or_else(|| "lines emptied".to_string())?;
+        self.rearrange(order.sheet, order.range, &back.lines, order.across);
+        self.last_order = None;
+        Ok(back)
     }
 
     /// Whether the first row of `r` looks like headings: text over a column of something else.

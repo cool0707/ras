@@ -151,6 +151,11 @@ fn put(data: &mut Json, patch: &Json) {
             .find(|s| s["name"] == p["name"])
             .unwrap();
         let at = |c: &Json| (c["r"].as_u64().unwrap(), c["c"].as_u64().unwrap());
+        // Cells inserted and deleted: those the page has moved first.
+        for m in p["shift"].as_array().into_iter().flatten() {
+            let m = crate::book::live::Moved::of_json(m).unwrap();
+            crate::view::shift_cells(sheet["cells"].as_array_mut().unwrap(), &m);
+        }
         // (Cells that only look otherwise: their styles and formats, by their numbers.)
         let restyled: Option<Vec<Json>> = p["restyled"].as_array().map(|flat| {
             flat.chunks_exact(4)
@@ -1058,9 +1063,9 @@ fn edits_of_whole_ranges_are_drawn_in_part() {
     assert!(part);
     undos.push(undo);
     page.whole();
-    // Rows inserted move the cells: drawn again whole.
+    // Rows inserted move the cells: the page moves those it has.
     let (undo, part) = page.edit(r#"{"op":"insert","range":"3:3","shift":"down"}"#);
-    assert!(!part);
+    assert!(part);
     undos.push(undo);
     page.check();
     let (undo, part) = page.edit(r#"{"op":"hide","range":"2:2","hidden":true}"#);
@@ -1584,7 +1589,7 @@ fn cells_inserted_and_deleted_are_made_on_the_workbook_kept_open() {
                 file = apply(&file, &Page::ops(&typed)).unwrap();
             }
             let (undo, part) = page.edit(edit);
-            assert!(!part, "{which} {edit}");
+            assert!(part, "{which} {edit}");
             files.push((file.clone(), undo));
             file = apply(&file, &Page::ops(edit)).unwrap();
             // The file is the one an edit of the file gives.
@@ -1602,9 +1607,10 @@ fn cells_inserted_and_deleted_are_made_on_the_workbook_kept_open() {
         assert_eq!(changed(&file, &out), Vec::<String>::new(), "{which}");
         page.undo(undo);
         page.check();
-        // Undone from the last: the file before each.
+        // Undone from the last: the file before each (drawn in part too).
         while let Some((was, undo)) = files.pop() {
-            page.undo(undo);
+            let (_, part) = page.undo(undo);
+            assert!(part, "{which}: undone");
             let out = page.check();
             same(&normal(&view(&out)), &normal(&view(&was)));
         }
@@ -2121,4 +2127,55 @@ fn an_entry_waits_for_the_programs_functions_of_its_input_rule() {
         Some("small".to_string())
     );
     assert_eq!(book.value(0, CellRef::new(0, 0)), Value::Number(3.0));
+}
+
+#[test]
+fn large_sorts_move_the_cells_the_page_has() {
+    // 20,000 rows of five columns of values and a formula: 120,000 cells.
+    let rows: Vec<Json> = (0..20_000u32)
+        .map(|i| {
+            let k = (i * 7919) % 20_000;
+            serde_json::json!([
+                k.to_string(),
+                format!("t{i}"),
+                (i % 13).to_string(),
+                (i % 5).to_string(),
+                i.to_string(),
+                format!("=A{}*2", i + 1)
+            ])
+        })
+        .collect();
+    let ops = serde_json::json!([{"op":"values","at":"A1","rows":rows},
+        {"op":"set","sheet":"Other","range":"A1","text":"=Sheet1!A1+Sheet1!E1"}]);
+    let bytes = apply(&plain(), &Page::ops(&ops.to_string())).unwrap();
+    let mut page = Page::open(&bytes);
+    let first = contents(&page.data);
+    let sent = |page: &Page| -> usize {
+        page.last["sheets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["cells"].as_array().map_or(0, Vec::len))
+            .sum()
+    };
+    let edit = r#"{"op":"sort","range":"A1:F20000","by":"A","header":false}"#;
+    let (undo, part) = page.edit(edit);
+    assert!(part);
+    // The page moves the cells it has: only the formulas (and what they give) are sent.
+    assert!(page.last["sheets"][0]["shift"].is_array());
+    assert!(sent(&page) <= 20_001, "{}", sent(&page));
+    assert_eq!(page.shown("Sheet1", "A1"), "0");
+    assert_eq!(page.shown("Sheet1", "F1"), "0");
+    // (What the page has is what drawing the workbook again gives, checked once at the end:
+    // each check is seconds of this many cells.)
+    let edited = contents(&page.data);
+    // Undone: the rows go back to their places, moved again on the page.
+    let (redo, part) = page.undo(undo);
+    assert!(part);
+    assert!(sent(&page) <= 20_001, "{}", sent(&page));
+    same(&contents(&page.data), &first);
+    let (_, part) = page.undo(redo);
+    assert!(part);
+    same(&contents(&page.data), &edited);
+    page.check();
 }
