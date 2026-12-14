@@ -27,6 +27,9 @@ pub(super) use spreadsheet_calc::{
 pub(super) struct Held {
     pub value: Value,
     pub formula: Option<Arc<gm::Formula>>,
+    /// The furigana of its text, which go with it when it is moved or copied (a value written
+    /// has none: Excel drops them, `set_raw`).
+    pub furigana: Option<umya_spreadsheet::Furigana>,
 }
 
 impl Held {
@@ -35,6 +38,7 @@ impl Held {
         Held {
             value,
             formula: None,
+            furigana: None,
         }
     }
 
@@ -42,7 +46,12 @@ impl Held {
     #[inline]
     fn of(c: &umya_spreadsheet::Cell) -> Option<Held> {
         let (value, formula) = (value_of(c), parsed_arc(c));
-        (formula.is_some() || !value.is_empty()).then_some(Held { value, formula })
+        let furigana = c.cell_value().furigana();
+        (formula.is_some() || !value.is_empty()).then_some(Held {
+            value,
+            formula,
+            furigana,
+        })
     }
 }
 
@@ -231,6 +240,23 @@ impl Book {
             }
         }
         set_raw(c, &cell.value);
+        if cell.furigana.is_some() {
+            c.cell_value_mut().set_furigana(cell.furigana.as_ref());
+        }
+    }
+
+    /// Gives the cell at `at` these furigana (None: none, nor a kind of its own).
+    pub(super) fn set_furigana(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        furigana: Option<&umya_spreadsheet::Furigana>,
+    ) {
+        if let Ok(ws) = self.file.sheet_mut(si)
+            && let Some(c) = ws.existing_cell_mut(coord(at))
+        {
+            c.cell_value_mut().set_furigana(furigana);
+        }
     }
 
     /// Stores a constant ([`Book::store_cell`]).
@@ -309,7 +335,12 @@ impl Book {
     /// that has nothing left, no format either, is no longer one of the sheet's.
     pub(super) fn unstore(&mut self, si: usize, at: CellRef) -> Option<Held> {
         let ws = self.file.sheet_mut(si).ok()?;
-        spreadsheet_calc::take(ws, at).map(|(value, formula)| Held { value, formula })
+        let furigana = ws.cell(coord(at)).and_then(|c| c.cell_value().furigana());
+        spreadsheet_calc::take(ws, at).map(|(value, formula)| Held {
+            value,
+            formula,
+            furigana,
+        })
     }
 
     /// Empties the cells of `r` and returns what was stored there, row by row.

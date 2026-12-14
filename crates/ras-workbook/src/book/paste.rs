@@ -69,6 +69,15 @@ impl PasteWhat {
         )
     }
 
+    /// Whether the furigana of the text pasted go with it (and the kind the cell had goes):
+    /// with all of it or its values; with formulas or number formats, neither (Excel 2021).
+    fn furigana(self) -> bool {
+        matches!(
+            self,
+            PasteWhat::All | PasteWhat::AllExceptBorders | PasteWhat::Values
+        )
+    }
+
     fn number_formats(self) -> bool {
         matches!(
             self,
@@ -384,10 +393,28 @@ impl Book {
                                 Held {
                                     value: Value::Empty,
                                     formula: Some(Arc::new(formula)),
+                                    furigana: None,
                                 },
                             );
                         }
-                        _ if !src.shown.is_empty() => self.store_value(ti, t, src.shown.scalar()),
+                        _ if !src.shown.is_empty() => {
+                            // The furigana go with the text pasted with all of it or its
+                            // values; with formulas or number formats, none (Excel 2021).
+                            let furigana = p.what.furigana();
+                            self.store_cell(
+                                ti,
+                                t,
+                                Held {
+                                    furigana: furigana
+                                        .then(|| src.own.as_ref().and_then(|c| c.furigana.clone()))
+                                        .flatten(),
+                                    ..Held::value(src.shown.scalar())
+                                },
+                            );
+                            if !furigana {
+                                self.set_furigana(ti, t, None);
+                            }
+                        }
                         _ => {
                             self.unstore(ti, t);
                         }
@@ -520,6 +547,7 @@ impl Book {
                     Held {
                         value: Value::Empty,
                         formula: Some(Arc::new(formula)),
+                        furigana: None,
                     },
                 );
             }
@@ -568,6 +596,7 @@ impl Book {
             Held {
                 value: Value::Empty,
                 formula: Some(Arc::new(gm::Formula::new(&text))),
+                furigana: None,
             },
         );
     }
