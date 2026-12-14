@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use gridcraft_core::{CellRef, RangeRef, Value};
 use umya_spreadsheet::Style;
+use umya_spreadsheet::metrics::shape_line_height;
 
 use super::{Book, Result};
 
@@ -46,7 +47,7 @@ fn metrics(name: &str) -> (f64, f64) {
 }
 
 /// Whether a character takes the width of the font's size (East Asian wide and full-width).
-fn wide(c: char) -> bool {
+pub(crate) fn wide(c: char) -> bool {
     matches!(c as u32,
         0x1100..=0x115F
         | 0x2E80..=0x303E
@@ -87,9 +88,10 @@ impl Font {
 /// The size of the text of a shape in points, as Excel sizes the shape to it
 /// (テキストに合わせて図形のサイズを調整する; `TextFrame2.AutoSize`), estimated from its fonts
 /// (`font` for the letters, 游ゴシック for Japanese) and size: as wide as its widest line, unless
-/// wrapped in `wrap` points (then lines broken where they reach it), and as tall as its lines:
-/// at 11 points, 13.56 points a line of letters, 18.61 one with Japanese (as Excel 2021 sizes a
-/// shape to its text, in Calibri and 游ゴシック).
+/// wrapped in `wrap` points (then lines broken where they reach it), and as tall as its lines
+/// (umya-spreadsheet's `shape_line_height`: at 11 points, 13.58 points a line of letters, 18.6
+/// one with Japanese, in Calibri and 游ゴシック). The height is that of the text alone: the text
+/// box of a geometry other than a rectangle is smaller than the shape (`room` of the objects).
 pub fn text_box_size(text: &str, font: &str, size: f64, wrap: Option<f64>) -> (f64, f64) {
     let size = if size > 0.0 { size } else { 11.0 };
     let (half, full) = metrics(font);
@@ -100,14 +102,17 @@ pub fn text_box_size(text: &str, font: &str, size: f64, wrap: Option<f64>) -> (f
     };
     let paragraphs: Vec<&str> = text.split(['\n', '\r']).collect();
     let widest = paragraphs.iter().map(|p| width(p)).fold(0.0, f64::max);
-    let lines: f64 = match wrap {
-        Some(room) if room > 0.0 => paragraphs
-            .iter()
-            .map(|p| (width(p) / room).ceil().max(1.0))
-            .sum(),
-        _ => paragraphs.len() as f64,
-    };
-    (widest, lines * size * 13.56 / 11.0)
+    let height = paragraphs
+        .iter()
+        .map(|p| {
+            let lines = match wrap {
+                Some(room) if room > 0.0 => (width(p) / room).ceil().max(1.0),
+                _ => 1.0,
+            };
+            lines * shape_line_height(font, font, p.chars().any(wide), size)
+        })
+        .sum();
+    (widest, height)
 }
 
 impl Book {

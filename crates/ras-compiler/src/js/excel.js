@@ -7067,6 +7067,37 @@ module.exports = function createExcel(rt, addon, options) {
             objectsEdited(sheet.$wb);
         };
     }
+    /**
+     * What the text box of a shape's geometry leaves out of the shape at the height `h` (points):
+     * [across, down], from `room` (the view's `textBox.room`: [height, across, down] at heights
+     * going up), between them in proportion, beyond them in proportion to the height. [0, 0]
+     * for a shape whose text box is the shape (no `room`).
+     */
+    function textRoom(room, h) {
+        if (!room || !room.length) return [0, 0];
+        const first = room[0];
+        const last = room[room.length - 1];
+        if (h <= first[0]) return [first[1], (first[2] * h) / first[0]];
+        if (h >= last[0]) return [last[1], (last[2] * h) / last[0]];
+        const i = room.findIndex((s) => s[0] >= h);
+        const [a, z] = [room[i - 1], room[i]];
+        const k = (h - a[0]) / (z[0] - a[0]);
+        return [a[1] + (z[1] - a[1]) * k, a[2] + (z[2] - a[2]) * k];
+    }
+    /** The height of a shape whose text box (`room`, as `textRoom`) is `need` points tall. */
+    function heightForText(room, need) {
+        if (!room || !room.length) return need;
+        // (The text box grows with the shape: the first height that leaves it tall enough.)
+        const inside = (s) => s[0] - s[2];
+        const i = room.findIndex((s) => inside(s) >= need);
+        if (i < 0) {
+            const last = room[room.length - 1];
+            return (need * last[0]) / Math.max(1e-6, inside(last));
+        }
+        if (i === 0) return (need * room[0][0]) / Math.max(1e-6, inside(room[0]));
+        const [a, z] = [room[i - 1], room[i]];
+        return a[0] + ((z[0] - a[0]) * (need - inside(a))) / Math.max(1e-6, inside(z) - inside(a));
+    }
     /** Whether a turn of `rot` degrees lays an object on its side (its anchor is its box turned a quarter). */
     function turnedSideways(rot) {
         const r = (((rot || 0) % 360) + 360) % 360;
@@ -7319,7 +7350,8 @@ module.exports = function createExcel(rt, addon, options) {
          * Sized to its text (`AutoSize` on): as tall as its text and its margins, as wide too
          * when it does not wrap it, the side its text is aligned to staying where it is (top,
          * middle or bottom; left, center or right), as Excel sizes it. The text is measured by
-         * `Book.textSize`, an estimate from its fonts.
+         * `Book.textSize`, an estimate from its fonts. The text box of its geometry holds the
+         * text (`textBox.room`): an oval is as tall as its text over cos 45°, a diamond twice it.
          */
         $fitText() {
             const d = this.$d;
@@ -7329,12 +7361,18 @@ module.exports = function createExcel(rt, addon, options) {
             if (this.$sheet.$added && this.$sheet.$added.has(this.$id)) tb.anchor = "t";
             const [l, t, r, b] = tb.inset;
             const [x, y, w, h] = this.$box;
-            const [tw, th] = book(() => Book.textSize(d.text || "", tb.font, tb.size, tb.wrap ? Math.max(1, w - l - r) : null));
-            const nh = th + t + b;
+            // (A wrapped text's lines depend on the width of the text box, which in a rounded
+            // rectangle depends on its height: a few rounds settle it.)
+            let [tw, nh] = [0, h];
+            for (let i = 0; i < (tb.room ? 4 : 1); i++) {
+                const across = textRoom(tb.room, nh)[0];
+                const [mw, th] = book(() => Book.textSize(d.text || "", tb.font, tb.size, tb.wrap ? Math.max(1, w - l - r - across) : null));
+                [tw, nh] = [mw, heightForText(tb.room, th + t + b)];
+            }
             const ny = tb.anchor === "ctr" ? y + (h - nh) / 2 : tb.anchor === "b" ? y + h - nh : y;
             let [nx, nw] = [x, w];
             if (!tb.wrap) {
-                nw = tw + l + r;
+                nw = tw + l + r + textRoom(tb.room, nh)[0];
                 nx = tb.align === "ctr" ? x + (w - nw) / 2 : tb.align === "r" ? x + w - nw : x;
             }
             this.$moveTo([nx, ny, nw, nh]);

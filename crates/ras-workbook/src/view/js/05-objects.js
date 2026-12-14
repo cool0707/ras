@@ -398,6 +398,8 @@
     // text box puts it. Enter starts a new line; Esc or a click elsewhere sets it. `all`: its
     // text selected (a double click), else the caret after it (shown in an empty shape too).
     let shapeEditor = null;
+    // East Asian wide and full-width characters (as ras_workbook's `wide`).
+    const WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3FFFD}]/u;
     function editShapeText(obj, all) {
         if (shapeEditor) return;
         const box = obj.box;
@@ -429,6 +431,8 @@
         if (old) old.style.visibility = "hidden";
         box.classList.add("typing");
         const fit = () => {
+            // (Lines as tall as Excel lays them out: taller with Japanese, `textBox.lines`.)
+            if (tb.lines) ta.style.lineHeight = String(tb.lines[WIDE.test(ta.value) ? 1 : 0]);
             ta.style.height = "auto";
             ta.style.height = `${ta.scrollHeight}px`;
         };
@@ -1111,19 +1115,45 @@
     const canFill = (obj) => movable(obj) && (obj.el === "sp" || obj.el === "pic");
     const canLine = (obj) => movable(obj) && (obj.el === "sp" || obj.el === "pic" || obj.el === "cxnSp");
     const canTurn = (obj) => movable(obj) && !!obj.el && obj.el !== "graphicFrame";
+    // What the text box of a shape's geometry leaves out of the shape at the height `h` (pt):
+    // [across, down] in pt, from `room` (`textBox.room`: [height, across, down] at heights going
+    // up), between them in proportion, beyond them in proportion to the height; [0, 0] without.
+    function textRoom(room, h) {
+        if (!room || !room.length) return [0, 0];
+        const [first, last] = [room[0], room[room.length - 1]];
+        if (h <= first[0]) return [first[1], (first[2] * h) / first[0]];
+        if (h >= last[0]) return [last[1], (last[2] * h) / last[0]];
+        const i = room.findIndex((s) => s[0] >= h);
+        const [a, z] = [room[i - 1], room[i]];
+        const k = (h - a[0]) / (z[0] - a[0]);
+        return [a[1] + (z[1] - a[1]) * k, a[2] + (z[2] - a[2]) * k];
+    }
+    // The height (pt) of a shape whose text box (`room`, as `textRoom`) is `need` pt tall.
+    function heightForText(room, need) {
+        if (!room || !room.length) return need;
+        const inside = (s) => s[0] - s[2];
+        const i = room.findIndex((s) => inside(s) >= need);
+        if (i <= 0) {
+            const s = i < 0 ? room[room.length - 1] : room[0];
+            return (need * s[0]) / Math.max(1e-6, inside(s));
+        }
+        const [a, z] = [room[i - 1], room[i]];
+        return a[0] + ((z[0] - a[0]) * (need - inside(a))) / Math.max(1e-6, inside(z) - inside(a));
+    }
     // テキストに合わせて図形のサイズを調整する: the box of the shape for its text `w` × `h` px
-    // (without its margins), as Excel sizes it: as tall as the text and its margins, as wide too
-    // when it does not wrap it; the side its text is aligned to staying where it is (top, middle
-    // or bottom; left, center or right: `align`, CSS's).
+    // (without its margins), as Excel sizes it: its geometry's text box (an oval's inside it, a
+    // diamond's half of it) as tall as the text and its margins, as wide too when it does not
+    // wrap it; the side its text is aligned to staying where it is (top, middle or bottom; left,
+    // center or right: `align`, CSS's).
     function fittedBox(obj, w, h, align) {
         const tb = obj.textBox;
         const b = boxOfObject(obj.box);
         const [l, t, r, bt] = tb.inset.map((pt) => (pt * 4) / 3);
-        const nh = h + t + bt;
+        const nh = (heightForText(tb.room, ((h + t + bt) * 3) / 4) * 4) / 3;
         const y = tb.anchor === "ctr" ? b.y + (b.h - nh) / 2 : tb.anchor === "b" ? b.y + b.h - nh : b.y;
         let [x, nw] = [b.x, b.w];
         if (!tb.wrap) {
-            nw = w + l + r;
+            nw = w + l + r + (textRoom(tb.room, (nh * 3) / 4)[0] * 4) / 3;
             if (align === "center") x = b.x + (b.w - nw) / 2;
             else if (align === "right") x = b.x + b.w - nw;
         }
