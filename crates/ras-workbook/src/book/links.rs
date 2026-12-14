@@ -47,30 +47,6 @@ fn info(h: &Hyperlink) -> LinkInfo {
     }
 }
 
-/// Whether `h` is a link of the cells of `range`, as Excel counts them (`Range.Hyperlinks`) and
-/// takes them away (`Hyperlinks.Delete`, `ClearHyperlinks`, ハイパーリンクの削除): a link whose
-/// range holds `range`, or lies in it. A link that only overlaps it is not (checked on Excel 2021).
-fn of_range(h: &Hyperlink, range: RangeRef) -> bool {
-    range.contains_range(&h.range()) || h.range().contains_range(&range)
-}
-
-/// Takes away the links of the cells of `range` (`of_range`); returns how many there were.
-fn unlink_range(ws: &mut umya_spreadsheet::Worksheet, range: RangeRef) -> usize {
-    let links = ws.hyperlinks_mut();
-    let before = links.len();
-    links.retain(|h| !of_range(h, range));
-    before - links.len()
-}
-
-/// Gives the cells of `range` the link `h`, as Excel's `Hyperlinks.Add` and ハイパーリンクの挿入
-/// (Ctrl+K) do: in place of a link of the same range; the links that only meet it stay.
-fn link(ws: &mut umya_spreadsheet::Worksheet, range: RangeRef, mut h: Hyperlink) {
-    h.set_range(range);
-    let links = ws.hyperlinks_mut();
-    links.retain(|l| l.range() != range);
-    links.push(h);
-}
-
 impl Book {
     /// The hyperlinks of the cells of `within` on sheet `si` (those whose range holds it or lies
     /// in it, as Excel's `Range.Hyperlinks` has them), by the rows of their first cells.
@@ -79,12 +55,7 @@ impl Book {
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(Vec::new());
         };
-        let mut out: Vec<LinkInfo> = ws
-            .hyperlinks()
-            .iter()
-            .filter(|h| of_range(h, within))
-            .map(info)
-            .collect();
+        let mut out: Vec<LinkInfo> = ws.hyperlinks_of(within).map(info).collect();
         out.sort_by_key(|l| (l.at.row, l.at.col));
         Ok(out)
     }
@@ -126,7 +97,7 @@ impl Book {
             h.set_target_location(sub_address);
         }
         h.set_tooltip(ras_ovba::xml::encode_xstring(tip));
-        link(ws, range, h);
+        ws.set_hyperlink(h);
         Ok(())
     }
 
@@ -137,7 +108,7 @@ impl Book {
         Ok(self
             .file
             .sheet_mut(si)
-            .map_or(0, |ws| unlink_range(ws, within) as u32))
+            .map_or(0, |ws| ws.remove_hyperlinks(within) as u32))
     }
 
     /// The cells of `range` on sheet `si` given the link `link` (None: their links taken away),
@@ -157,10 +128,15 @@ impl Book {
             .sheet_mut(si)
             .map_err(|_| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
         match link {
-            Some(h) => self::link(ws, range, h),
-            None if exact => ws.hyperlinks_mut().retain(|h| h.range() != range),
+            Some(mut h) => {
+                h.set_range(range);
+                ws.set_hyperlink(h);
+            }
+            None if exact => {
+                ws.remove_hyperlink(range);
+            }
             None => {
-                unlink_range(ws, range);
+                ws.remove_hyperlinks(range);
             }
         }
         Ok(())

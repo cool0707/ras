@@ -591,68 +591,36 @@ pub struct Drawing<'a> {
     pub controls: Option<&'a Json>,
 }
 
-/// The sizes of a sheet's columns and rows in pixels, as Excel shows them at 100%.
+/// The sizes of a sheet's columns and rows in pixels, as Excel shows them at 100%: those of
+/// umya-spreadsheet's (`drawingml::sizes::Sizes`), and which rows the grid fits itself.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Sizes {
-    default_w: f64,
-    default_h: f64,
-    widths: HashMap<u32, f64>,
-    heights: HashMap<u32, f64>,
-    /// The rows (1-based) the file gives a height (or hides); the others Excel fits to their
-    /// fonts. And those given it by hand (customHeight).
+    sizes: umya_spreadsheet::drawingml::sizes::Sizes,
+    /// The rows (1-based) shown as high as the file says (`Row::height_given`); the others Excel
+    /// fits to their fonts when it opens the file. And those given it by hand (customHeight).
     fixed: std::collections::HashSet<u32>,
     custom: Vec<u32>,
 }
 
 impl Sizes {
-    /// The sizes of the sheet `ws` of a workbook whose default font is `font`.
+    /// The sizes of the sheet `ws` of a workbook whose fonts are `fonts`.
     pub(crate) fn of(
         ws: &umya_spreadsheet::Worksheet,
-        font: umya_spreadsheet::metrics::FontMetrics,
+        fonts: &umya_spreadsheet::metrics::ShownFonts,
     ) -> Sizes {
-        let default_w = ws.default_column_px(font);
-        let default_h =
-            umya_spreadsheet::metrics::FontMetrics::height_px(ws.default_row_height(font));
-        let mut widths: HashMap<u32, f64> = HashMap::new();
-        for c in ws.column_dimensions() {
-            widths.insert(
-                c.col_num(),
-                // (Width 0: hidden, as Excel shows it.)
-                if c.hidden() || (c.has_width() && c.width() <= 0.0) {
-                    0.0
-                } else if c.has_width() {
-                    font.width_px(c.width())
-                } else {
-                    default_w
-                },
-            );
-        }
-        let mut heights: HashMap<u32, f64> = HashMap::new();
         let mut fixed = std::collections::HashSet::new();
         let mut custom = Vec::new();
         for r in ws.row_dimensions() {
-            // (Height 0 given: hidden, as Excel shows it.)
-            let zero = r.custom_height() && r.height() <= 0.0;
-            if r.hidden() || zero || r.height() > 0.0 {
+            if r.height_given() {
                 fixed.insert(r.row_num());
             }
             if r.custom_height() && r.row_num() > 0 {
                 custom.push(r.row_num() - 1);
             }
-            if r.hidden() || zero {
-                heights.insert(r.row_num(), 0.0);
-            } else if r.height() > 0.0 {
-                heights.insert(r.row_num(), (r.height() * 96.0 / 72.0).round());
-            }
         }
-        widths.retain(|_, w| *w != default_w);
-        heights.retain(|_, h| *h != default_h);
         custom.sort();
         Sizes {
-            default_w,
-            default_h,
-            widths,
-            heights,
+            sizes: umya_spreadsheet::drawingml::sizes::Sizes::of(ws, fonts),
             fixed,
             custom,
         }
@@ -660,112 +628,51 @@ impl Sizes {
 
     /// The sizes as the edits of the drawing (umya-spreadsheet's) take them.
     pub(crate) fn to_drawing(&self) -> umya_spreadsheet::drawingml::sizes::Sizes {
-        let mut s = umya_spreadsheet::drawingml::sizes::Sizes::new(self.default_w, self.default_h);
-        for (&c, &w) in &self.widths {
-            if c > 0 {
-                s.set_width(c - 1, w);
-            }
-        }
-        for (&r, &h) in &self.heights {
-            if r > 0 {
-                s.set_height(r - 1, h);
-            }
-        }
-        s
+        self.sizes.clone()
     }
 
     /// The width of the column `c` (0-based).
     pub(crate) fn w(&self, c: u32) -> f64 {
-        self.widths.get(&(c + 1)).copied().unwrap_or(self.default_w)
+        self.sizes.w(c)
     }
 
     /// The height of a row the sheet gives none (pixels at 100%).
     pub(crate) fn default_h(&self) -> f64 {
-        self.default_h
+        self.sizes.default_h()
     }
 
     pub(crate) fn h(&self, r: u32) -> f64 {
-        self.heights
-            .get(&(r + 1))
-            .copied()
-            .unwrap_or(self.default_h)
+        self.sizes.h(r)
+    }
+
+    /// The rows (0-based) not of the default height, with theirs (pixels).
+    pub(crate) fn heights(&self) -> &std::collections::BTreeMap<u32, f64> {
+        self.sizes.heights()
     }
 
     /// The left of the column `c`: the widths before it.
     pub(crate) fn x(&self, c: u32) -> f64 {
-        let custom: f64 = self
-            .widths
-            .iter()
-            .filter(|(k, _)| **k <= c)
-            .map(|(_, w)| *w)
-            .sum();
-        let n = self.widths.keys().filter(|k| **k <= c).count() as f64;
-        custom + (c as f64 - n) * self.default_w
+        self.sizes.x(c)
     }
 
     pub(crate) fn y(&self, r: u32) -> f64 {
-        let custom: f64 = self
-            .heights
-            .iter()
-            .filter(|(k, _)| **k <= r)
-            .map(|(_, h)| *h)
-            .sum();
-        let n = self.heights.keys().filter(|k| **k <= r).count() as f64;
-        custom + (r as f64 - n) * self.default_h
+        self.sizes.y(r)
     }
 
     /// The box of an anchor in pixels: (left, top, right, bottom).
     fn anchor(&self, an: &Anchor) -> Option<(f64, f64, f64, f64)> {
-        use umya_spreadsheet::drawingml::EMU_PX;
-        // As Excel places it, an offset goes no further than its cell (in a hidden row, the
-        // marker is on the row's line).
-        let at = |m: (u32, i64, u32, i64)| {
-            (
-                self.x(m.0) + (m.1 as f64 / EMU_PX).min(self.w(m.0)),
-                self.y(m.2) + (m.3 as f64 / EMU_PX).min(self.h(m.2)),
-            )
-        };
-        let (x, y) = match (an.from, an.pos) {
-            (Some(f), _) => at(f),
-            (None, Some((x, y))) => (x as f64 / EMU_PX, y as f64 / EMU_PX),
-            _ => return None,
-        };
-        let (x2, y2) = match (an.to, an.ext) {
-            (Some(t), _) => at(t),
-            (None, Some((cx, cy))) => (x + cx as f64 / EMU_PX, y + cy as f64 / EMU_PX),
-            _ => return None,
-        };
-        (x2 >= x && y2 >= y).then_some((x, y, x2, y2))
+        self.sizes.anchor_box(an)
     }
 
     /// Where a point (pixels) is as a drawing's anchor has it: the column, the offset in it,
     /// the row, the offset in it (pixels). On a line between two cells, the later cell.
     pub(crate) fn marker(&self, x: f64, y: f64) -> (u32, f64, u32, f64) {
-        let (mut col, mut left) = (0, 0.0);
-        while col + 1 < MAX_COLS && left + self.w(col) <= x {
-            left += self.w(col);
-            col += 1;
-        }
-        let (mut row, mut top) = (0, 0.0);
-        while row + 1 < MAX_ROWS && top + self.h(row) <= y {
-            top += self.h(row);
-            row += 1;
-        }
-        (col, x - left, row, y - top)
+        self.sizes.marker(x, y)
     }
 
     /// The cell at a point (pixels).
     fn cell_at(&self, x: f64, y: f64) -> (u32, u32) {
-        let (mut col, mut left) = (0, 0.0);
-        while col + 1 < MAX_COLS && left + self.w(col) <= x {
-            left += self.w(col);
-            col += 1;
-        }
-        let (mut row, mut top) = (0, 0.0);
-        while row + 1 < MAX_ROWS && top + self.h(row) <= y {
-            top += self.h(row);
-            row += 1;
-        }
+        let (col, _, row, _) = self.sizes.marker(x, y);
         (row, col)
     }
 }
@@ -773,8 +680,8 @@ impl Sizes {
 impl Book {
     /// The sizes of the columns and rows of the sheet `si` in pixels, as the grid draws them.
     pub(crate) fn sizes(&self, si: usize) -> Option<Sizes> {
-        let font = self.metrics();
-        self.file.sheet(si).ok().map(|ws| Sizes::of(ws, font))
+        let fonts = self.file.shown_fonts();
+        self.file.sheet(si).ok().map(|ws| Sizes::of(ws, &fonts))
     }
 
     /// `Range.Left` / `Top` / `Width` / `Height` of the cells of `r` on sheet `si`: where they
@@ -906,12 +813,12 @@ impl Book {
         }
         // (Something to print: the cells used, the objects.)
         let mut printed = info.used_range.is_some();
-        let font = self.metrics();
+        let fonts = self.file.shown_fonts();
         let (sizes, grid_lines) = {
             let Ok(ws) = self.file.sheet(si) else {
                 return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
             };
-            (Sizes::of(ws, font), super::sheet_view::grid_lines(ws))
+            (Sizes::of(ws, &fonts), super::sheet_view::grid_lines(ws))
         };
         // The objects of the drawing; the grid reaches to them.
         let (objects, reads) = match drawing {
@@ -1320,12 +1227,13 @@ impl Book {
             }
         }
         // The sizes past the cells drawn, for the empty grid the page adds as it scrolls.
-        let beyond = |m: &HashMap<u32, f64>, from: u32| -> serde_json::Map<String, Json> {
-            let mut keys: Vec<&u32> = m.keys().filter(|k| **k > from).collect();
-            keys.sort();
-            keys.into_iter()
+        // (`m` 0-based; `from` the first past the cells, 1-based.)
+        let beyond = |m: &std::collections::BTreeMap<u32, f64>,
+                      from: u32|
+         -> serde_json::Map<String, Json> {
+            m.range(from..)
                 .take(20_000)
-                .map(|k| ((k - 1).to_string(), json!(m[k])))
+                .map(|(k, v)| (k.to_string(), json!(v)))
                 .collect()
         };
         let objects_none = objects.is_empty() && !again.is_some_and(|a| a.objects);
@@ -1510,10 +1418,10 @@ impl Book {
             // The workbook's font (the Normal style's): cells without a font of their own.
             "font": { "name": font.0, "size": font.1, "css": font_family(&font.0) },
             // Past the cells: the default sizes, the others, and how far the grid goes.
-            "defaultWidth": sizes.default_w,
-            "defaultHeight": sizes.default_h,
-            "moreWidths": beyond(&sizes.widths, end.col + 1),
-            "moreHeights": beyond(&sizes.heights, end.row + 1),
+            "defaultWidth": sizes.sizes.default_w(),
+            "defaultHeight": sizes.sizes.default_h(),
+            "moreWidths": beyond(sizes.sizes.widths(), end.col + 1),
+            "moreHeights": beyond(sizes.sizes.heights(), end.row + 1),
             "maxRows": if end.row < used.end.row { end.row + 1 } else { MAX_ROWS },
             "maxCols": if end.col < used.end.col { end.col + 1 } else { MAX_COLS },
             "gridLines": grid_lines,

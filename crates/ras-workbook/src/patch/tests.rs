@@ -777,7 +777,7 @@ fn formats_are_added_to_the_styles_and_cells_keep_what_they_hold() {
     // A whole column: its format in `<cols>`, without a width of its own.
     assert!(
         sheet.contains(&format!(
-            r#"<col min="5" max="5" width="9.140625" style="{column}"/>"#
+            r#"<col min="5" max="5" width="9" style="{column}"/>"#
         )),
         "{sheet}"
     );
@@ -1014,9 +1014,10 @@ fn lines_fit_without_the_grid() {
         )
     };
     let (f, e) = (width(6).expect(&sheet), width(5).expect(&sheet));
-    // (In digits of Calibri 11, 7 px wide.)
+    // (In digits of ＭＳ Ｐゴシック 11, 8 px wide: Japanese Excel shows the book's Calibri of
+    // the theme of Office 2007 in it. Excel 2021 fits F to 22.5 and E to 27.)
     assert!((23.0..32.0).contains(&f), "{f}");
-    assert!((30.0..39.0).contains(&e), "{e}");
+    assert!((24.0..33.0).contains(&e), "{e}");
     assert_eq!(width(7), None, "{sheet}");
     // A range of cells: `columns` says which lines.
     assert!(
@@ -1049,7 +1050,7 @@ fn sizes_hidden_lines_and_merged_cells() {
         ]
     );
     let sheet = part(&out, SHEET1);
-    assert!(sheet.contains(r#"<cols><col min="1" max="1" width="14.7109375" customWidth="1" hidden="1"/><col min="2" max="3" width="17.140625" customWidth="1"/><col min="4" max="4" width="12.7109375" style="1" customWidth="1"/></cols>"#), "{sheet}");
+    assert!(sheet.contains(r#"<cols><col min="1" max="1" width="14.7109375" hidden="1" customWidth="1"/><col min="2" max="3" width="15" customWidth="1"/><col min="4" max="4" width="12.7109375" customWidth="1" style="1"/></cols>"#), "{sheet}");
     assert!(
         sheet.contains(r#"<row r="3" ht="30" customHeight="1">"#),
         "{sheet}"
@@ -1874,8 +1875,9 @@ fn shapes_and_pictures_put_on_a_sheet() {
     assert!(part(&out, "xl/worksheets/_rels/sheet2.xml.rels").contains(r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing2.xml""#));
     assert!(part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/drawings/drawing2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>"#));
     let drawing = part(&out, "xl/drawings/drawing2.xml");
-    // (Columns 64 px wide, as Calibri 11 has them, rows 20 px high: B2 is at 64, 20.)
-    assert!(drawing.contains(r#"<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:to><xdr:col>2</xdr:col><xdr:colOff>438150</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>142875</xdr:rowOff></xdr:to><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="2" name="楕円 1"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="704850" y="238125"/><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="ellipse">"#), "{drawing}");
+    // (Columns 72 px wide, rows 18 px high, as Japanese Excel shows the book's Calibri of the
+    // theme of Office 2007: in ＭＳ Ｐゴシック 11. B2 is at 72, 18.)
+    assert!(drawing.contains(r#"<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:to><xdr:col>2</xdr:col><xdr:colOff>361950</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>9525</xdr:rowOff></xdr:to><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="2" name="楕円 1"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="781050" y="219075"/><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="ellipse">"#), "{drawing}");
     assert!(drawing.contains(r#"<a:p><a:pPr algn="ctr"/><a:r><a:rPr kumimoji="1" lang="ja-JP" altLang="en-US" sz="1100"/><a:t>こんにちは</a:t></a:r></a:p><a:p><a:pPr algn="ctr"/><a:r><a:rPr kumimoji="1" lang="ja-JP" altLang="en-US" sz="1100"/><a:t>2 行目</a:t></a:r></a:p>"#), "{drawing}");
     let shapes = objects(&out, 1);
     assert_eq!(
@@ -1884,7 +1886,7 @@ fn shapes_and_pictures_put_on_a_sheet() {
             "shape".to_string(),
             "楕円 1".to_string(),
             json!([1, 10.0, 1, 5.0]),
-            json!([2, 46.0, 3, 15.0])
+            json!([2, 38.0, 4, 1.0])
         )]
     );
     assert!(
@@ -1962,7 +1964,7 @@ fn shapes_and_pictures_put_on_a_sheet() {
         r#"{{"op":"picture","sheet":"Summary","at":"B2","width":30,"data":"{}"}}"#,
         crate::view::drawing::base64(PNG)
     ));
-    assert_eq!(objects(&out2, 1)[0].3, json!([1, 30.0, 2, 0.0]));
+    assert_eq!(objects(&out2, 1)[0].3, json!([1, 30.0, 2, 2.0]));
 
     // Refused: a shape there is not, a picture that is not one.
     assert!(
@@ -1997,12 +1999,13 @@ fn objects_moved_sized_given_a_text_and_deleted() {
     let o = &objects(&moved, 0)[1];
     assert_eq!(
         (o.2.clone(), o.3.clone()),
-        (json!([1, 4.0, 14, 0.0]), json!([1, 54.0, 15, 10.0]))
+        (json!([1, 4.0, 14, 0.0]), json!([1, 54.0, 15, 12.0]))
     );
     let drawing = part(&moved, "xl/drawings/drawing1.xml");
-    // (A is 103 px wide, as Calibri 11 has it; row 7 is 40 px high.)
+    // (A is 118 px wide and B15 276 px down, as Japanese Excel 2021 shows the book: in
+    // ＭＳ Ｐゴシック, the font of the theme of Office 2007 it has; row 7 is 40 px high.)
     assert!(
-        drawing.contains(r#"<a:off x="1019175" y="2857500"/><a:ext cx="476250" cy="285750"/>"#),
+        drawing.contains(r#"<a:off x="1162050" y="2628900"/><a:ext cx="476250" cy="285750"/>"#),
         "{drawing}"
     );
     let sized = apply(
@@ -2464,11 +2467,12 @@ fn objects_filled_lined_turned_and_reordered() {
     )
     .unwrap();
     let doc = shape(&side, "正方形/長方形 2");
-    // (The box 50 × 30 at 0, 240: the anchor 30 × 50 at 10, 230.)
-    assert!(doc.contains(r#"<xdr:from><xdr:col>0</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>10</xdr:row><xdr:rowOff>95250</xdr:rowOff></xdr:from><xdr:to><xdr:col>0</xdr:col><xdr:colOff>381000</xdr:colOff><xdr:row>13</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"#), "{doc}");
+    // (The box 50 × 30 at 0, 222: the anchor 30 × 50 at 10, 212. The rows as Japanese Excel 2021
+    // shows them, in ＭＳ Ｐゴシック: row 11 at 204, row 14 at 258.)
+    assert!(doc.contains(r#"<xdr:from><xdr:col>0</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>10</xdr:row><xdr:rowOff>76200</xdr:rowOff></xdr:from><xdr:to><xdr:col>0</xdr:col><xdr:colOff>381000</xdr:colOff><xdr:row>13</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:to>"#), "{doc}");
     assert!(
         doc.contains(
-            r#"<a:xfrm rot="5400000"><a:off x="0" y="2286000"/><a:ext cx="476250" cy="285750"/>"#
+            r#"<a:xfrm rot="5400000"><a:off x="0" y="2114550"/><a:ext cx="476250" cy="285750"/>"#
         ),
         "{doc}"
     );
@@ -2483,10 +2487,10 @@ fn objects_filled_lined_turned_and_reordered() {
         .into_iter()
         .find(|o| o.1 == "正方形/長方形 2")
         .unwrap();
-    // (B15 is at 118, 300: the anchor from 128, 290 to 158, 340.)
+    // (B15 is at 118, 276: the anchor from 128, 266 to 158, 316.)
     assert_eq!(
         (o.2, o.3),
-        (json!([1, 10.0, 13, 10.0]), json!([1, 40.0, 16, 0.0]))
+        (json!([1, 10.0, 13, 8.0]), json!([1, 40.0, 16, 4.0]))
     );
     let back = apply(
         &side,
@@ -2643,8 +2647,8 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     assert_eq!(cell(&out, "Data", "I18", Read::Value), "true");
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
-    assert!(vml.ends_with(r#"<x:ClientData ObjectType="Checkbox"><x:Anchor>7, 0, 17, 0, 8, 36, 18, 2</x:Anchor><x:AutoFill>False</x:AutoFill><x:AutoLine>False</x:AutoLine><x:TextVAlign>Center</x:TextVAlign><x:FmlaLink>$I$18</x:FmlaLink><x:Checked>1</x:Checked><x:NoThreeD/></x:ClientData></v:shape></xml>"#), "{vml}");
-    assert!(vml.contains(r##"<v:shape id="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;mso-wrap-style:tight;margin-left:384pt;margin-top:270pt;width:75pt;height:16.5pt""##), "{vml}");
+    assert!(vml.ends_with(r#"<x:ClientData ObjectType="Checkbox"><x:Anchor>7, 0, 17, 0, 8, 28, 18, 4</x:Anchor><x:AutoFill>False</x:AutoFill><x:AutoLine>False</x:AutoLine><x:TextVAlign>Center</x:TextVAlign><x:FmlaLink>$I$18</x:FmlaLink><x:Checked>1</x:Checked><x:NoThreeD/></x:ClientData></v:shape></xml>"#), "{vml}");
+    assert!(vml.contains(r##"<v:shape id="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;mso-wrap-style:tight;margin-left:435pt;margin-top:247.5pt;width:75pt;height:16.5pt""##), "{vml}");
     assert!(vml.contains(">済み</font>"));
     assert_eq!(vml.matches("id=\"_x0000_t201\"").count(), 1);
     // XlsxWriter's button: named as Excel names it then, its macro and settings kept.
@@ -2677,7 +2681,7 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     assert_eq!(
         (drawn[1].2.clone(), drawn[1].3.clone()),
-        (json!([7, 0.0, 17, 0.0]), json!([8, 36.0, 18, 2.0]))
+        (json!([7, 0.0, 17, 0.0]), json!([8, 28.0, 18, 4.0]))
     );
 
     // A sheet without VML gets a drawing of its own, numbered in a block no other has; without
@@ -2736,7 +2740,7 @@ fn form_controls_in_vml_put_moved_and_deleted() {
         "{vml}"
     );
     assert!(
-        vml.contains("margin-left:80.25pt;margin-top:180pt;width:60pt;height:22.5pt"),
+        vml.contains("margin-left:91.5pt;margin-top:166.5pt;width:66pt;height:21pt"),
         "{vml}"
     );
     let gone = edit(r#"{"op":"object","shape":1025,"delete":true}"#);
@@ -3711,8 +3715,8 @@ fn activex_controls_put_on_a_sheet() {
         assert!(rids(&doc).ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
         // Its VML shape, named after it.
         let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
-        assert!(vml.contains(&format!(r##"<v:shape id="{name}" o:spid="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;margin-left:384pt;margin-top:270pt;width:72pt;height:24pt""##)), "{vml}");
-        assert!(vml.ends_with(r#"<x:ClientData ObjectType="Pict"><x:SizeWithCells/><x:Anchor>7, 0, 17, 0, 8, 32, 18, 12</x:Anchor><x:CF>Pict</x:CF><x:AutoPict/></x:ClientData></v:shape></xml>"#), "{vml}");
+        assert!(vml.contains(&format!(r##"<v:shape id="{name}" o:spid="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;margin-left:435pt;margin-top:247.5pt;width:72pt;height:24pt""##)), "{vml}");
+        assert!(vml.ends_with(r#"<x:ClientData ObjectType="Pict"><x:SizeWithCells/><x:Anchor>7, 0, 17, 0, 8, 24, 18, 14</x:Anchor><x:CF>Pict</x:CF><x:AutoPict/></x:ClientData></v:shape></xml>"#), "{vml}");
 
         // Its data: its CLSID and a record read back whole, its caption, its size.
         let bin = &parts(&out)["xl/activeX/activeX1.bin"];
@@ -3836,7 +3840,7 @@ fn activex_controls_put_on_a_sheet() {
     .unwrap();
     assert!(
         part(&moved, "xl/drawings/vmlDrawing2.vml")
-            .contains("<x:Anchor>4, 0, 3, 0, 5, 56, 5, 0</x:Anchor>"),
+            .contains("<x:Anchor>4, 0, 3, 0, 5, 48, 5, 4</x:Anchor>"),
         "{}",
         part(&moved, "xl/drawings/vmlDrawing2.vml")
     );
@@ -4139,8 +4143,10 @@ fn sheets_protected_and_cells_unlocked() {
 #[test]
 fn the_standard_width_of_a_sheet() {
     let out = edit(r#"{"op":"standardWidth","width":12}"#);
-    assert!(part(&out, "xl/worksheets/sheet1.xml").contains("defaultColWidth=\"12.7109375\""));
-    assert_eq!(view(&out)["sheets"][0]["defaultWidth"], json!(89.0));
+    // (In digits of ＭＳ Ｐゴシック, which Japanese Excel shows the book in: as Excel 2021
+    // gives it, 101 px.)
+    assert!(part(&out, "xl/worksheets/sheet1.xml").contains("defaultColWidth=\"12.625\""));
+    assert_eq!(view(&out)["sheets"][0]["defaultWidth"], json!(101.0));
 }
 
 #[test]
@@ -5924,14 +5930,14 @@ fn rows_and_columns_grouped_and_their_details_hidden() {
     let doc = part(&out, "xl/worksheets/sheet1.xml");
     assert!(
         doc.contains(
-            r#"<sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.45" outlineLevelRow="2" outlineLevelCol="1"/>"#
+            r#"<sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.45" outlineLevelCol="1" outlineLevelRow="2"/>"#
         ),
         "{doc}"
     );
     assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
     assert!(doc.contains(r#"<row r="3" outlineLevel="2">"#), "{doc}");
     assert!(
-        doc.contains(r#"<col min="2" max="3" width="9.140625" outlineLevel="1"/>"#),
+        doc.contains(r#"<col min="2" max="3" width="9" outlineLevel="1"/>"#),
         "{doc}"
     );
     let sheet = &view(&out)["sheets"][0];
