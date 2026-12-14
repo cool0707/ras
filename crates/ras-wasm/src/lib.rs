@@ -2686,6 +2686,136 @@ mod tests {
     }
 
     #[test]
+    fn a_program_s_cells_inserted_and_sorted_are_moved_on_its_page() {
+        use ras_workbook::RangeRef;
+        let mut b = book::Book::new_book();
+        let rows: Vec<Vec<book::Val>> = (0..6)
+            .map(|r| {
+                vec![
+                    book::Val::Num(f64::from((r * 7) % 6)),
+                    book::Val::Text(format!("r{r}")),
+                ]
+            })
+            .collect();
+        b.set_values(0, RangeRef::parse("A1:B6").unwrap(), &rows)
+            .unwrap();
+        b.set_formulas(
+            0,
+            RangeRef::parse("C1").unwrap(),
+            &[vec![book::Val::Text("=SUM(A1:A6)".into())]],
+            false,
+        )
+        .unwrap();
+        let file = b.to_bytes().unwrap();
+        let mut own = Book::from_bytes(&file).unwrap_or_else(|_| panic!("opens"));
+        let ok = |r: Result<Option<String>, JsError>| -> Json {
+            serde_json::from_str(&r.unwrap().expect("drawn in part")).unwrap()
+        };
+        let mut page: Json = serde_json::from_str(
+            &own.view_data("b.xlsm", &file, None, None, None, Some(true))
+                .unwrap_or_default(),
+        )
+        .unwrap();
+        // What the page has after a patch, and what drawing the workbook again gives.
+        let cells = |data: &Json| -> Vec<(u64, u64, Json)> {
+            data["sheets"][0]["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    (
+                        c["r"].as_u64().unwrap(),
+                        c["c"].as_u64().unwrap(),
+                        c["t"].clone(),
+                    )
+                })
+                .collect()
+        };
+        let put = |page: &mut Json, patch: &Json| {
+            let p = &patch["sheets"][0];
+            assert_eq!(p["name"], "Sheet1", "{patch}");
+            let all = page["sheets"][0]["cells"].as_array_mut().unwrap();
+            for m in p["shift"].as_array().into_iter().flatten() {
+                let m = book::live::Moved::of_json(m).unwrap();
+                let mover = m.mover();
+                all.retain_mut(|c| {
+                    let at = ras_workbook::CellRef::new(
+                        c["r"].as_u64().unwrap() as u32,
+                        c["c"].as_u64().unwrap() as u32,
+                    );
+                    match mover(at) {
+                        Some(to) => {
+                            c["r"] = to.row.into();
+                            c["c"] = to.col.into();
+                            true
+                        }
+                        None => false,
+                    }
+                });
+                all.sort_by_key(|c| (c["r"].as_u64(), c["c"].as_u64()));
+            }
+            let key = |c: &Json| (c["r"].as_u64(), c["c"].as_u64());
+            for g in p["gone"].as_array().into_iter().flatten() {
+                all.retain(|c| {
+                    (c["r"].as_u64(), c["c"].as_u64()) != (g[0].as_u64(), g[1].as_u64())
+                });
+            }
+            for c in p["cells"].as_array().into_iter().flatten() {
+                match all.binary_search_by_key(&key(c), key) {
+                    Ok(i) => all[i] = c.clone(),
+                    Err(i) => all.insert(i, c.clone()),
+                }
+            }
+        };
+        let fresh = |own: &mut Book| -> Json {
+            let bytes = own.to_bytes().unwrap_or_default();
+            serde_json::from_str(
+                &view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)).unwrap_or_default(),
+            )
+            .unwrap()
+        };
+        // The program wrote a cell (not drawn yet), then the page inserted rows above it: the
+        // page is told the rows moved, and given the cell where it is now.
+        own.call(
+            "setValues",
+            &json!([0, 5, 2, 5, 2, [["written"]]]).to_string(),
+        )
+        .unwrap_or_default();
+        let inserted = own
+            .edit_cells(r#"{"op":"insert","sheet":"Sheet1","range":"2:3"}"#)
+            .unwrap_or_default();
+        let patch = ok(own.view_changes(None, Some(true)));
+        assert!(patch["sheets"][0]["shift"].is_array(), "{patch}");
+        put(&mut page, &patch);
+        assert_eq!(cells(&page), cells(&fresh(&mut own)));
+        assert!(cells(&page).contains(&(6, 1, json!("written"))));
+        // Sorted, while the program writes again: the rows' new order.
+        let sorted = own
+            .edit_cells(r#"{"op":"sort","sheet":"Sheet1","range":"A4:B8","by":"A","header":false}"#)
+            .unwrap_or_default();
+        own.call("setValues", &json!([0, 1, 4, 1, 4, [["d1"]]]).to_string())
+            .unwrap_or_default();
+        let patch = ok(own.view_changes(None, Some(true)));
+        assert!(
+            patch["sheets"][0]["shift"][0]["order"].is_array(),
+            "{patch}"
+        );
+        put(&mut page, &patch);
+        assert_eq!(cells(&page), cells(&fresh(&mut own)));
+        // Undone, both: the rows go back.
+        own.restore_cells(sorted).unwrap_or_default();
+        own.restore_cells(inserted).unwrap_or_default();
+        let patch = ok(own.view_changes(None, Some(true)));
+        assert_eq!(
+            patch["sheets"][0]["shift"].as_array().map(Vec::len),
+            Some(2),
+            "{patch}"
+        );
+        put(&mut page, &patch);
+        assert_eq!(cells(&page), cells(&fresh(&mut own)));
+    }
+
+    #[test]
     fn a_program_s_workbook_is_drawn_again_in_part() {
         use ras_workbook::RangeRef;
         let mut b = book::Book::new_book();

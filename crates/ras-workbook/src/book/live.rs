@@ -81,6 +81,30 @@ impl Order {
     }
 }
 
+impl Changes {
+    /// The cells told moved as `moves` moved them (in their order; [`Changes::moves`]), before
+    /// what changes after them is added.
+    pub fn moved_by(&mut self, moves: &[Moved]) {
+        for m in moves {
+            let si = m.sheet();
+            for list in [&mut self.cells, &mut self.written] {
+                list.retain_mut(|(s, r)| {
+                    if *s != si {
+                        return true;
+                    }
+                    match m.cover(*r) {
+                        Some(to) => {
+                            *r = to;
+                            true
+                        }
+                        None => false,
+                    }
+                });
+            }
+        }
+    }
+}
+
 impl Moved {
     pub fn sheet(&self) -> usize {
         match self {
@@ -113,6 +137,84 @@ impl Moved {
                     }
                 })
             }
+        }
+    }
+
+    /// A range that holds where the cells of `r` (of its sheet) are after it: None when they
+    /// are all gone.
+    pub fn cover(&self, r: RangeRef) -> Option<RangeRef> {
+        match self {
+            Moved::Shift(s) => {
+                let (lo, hi, a, b, end) = if s.rows {
+                    (
+                        r.start.row,
+                        r.end.row,
+                        r.start.col,
+                        r.end.col,
+                        super::MAX_ROWS,
+                    )
+                } else {
+                    (
+                        r.start.col,
+                        r.end.col,
+                        r.start.row,
+                        r.end.row,
+                        super::MAX_COLS,
+                    )
+                };
+                if hi < s.at {
+                    return Some(r);
+                }
+                // (Of the band only: the others stay where they are.)
+                let (whole, none) = match s.band {
+                    None => (true, false),
+                    Some((x, y)) => (x <= a && b <= y, b < x || a > y),
+                };
+                if none {
+                    return Some(r);
+                }
+                let moved = if s.insert {
+                    let lo = if lo >= s.at { lo + s.count } else { lo };
+                    Some((lo.min(end - 1), (hi + s.count).min(end - 1)))
+                } else {
+                    let gone = s.at + s.count;
+                    let lo = if lo < s.at {
+                        lo
+                    } else {
+                        lo.max(gone) - s.count
+                    };
+                    let hi = if hi >= gone {
+                        Some(hi - s.count)
+                    } else {
+                        s.at.checked_sub(1)
+                    };
+                    hi.filter(|hi| *hi >= lo).map(|hi| (lo, hi))
+                };
+                let (lo, hi) = match (moved, whole) {
+                    (moved, true) => moved?,
+                    (Some((x, y)), false) => (x.min(lo), y.max(hi)),
+                    (None, false) => (lo, hi),
+                };
+                Some(if s.rows {
+                    RangeRef::new(CellRef::new(lo, a), CellRef::new(hi, b))
+                } else {
+                    RangeRef::new(CellRef::new(a, lo), CellRef::new(b, hi))
+                })
+            }
+            Moved::Order(o) => Some(if r.intersects(&o.range) {
+                RangeRef::new(
+                    CellRef::new(
+                        r.start.row.min(o.range.start.row),
+                        r.start.col.min(o.range.start.col),
+                    ),
+                    CellRef::new(
+                        r.end.row.max(o.range.end.row),
+                        r.end.col.max(o.range.end.col),
+                    ),
+                )
+            } else {
+                r
+            }),
         }
     }
 
@@ -348,41 +450,12 @@ impl Book {
             });
         }
         let range = |r: &mut RangeRef| -> bool {
-            match m {
-                Moved::Shift(_) => {
-                    let (a, b) = (mover(r.start), mover(r.end));
-                    match (a, b) {
-                        (Some(a), Some(b)) => {
-                            *r = RangeRef::new(a, b);
-                            true
-                        }
-                        // (Partly deleted: what is left of it, at most.)
-                        (Some(a), None) => {
-                            *r = RangeRef::new(a, r.end);
-                            true
-                        }
-                        (None, Some(b)) => {
-                            *r = RangeRef::new(r.start, b);
-                            true
-                        }
-                        (None, None) => false,
-                    }
-                }
-                Moved::Order(o) => {
-                    if r.intersects(&o.range) {
-                        *r = RangeRef::new(
-                            CellRef::new(
-                                r.start.row.min(o.range.start.row),
-                                r.start.col.min(o.range.start.col),
-                            ),
-                            CellRef::new(
-                                r.end.row.max(o.range.end.row),
-                                r.end.col.max(o.range.end.col),
-                            ),
-                        );
-                    }
+            match m.cover(*r) {
+                Some(to) => {
+                    *r = to;
                     true
                 }
+                None => false,
             }
         };
         self.marked.retain_mut(|(s, r)| *s != si || range(r));
