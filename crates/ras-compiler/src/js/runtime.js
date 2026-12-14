@@ -3597,12 +3597,16 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  *                                          edited (RAS on web), the workbook and sheet objects
  *                                          kept; `Change` for `changes`. Answers `reloaded`: the
  *                                          count of changes before the events
- *   refresh { formats?, changes?, objects? }   the cells of the workbook were changed by the host on
- *                                          the workbook itself (RAS on web: what was typed is
- *                                          undone; `formats`: cells were given formats; cells
- *                                          pasted, moved…: `Change` for `changes`, as `reload`
- *                                          takes them), or its shapes and controls (`objects`:
- *                                          true), which are read of it again. Answers
+ *   refresh { formats?, changes?, objects?, structure? }   the workbook was changed by the host
+ *                                          on the workbook itself (RAS on web: the page's edits
+ *                                          and undoing them; `formats`: cells were given formats;
+ *                                          cells pasted, moved…: `Change` for `changes`, as
+ *                                          `reload` takes them), or its shapes and controls
+ *                                          (`objects`: true), which are read of it again, or its
+ *                                          sheets, cells inserted or deleted, names
+ *                                          (`structure`: the sheets as they were before, `[[name,
+ *                                          codeName], ...]`), the sheets then found again in it
+ *                                          as `reload` does. Answers
  *                                          `refreshed`: the count of changes before the events;
  *                                          or `refused`, the message of an input rule that
  *                                          waited for `@udf` functions and does not allow what
@@ -3783,7 +3787,7 @@ function userOps(host, call) {
             // host takes it back, and the program is not told of it.
             const refused = host.user.entryRefused();
             if (refused !== null) return { refused };
-            return { refreshed: host.user.refresh(m.formats === true, m.changes, m.objects === true) };
+            return { refreshed: host.user.refresh(m.formats === true, m.changes, m.objects === true, Array.isArray(m.structure) ? m.structure : null) };
         },
         /** A key pressed on the sheet: the macro `Application.OnKey` set for it. */
         key: (m) => ({ handled: host.user.key(m.key) }),

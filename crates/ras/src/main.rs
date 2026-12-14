@@ -1994,6 +1994,35 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             println!("{}", trf!("{} を作成しました", "Created {}", output.display()));
             Ok(ExitCode::SUCCESS)
         }
+        Command::Book { action: book::BookCommand::Replay { recording, file, output, check } } => {
+            let root = find_root(project).ok();
+            let config = match &root {
+                Some(root) => Some(ras_compiler::load_config(root)?),
+                None => None,
+            };
+            // The workbook the recording names, beside it; else the project's.
+            let named = std::fs::read_to_string(recording)
+                .ok()
+                .and_then(|t| ras_workbook::patch::record::parse(&t).ok())
+                .and_then(|r| r.workbook)
+                .map(|name| recording.parent().unwrap_or(std::path::Path::new(".")).join(name))
+                .filter(|p| p.is_file());
+            let file = match (file, named, &root, &config) {
+                (Some(f), _, _, _) => f.clone(),
+                (None, Some(f), _, _) => f,
+                (None, None, Some(root), Some(cfg)) => workbook_path(root, cfg, None).ok_or(no_book_in_config())?,
+                _ => return Err(tr!("対象ブックを指定してください", "Specify the workbook").into()),
+            };
+            let output = match (output, *check) {
+                (Some(o), _) => Some(o.clone()),
+                (None, true) => None,
+                (None, false) => {
+                    let dir = root.as_ref().map_or_else(|| std::path::PathBuf::from("build"), |r| r.join("build")).join("replay");
+                    Some(dir.join(file.file_name().unwrap_or_default()))
+                }
+            };
+            Ok(book::replay_cmd(recording, &file, output.as_deref(), *check)?)
+        }
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
         Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),

@@ -21,8 +21,10 @@ export interface WasmBook {
     viewChanges(controls?: string, excel?: boolean): string | undefined;
     /** Undoes the edits `editCells` gave the number `undo` for (or makes them again): the number to make them again with (to undo them again). */
     restoreCells(undo: number): number;
-    /** Makes the page's edits `ops` (JSON) on the workbook itself when they are those made in place (cells typed into, pasted, filled, merged, moved, given formats; rows and columns sized or hidden; the objects drawn over the sheets), as on the workbook the page keeps open without a program (`editLive`): the number to undo them with (`restoreCells`). Undefined for other edits, made on the file. Throws when one is refused (an input rule), having changed nothing. */
-    editCells(ops: string): number | undefined;
+    /** Makes the page's edits `ops` (JSON) on the workbook itself, as on the workbook the page keeps open without a program (`editLive`): cells, formats, rows and columns, objects, and the others too (cells inserted, sheets added, names...): the number to undo them with (`restoreCells`). Throws when one is refused (an input rule, one that cannot be made), having changed nothing. */
+    editCells(ops: string): number;
+    /** Whether the page's edits (or undoing them) changed the sheets, cells inserted or deleted, or the names since this was last asked: the sheets as they were before (JSON, `[[name, codeName], ...]`), for the program to find its sheets again in the workbook; undefined when they did not. */
+    takeStructureEdited(): string | undefined;
     /** Whether the page's edits (or undoing them) changed the objects drawn over the sheets since this was last asked: the program reads them again. */
     takeObjectsEdited(): boolean;
 }
@@ -472,6 +474,12 @@ export interface ServeView {
  * (what is done on the sheet, as the page posts it) goes to its standard input; its answer is
  * what it writes on its standard output after the `SERVE_MARK`.
  */
+/** The sheets of the program's workbook as they were before the page's edits changed them (`[[name, codeName], ...]`, for `refresh`), or null when they did not. */
+function sheetsBefore(own: WasmBook): [string, string | null][] | null {
+    const before = own.takeStructureEdited();
+    return typeof before === "string" ? (JSON.parse(before) as [string, string | null][]) : null;
+}
+
 export class ServeSession {
     private readonly world: NodeWorld;
     private readonly fs: MemFs;
@@ -559,20 +567,20 @@ export class ServeSession {
      *
      * In the view mode, the page's edits are made in place as they are without a program
      * (`editLive`): an `edit` request `{ op: "edit", edits, changes }` (the page's edits, as
-     * JSON) makes those the workbook takes in place (cells typed into, pasted, filled, merged,
-     * moved, given formats; rows and columns sized or hidden) on the workbook itself, then the
-     * program is told of the cells whose contents they changed (`changes`, as `reload` takes
-     * them: its `Calculate` and `Change` events); `undo` is the number to take them back with,
-     * which a `restore` request `{ op: "restore", undo }` does (answering the number to make
-     * them again with). `undo` is null when the program's handlers wrote to the workbook (no
-     * step of the page takes that back). It answers `taken: false`, having done nothing, for
-     * other edits (cells inserted, sheets added, ...) and when it has no workbook of its own
-     * (the page makes the edits on the file, then `reload`), and `refused` for an edit refused
-     * (an input rule).
+     * JSON) makes them on the workbook itself (RAS ROADMAP #77: every edit, cells typed into
+     * and formats as cells inserted, sheets added or names given), then the program is told of
+     * the cells whose contents they changed (`changes`, as `reload` takes them: its `Calculate`
+     * and `Change` events); `undo` is the number to take them back with, which a `restore`
+     * request `{ op: "restore", undo }` does (answering the number to make them again with).
+     * `undo` is null when the program's handlers wrote to the workbook (no step of the page
+     * takes that back). It answers `taken: false`, having done nothing, when it has no workbook
+     * of its own (the page makes the edits on the file, then `reload`), and `refused` for an
+     * edit refused (an input rule, one that cannot be made).
      *
      * Edits of the objects drawn over the sheets (a shape moved, sized, formatted, deleted; a
-     * shape or a picture put) are made on the workbook too: the program reads its shapes and
-     * controls of it again.
+     * shape or a picture put) make the program read its shapes and controls of the workbook
+     * again; edits of its sheets, of the cells inserted or deleted and of its names make it
+     * find its sheets again in it (`refresh` with `structure`).
      */
     request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null; undo?: number | null } {
         const ended = (description: string): { reply: ServeReply; snapshot: null } => ({ reply: { id: 0, ok: false, error: { code: 0, description, file: null, line: 0 } }, snapshot: null });
@@ -590,22 +598,20 @@ export class ServeSession {
                 return ended(String((e as Error).message || e));
             }
             edited = true;
-            m = { op: "refresh", formats: true, objects: own.takeObjectsEdited() };
+            m = { op: "refresh", formats: true, objects: own.takeObjectsEdited(), structure: sheetsBefore(own) };
         } else if (m.op === "edit") {
             // (Made on the workbook itself.)
             if (!own || typeof m.edits !== "string") return { reply: { id: 0, ok: true, taken: false }, snapshot: null };
-            let made: number | undefined;
+            let made: number;
             try {
                 made = own.editCells(m.edits);
             } catch (e) {
                 return { reply: { id: 0, ok: true, taken: false, refused: String((e as Error).message || e) }, snapshot: null };
             }
-            // (Other edits: made on the file, then `reload`.)
-            if (made === undefined || made === null) return { reply: { id: 0, ok: true, taken: false }, snapshot: null };
             undo = made;
             typed = made;
             edited = true;
-            m = { op: "refresh", formats: true, changes: m.changes ?? [], objects: own.takeObjectsEdited() };
+            m = { op: "refresh", formats: true, changes: m.changes ?? [], objects: own.takeObjectsEdited(), structure: sheetsBefore(own) };
         }
         this.reply = null;
         const code = printing(this.print, () =>

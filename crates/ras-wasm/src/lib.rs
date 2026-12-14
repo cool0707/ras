@@ -857,6 +857,12 @@ pub struct Book {
     /// The page's edits (or undoing them) changed the objects drawn over the sheets, not told
     /// yet ([`Book::take_objects_edited`]).
     objects_edited: bool,
+    /// The page's edits (or undoing them) changed the sheets or the names, not told yet
+    /// ([`Book::take_structure_edited`]).
+    structure_edited: bool,
+    /// The sheets (their names and code names) as the program last had them, before the page's
+    /// edits not told yet changed them: how it finds the sheets it holds again.
+    sheets_before: Option<Vec<(String, Option<String>)>>,
 }
 
 impl Book {
@@ -866,6 +872,28 @@ impl Book {
         let now = self.inner.take_changes();
         self.hold(now);
         self.held.take().unwrap_or_default()
+    }
+
+    /// Notes the sheets as they are, before the page's edits change them (unless edits not told
+    /// yet did already: [`Book::take_structure_edited`]).
+    fn note_sheets(&mut self) {
+        if self.sheets_before.is_none() {
+            let list = (0..self.inner.sheet_count())
+                .map(|i| {
+                    let name = self.inner.sheet_name(i).unwrap_or_default().to_string();
+                    (name, self.inner.code_name(i))
+                })
+                .collect();
+            self.sheets_before = Some(list);
+        }
+    }
+
+    /// An edit refused changed nothing: the sheets noted before it are forgotten, unless edits
+    /// not told yet changed them ([`Book::note_sheets`]).
+    fn untold(&mut self) {
+        if !self.structure_edited {
+            self.sheets_before = None;
+        }
     }
 
     /// Keeps `more` (what changed) for [`Book::take_changes`].
@@ -899,6 +927,10 @@ impl Book {
             }
         }
         self.objects_edited |= !changes.objects.is_empty();
+        self.structure_edited |= changes.all || changes.names;
+        if !self.structure_edited {
+            self.sheets_before = None;
+        }
         self.hold(changes);
     }
 }
@@ -915,6 +947,8 @@ impl Book {
             held: None,
             calculated: Vec::new(),
             objects_edited: false,
+            structure_edited: false,
+            sheets_before: None,
         })
     }
 
@@ -927,6 +961,8 @@ impl Book {
             held: None,
             calculated: Vec::new(),
             objects_edited: false,
+            structure_edited: false,
+            sheets_before: None,
         }
     }
 
@@ -1043,27 +1079,44 @@ impl Book {
         Ok(patch?.map(|p| text(&p)))
     }
 
-    /// Makes the edits `ops` (the page's, as [`edit_book`] takes them) on the workbook itself
-    /// when they are those made in place ([`Editing::takes`]: cells typed into, pasted,
-    /// filled, merged, moved, given formats; rows and columns sized or hidden; the objects
-    /// drawn over the sheets), as on the workbook the page keeps open without a program
-    /// ([`edit_live`]): the number to undo them with ([`Book::restore_cells`]). None when they
-    /// are other edits, which are made on the file. An edit refused (an input rule, one that
-    /// cannot be read) throws, having changed nothing.
+    /// Makes the edits `ops` (the page's, as [`edit_book`] takes them) on the workbook itself,
+    /// as on the workbook the page keeps open without a program ([`edit_live`]): cells typed
+    /// into, formats, rows and columns, the objects drawn over the sheets, and the others too
+    /// (cells inserted and deleted, sheets added, removed, moved and renamed, names, tables,
+    /// links...; RAS ROADMAP #77). The number to undo them with ([`Book::restore_cells`]). An
+    /// edit refused (an input rule, one that cannot be read or made) throws, having changed
+    /// nothing.
     #[wasm_bindgen(js_name = editCells)]
-    pub fn edit_cells(&mut self, ops: &str) -> Result<Option<u32>, JsError> {
+    pub fn edit_cells(&mut self, ops: &str) -> Result<u32, JsError> {
         let first = self.inner.sheet_name(0).map(str::to_string);
         let ops = kept::parse(ops, first.as_deref())?;
         // (What changed before is told with what the edits change.)
         let before = self.inner.take_changes();
         self.hold(before);
-        let mut on = self.in_place();
-        if !on.editing.takes(on.book, &ops) {
-            return Ok(None);
-        }
-        let (undo, changes) = kept::edit(&mut on, &ops)?;
+        self.note_sheets();
+        let (undo, changes) =
+            kept::edit(&mut self.in_place(), &ops).inspect_err(|_| self.untold())?;
         self.edited(changes);
-        Ok(Some(undo))
+        Ok(undo)
+    }
+
+    /// Whether the page's edits (or undoing them) changed the sheets of the workbook or what
+    /// else a program holds of it besides its cells (sheets added, removed, moved, renamed;
+    /// cells inserted or deleted; names) since this was last asked: the sheets as they were
+    /// before (JSON, `[[name, codeName], ...]` in their order), for the program to find the
+    /// sheets it holds again in it, as when it reads the workbook again; None when they did not.
+    #[wasm_bindgen(js_name = takeStructureEdited)]
+    pub fn take_structure_edited(&mut self) -> Option<String> {
+        let before = self.sheets_before.take();
+        if !std::mem::take(&mut self.structure_edited) {
+            return None;
+        }
+        let list: Vec<Json> = before
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, code)| serde_json::json!([name, code]))
+            .collect();
+        Some(Json::Array(list).to_string())
     }
 
     /// Whether the page's edits (or undoing them) changed the objects drawn over the sheets
@@ -1080,7 +1133,9 @@ impl Book {
     pub fn restore_cells(&mut self, undo: u32) -> Result<u32, JsError> {
         let before = self.inner.take_changes();
         self.hold(before);
-        let (again, changes) = kept::undo(&mut self.in_place(), undo)?;
+        self.note_sheets();
+        let (again, changes) =
+            kept::undo(&mut self.in_place(), undo).inspect_err(|_| self.untold())?;
         self.edited(changes);
         Ok(again)
     }
@@ -2583,10 +2638,7 @@ mod tests {
         own.call("setValues", &json!([0, 1, 1, 1, 1, [[99]]]).to_string())
             .unwrap_or_default();
         let op = json!([{ "op": "object", "sheet": "Sheet1", "name": name, "at": "C4", "width": 120, "height": 60 }]);
-        let undo = own
-            .edit_cells(&op.to_string())
-            .unwrap_or_default()
-            .unwrap_or_default();
+        let undo = own.edit_cells(&op.to_string()).unwrap_or_default();
         assert!(own.take_objects_edited());
         assert!(!own.take_objects_edited());
         let ops = ras_workbook::patch::parse_ops(&op, Some("Sheet1")).unwrap();
@@ -2661,7 +2713,6 @@ mod tests {
         // calculated from it.
         let undo = own
             .edit_cells(r#"[{"op":"set","sheet":"Sheet1","range":"A2","text":"21"}]"#)
-            .unwrap_or_default()
             .unwrap_or_default();
         let patch = ok(own
             .view_changes(None, Some(true))
@@ -2710,10 +2761,7 @@ mod tests {
                 .to_string()
         };
         let edits = r##"[{"op":"format","sheet":"Sheet1","range":"A2:B2","set":{"italic":true,"fill":"#FFEE00"}}]"##;
-        let undo = own
-            .edit_cells(edits)
-            .unwrap_or_default()
-            .unwrap_or_default();
+        let undo = own.edit_cells(edits).unwrap_or_default();
         let patch = ok(own
             .view_changes(None, Some(true))
             .map(Option::unwrap_or_default));
@@ -2743,10 +2791,7 @@ mod tests {
         // The format of a whole column too (the column's own): only how its cells look is
         // drawn again, and it is taken back.
         let edits = r##"{"op":"format","sheet":"Sheet1","range":"A:A","set":{"bold":true}}"##;
-        let undo = own
-            .edit_cells(edits)
-            .unwrap_or_default()
-            .unwrap_or_default();
+        let undo = own.edit_cells(edits).unwrap_or_default();
         let patch = ok(own
             .view_changes(None, Some(true))
             .map(Option::unwrap_or_default));
@@ -2765,14 +2810,20 @@ mod tests {
             .view_changes(None, Some(true))
             .map(Option::unwrap_or_default));
         assert!(patch["sheets"][0]["restyled"].is_array(), "{patch}");
-        // Rows inserted: not made in place (they are made on the file, which the program
-        // reads again), nothing changed.
-        let inserted = own.edit_cells(r##"{"op":"insert","sheet":"Sheet1","range":"2:2"}"##);
-        assert!(matches!(inserted, Ok(None)));
+        // Rows inserted: made in place too, and told as a change of the structure, with the
+        // sheets as they were before.
+        let inserted = own
+            .edit_cells(r##"{"op":"insert","sheet":"Sheet1","range":"2:2"}"##)
+            .unwrap_or_default();
+        assert!(inserted > 0);
         assert_eq!(
-            own.view_changes(None, Some(true)).unwrap_or_default(),
-            Some(r#"{"sheets":[]}"#.to_string())
+            own.take_structure_edited().as_deref(),
+            Some(r#"[["Sheet1","Sheet1"],["Other","Sheet2"]]"#)
         );
+        assert_eq!(own.take_structure_edited(), None);
+        own.restore_cells(inserted).unwrap_or_default();
+        assert!(own.take_structure_edited().is_some());
+        own.view_changes(None, Some(true)).unwrap_or_default();
 
         // Something else (a sheet added): all of it again, the sheets left as they were taken
         // as they are.

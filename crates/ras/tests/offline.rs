@@ -7089,3 +7089,60 @@ fn run_tells_circular_references_and_iterates() {
     assert!(out.contains("iterating true "), "{out}");
     assert!(out.contains("broken true 2\n"), "{out}");
 }
+
+#[test]
+fn book_replay_plays_a_recording_again_and_checks_it() {
+    let dir = temp_dir("replay");
+    sales().save(&dir.join("Book.xlsx")).unwrap();
+    std::fs::write(
+        dir.join("Book.edits.jsonl"),
+        [
+            r#"{"ras":"edits","version":1,"workbook":"Book.xlsx"}"#,
+            r#"{"edit":{"op":"set","sheet":"Sheet1","range":"B2","text":"4"}}"#,
+            r#"{"edit":[{"op":"insert","sheet":"Sheet1","range":"2:2"},{"op":"set","sheet":"Sheet1","range":"A2","text":"いちご"}]}"#,
+            r#"{"edit":{"op":"sheet","action":"rename","sheet":"Sheet1","name":"売上"}}"#,
+            r#"{"undo":true}"#,
+            r#"{"redo":true}"#,
+            "",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    // The workbook the recording names, beside it; checked, nothing written.
+    let (code, out, err) = ras(&dir, &["book", "replay", "Book.edits.jsonl", "--check"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("5 手順を行い直しました"), "{out}");
+    assert!(
+        out.contains("どの手順の後も、編集をファイルに行ったブックと同じです"),
+        "{out}"
+    );
+    assert!(!dir.join("build").exists());
+    let (code, out, err) = ras(
+        &dir,
+        &["book", "replay", "Book.edits.jsonl", "-o", "out.xlsx"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let mut b = Book::open(&dir.join("out.xlsx")).unwrap();
+    assert_eq!(b.sheet_name(0), Some("売上"));
+    assert_eq!(
+        b.get(0, at("A2:C3"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![
+            vec![text("いちご"), Val::Empty, Val::Empty],
+            vec![text("りんご"), Val::Num(4.0), Val::Num(400.0)],
+        ]
+    );
+    // The project's workbook is untouched.
+    assert_eq!(
+        Book::open(&dir.join("Book.xlsx")).unwrap().sheet_name(0),
+        Some("Sheet1")
+    );
+    // A step that cannot be made names its line.
+    std::fs::write(dir.join("bad.edits.jsonl"), "{\"undo\":true}\n").unwrap();
+    let (code, _, err) = ras(
+        &dir,
+        &["book", "replay", "bad.edits.jsonl", "Book.xlsx", "--check"],
+    );
+    assert_ne!(code, 0);
+    assert!(err.contains("1 行目"), "{err}");
+}

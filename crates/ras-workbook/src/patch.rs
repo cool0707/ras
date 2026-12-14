@@ -27,6 +27,7 @@ mod names;
 mod objects;
 mod outline;
 mod page;
+pub mod record;
 mod setup;
 mod tabs;
 #[cfg(test)]

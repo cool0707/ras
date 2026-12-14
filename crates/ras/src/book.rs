@@ -167,6 +167,19 @@ pub enum BookCommand {
         #[arg(long)]
         all: bool,
     },
+    /// 記録した編集（*.edits.jsonl。RAS on web の「編集の記録」）を、ブックに記録の順に行い直す（元に戻す・やり直しも）。--check で、各手順の後のブックが、その編集をファイルに行ったブックと同じかを確かめる
+    Replay {
+        /// 編集の記録（1 行に 1 手順の JSON Lines。{"edit": 編集}・{"undo": true}・{"redo": true}）
+        recording: PathBuf,
+        /// 対象ブック（省略時は記録の workbook を記録のフォルダーから探し、なければ ras.toml の project.workbook）
+        file: Option<PathBuf>,
+        /// 行い直した後のブックを書くファイル（省略時は build/replay/ にブックの名前で。--check だけのときは書かない）
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// 各手順の後のブックを、その時点の編集をファイルに順に行ったブックと比べ、違いを出力する（違いがあれば終了コード 1）
+        #[arg(long)]
+        check: bool,
+    },
     /// レシピ（JSON）に従って、元のブックを書き換えたサンプルのブックをまとめて作る（テストの入力を作るため。Excel は不要）
     Samples {
         /// レシピのファイル（`source` と `samples`。パスはレシピのフォルダー基準）
@@ -987,6 +1000,85 @@ pub fn open_in_browser(path: &Path) -> Result<(), String> {
             path.display()
         )
     })
+}
+
+/// `ras book replay`: plays the steps of the recording `recording` again on the workbook `file`
+/// (as the page made them, RAS ROADMAP #77): written to `output`; checked (`check`), what any
+/// step left different from the file its edits give is told (exit code 1).
+pub fn replay_cmd(
+    recording: &Path,
+    file: &Path,
+    output: Option<&Path>,
+    check: bool,
+) -> Result<ExitCode, String> {
+    let text =
+        std::fs::read_to_string(recording).map_err(|e| format!("{}: {e}", recording.display()))?;
+    let rec = patch::record::parse(&text).map_err(|e| format!("{}: {e}", recording.display()))?;
+    if rec.macros {
+        eprintln!(
+            "{}",
+            tr!(
+                "warning: 記録の間にマクロが動いています。マクロが変えたものは記録にないため、記録したときと同じブックにならないことがあります",
+                "warning: the macros ran while the edits were recorded. What they changed is not in the recording, so the workbook may not come out as it was"
+            )
+        );
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let out = patch::record::replay(&bytes, &rec, check)
+        .map_err(|e| format!("{}: {e}", recording.display()))?;
+    if let Some(output) = output {
+        if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(output, &out.bytes).map_err(|e| format!("{}: {e}", output.display()))?;
+        println!(
+            "{}",
+            trf!(
+                "{} 手順を行い直して {} に書きました",
+                "Played {} steps again and wrote {}",
+                rec.steps.len(),
+                output.display()
+            )
+        );
+    } else {
+        println!(
+            "{}",
+            trf!(
+                "{} 手順を行い直しました",
+                "Played {} steps again",
+                rec.steps.len()
+            )
+        );
+    }
+    if !check {
+        return Ok(ExitCode::SUCCESS);
+    }
+    for d in &out.differences {
+        println!(
+            "{}",
+            trf!(
+                "手順 {}（{} 行目）の後のブックが、編集をファイルに行ったものと違います（ファイルに行ったもの → 行い直したもの）:",
+                "After step {} (line {}), the workbook differs from the one the edits made on the file give (made on the file → played again):",
+                d.step,
+                d.line
+            )
+        );
+        for line in d.text.lines() {
+            println!("  {line}");
+        }
+    }
+    if out.differences.is_empty() {
+        println!(
+            "{}",
+            tr!(
+                "どの手順の後も、編集をファイルに行ったブックと同じです",
+                "After every step, the workbook is the one the edits made on the file give"
+            )
+        );
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Ok(ExitCode::from(1))
+    }
 }
 
 #[cfg(test)]

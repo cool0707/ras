@@ -59,16 +59,6 @@ impl Editing {
             .unwrap_or_default()
     }
 
-    /// Whether the edits `ops` are those made on the workbook a program has open, as it is:
-    /// cells typed into, pasted, filled, merged, moved, given formats; rows and columns sized,
-    /// hidden or grouped; rows sorted or filtered; the objects drawn over the sheets. The
-    /// others (cells inserted, sheets added, names given, ...) are made on its file, which the
-    /// program reads again (RAS ROADMAP #77). The workbook a page keeps open without a program
-    /// ([`Live`]) takes every edit.
-    pub fn takes(&self, book: &mut Book, ops: &[Op]) -> bool {
-        !ops.is_empty() && ops.iter().all(|op| in_place(book, op) || objects(op))
-    }
-
     /// Makes the edits `ops` on `book`: what to undo them with, and what changed. An edit
     /// refused (an input rule, a formula that cannot be read) leaves the workbook as it was.
     pub fn edit(&mut self, book: &mut Book, ops: &[Op]) -> Result<(Undo, Changes)> {
@@ -309,19 +299,6 @@ fn outlines(op: &Op) -> Option<&String> {
         }
         _ => None,
     }
-}
-
-/// Whether `op` is an edit of the objects drawn over the sheets only: a shape or a picture
-/// put, an object moved, sized, formatted, deleted, copied, given a macro.
-fn objects(op: &Op) -> bool {
-    matches!(
-        op,
-        Op::Shape { .. }
-            | Op::Picture { .. }
-            | Op::Object { .. }
-            | Op::Duplicate { .. }
-            | Op::Macro { .. }
-    )
 }
 
 /// Whether `op` sorts rows, or puts the filter of a sheet, takes it away or gives it what a

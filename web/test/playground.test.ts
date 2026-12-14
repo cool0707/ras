@@ -325,7 +325,10 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
             path: "objects/Sheet1.ras",
             text: '@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    if (target.address == "$B$2") this.range("H1").value = "elsewhere";\n}\n',
         },
-        { path: "src/main.ras", text: 'export function fill() {\n    Sheet1.range("A3").value = "filled";\n}\n' },
+        {
+            path: "src/main.ras",
+            text: 'export function fill() {\n    Sheet1.range("A3").value = "filled";\n}\n\nexport function tell() {\n    Sheet1.range("H3").value = Sheet1.name + " " + cStr(thisWorkbook.worksheets.count);\n}\n',
+        },
     ];
     const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
     assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
@@ -381,10 +384,34 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     const slanted = sheets(column.snapshot!.view!.json)[0];
     assert.match(slanted.styles![styleOf(slanted, 0, 0)! - (slanted.stylesFrom ?? 0)], /font-style:italic/);
     assert.equal(session.request({ op: "restore", undo: column.undo }).reply.ok, true);
-    // Other edits are not taken: they are made on the file.
-    const other = session.request({ op: "edit", edits: JSON.stringify([{ op: "insert", sheet: "Sheet1", range: "5:5" }]) });
-    assert.equal(other.reply.taken, false);
-    assert.equal(other.snapshot, null);
+    // The other edits too (RAS ROADMAP #77): a row inserted on the workbook itself, and taken back.
+    const inserted = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A6", text: "below" }, { op: "insert", sheet: "Sheet1", range: "5:5" }]) });
+    assert.equal(inserted.reply.ok, true, JSON.stringify(inserted.reply));
+    assert.equal(typeof inserted.undo, "number");
+    assert.match(diffText(file, session.bytes()!, 20), /A7\t.*below/);
+    const uninserted = session.request({ op: "restore", undo: inserted.undo });
+    assert.equal(uninserted.reply.ok, true, JSON.stringify(uninserted.reply));
+    assert.doesNotMatch(diffText(file, session.bytes()!, 20), /below/);
+    // A sheet renamed and one added: the program finds its sheets again (the one it held, renamed).
+    const renamed = session.request({
+        op: "edit",
+        edits: JSON.stringify([
+            { op: "sheet", action: "rename", sheet: "Sheet1", name: "売上" },
+            { op: "sheet", action: "add", sheet: "売上", name: "New" },
+        ]),
+    });
+    assert.equal(renamed.reply.ok, true, JSON.stringify(renamed.reply));
+    assert.deepEqual(sheets(renamed.snapshot!.view!.json).map((x) => x.name), ["売上", "New"]);
+    const told = session.request({ op: "run", entry: "Main.tell" });
+    assert.equal(told.reply.ok, true, JSON.stringify(told.reply));
+    assert.match(diffText(file, session.bytes()!, 20), /H3\t.*売上 2/);
+    // Taken back: one sheet, its name again, what the macro wrote kept.
+    const unrenamed = session.request({ op: "restore", undo: renamed.undo });
+    assert.equal(unrenamed.reply.ok, true, JSON.stringify(unrenamed.reply));
+    assert.deepEqual(sheets(session.redraw(true)!.view!.json).map((x) => x.name), ["Sheet1"]);
+    const again = session.request({ op: "run", entry: "Main.tell" });
+    assert.equal(again.reply.ok, true, JSON.stringify(again.reply));
+    assert.match(diffText(file, session.bytes()!, 20), /H3\t.*Sheet1 1/);
     // A macro: the cells it wrote to.
     const ran = session.request({ op: "run", entry: "Main.fill" });
     assert.equal(shown(sheets(ran.snapshot!.view!.json)[0], 2, 0)?.t, "filled");
@@ -450,10 +477,11 @@ test("RAS on web: cells pasted, moved and rows hidden on the program's workbook,
     assert.ok(h.head && "rowHeights" in h.head, JSON.stringify(h.head));
     const shownAgain = session.request({ op: "restore", undo: hidden.undo });
     assert.equal(shown(sheets(shownAgain.snapshot!.view!.json)[0], 0, 2)?.t, "10");
-    // Other edits are made on the file; an edit refused changes nothing.
+    // Other edits too (a row inserted, taken back); an edit refused changes nothing.
     const other = edit([{ op: "insert", sheet: "Sheet1", range: "2:2" }]);
-    assert.equal(other.reply.taken, false);
-    assert.equal(other.snapshot, null);
+    assert.equal(other.reply.ok, true, JSON.stringify(other.reply));
+    assert.equal(typeof other.undo, "number");
+    assert.equal(session.request({ op: "restore", undo: other.undo }).reply.ok, true);
     const refused = edit([{ op: "values", sheet: "Sheet1", at: "J1", rows: [["=SUM("]] }]);
     assert.equal(typeof refused.reply.refused, "string");
     assert.equal(refused.snapshot, null);

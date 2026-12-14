@@ -12,6 +12,7 @@ The `ras book` commands read workbook files without using Excel. They work on Ma
 | `ras book grep` | Finds in the cells of every sheet, and prints the cells found with their contents |
 | `ras book view` | Makes an HTML that shows sheets as a grid that looks close to Excel |
 | `ras book edit` | Edits cells as Excel does and writes them to the file ([Editing workbooks](book-edit.md)) |
+| `ras book replay` | Makes the edits recorded on RAS on web again on a workbook, in their order |
 
 ## Viewing contents (ras book dump)
 
@@ -125,3 +126,17 @@ ras book samples test/fixtures/samples.json --check   # check that the files are
 ```
 
 `edits` can also hold the edits of `ras book edit --op`. Formulas are calculated again.
+
+## Making recorded edits again (ras book replay)
+
+Makes the edits of a recording (`*.edits.jsonl`), saved with “Save the Edits Recorded” of [RAS on web](web.md)'s “File”, again on a workbook in their order, undo and redo as recorded too. Use it to report a bug, or to repeat what was done on the page in a test.
+
+```sh
+ras book replay Book.edits.jsonl                 # on the workbook the recording names (in its folder), written to build/replay/Book.xlsm
+ras book replay Book.edits.jsonl Book.xlsm -o after.xlsm
+ras book replay Book.edits.jsonl --check         # after each step, check that the workbook is the one the edits so far made on the file give
+```
+
+A recording is JSON Lines, a step a line. The first line is its header (`{"ras":"edits","version":1,"workbook":"Book.xlsm"}`), the lines after it `{"edit": [...]}` (the edits of `ras book edit --op`), `{"undo": true}` and `{"redo": true}`. With `--check`, what differs is printed with the number of its step (as `ras book diff` prints it), and the exit code is 1.
+
+What the macros change is not recorded. When a macro changes the workbook while recording, the header has `"macros": true` and `ras book replay` warns (the workbook made again is not the page's).
