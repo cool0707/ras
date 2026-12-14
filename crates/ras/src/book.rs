@@ -167,9 +167,9 @@ pub enum BookCommand {
         #[arg(long)]
         all: bool,
     },
-    /// 記録した編集（*.edits.jsonl。RAS on web の「編集の記録」）を、ブックに記録の順に行い直す（元に戻す・やり直しも）。--check で、各手順の後のブックが、その編集をファイルに行ったブックと同じかを確かめる
+    /// 記録した編集（*.edits.jsonl。RAS on web の「編集の記録」）を、ブックに記録の順に行い直す（元に戻す・やり直しも。マクロが変えたところでは、記録したブックに替え、マクロが変えたものを出力する）。--check で、各手順の後のブックが、その編集をファイルに行ったブックと同じかを確かめる
     Replay {
-        /// 編集の記録（1 行に 1 手順の JSON Lines。{"edit": 編集}・{"undo": true}・{"redo": true}）
+        /// 編集の記録（1 行に 1 手順の JSON Lines。{"edit": 編集}・{"undo": true}・{"redo": true}・マクロが変えたブックの {"book": ...}）
         recording: PathBuf,
         /// 対象ブック（省略時は記録の workbook を記録のフォルダーから探し、なければ ras.toml の project.workbook）
         file: Option<PathBuf>,
@@ -1003,8 +1003,9 @@ pub fn open_in_browser(path: &Path) -> Result<(), String> {
 }
 
 /// `ras book replay`: plays the steps of the recording `recording` again on the workbook `file`
-/// (as the page made them, RAS ROADMAP #77): written to `output`; checked (`check`), what any
-/// step left different from the file its edits give is told (exit code 1).
+/// (as the page made them, RAS ROADMAP #77): written to `output`; what the macros changed told
+/// at each of their steps; checked (`check`), what any step left different from the file its
+/// edits give is told (exit code 1).
 pub fn replay_cmd(
     recording: &Path,
     file: &Path,
@@ -1018,8 +1019,8 @@ pub fn replay_cmd(
         eprintln!(
             "{}",
             tr!(
-                "warning: 記録の間にマクロが動いています。マクロが変えたものは記録にないため、記録したときと同じブックにならないことがあります",
-                "warning: the macros ran while the edits were recorded. What they changed is not in the recording, so the workbook may not come out as it was"
+                "warning: 記録の間にマクロが動いています。マクロが変えたものは記録にないため、記録したときと同じブックにならないことがあります（この RAS の RAS on web で記録し直すと、マクロが変えたものも記録されます）",
+                "warning: the macros ran while the edits were recorded. What they changed is not in the recording, so the workbook may not come out as it was (recorded again on RAS on web of this RAS, what the macros change is recorded too)"
             )
         );
     }
@@ -1049,6 +1050,21 @@ pub fn replay_cmd(
                 rec.steps.len()
             )
         );
+    }
+    // What the macros changed, as the playground tells what a run changed.
+    for d in &out.macros {
+        println!(
+            "{}",
+            trf!(
+                "手順 {}（{} 行目）: マクロが変えたもの（行い直したブック → マクロの後）:",
+                "Step {} (line {}): what the macros changed (the workbook played again → after the macros):",
+                d.step,
+                d.line
+            )
+        );
+        for line in d.text.lines() {
+            println!("  {line}");
+        }
     }
     if !check {
         return Ok(ExitCode::SUCCESS);

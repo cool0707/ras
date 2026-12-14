@@ -773,6 +773,31 @@ pub fn set_font_digits(digits: &str) -> Result<(), JsError> {
     Ok(())
 }
 
+/// The workbook's file `bytes` in the form an edits' recording holds it (RAS ROADMAP #77,
+/// `patch::record::own_strings`): what [`record_book`] takes.
+#[wasm_bindgen(js_name = recordForm)]
+pub fn record_form(bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+    ras_workbook::patch::record::own_strings(bytes).map_err(err)
+}
+
+/// The step of an edits' recording that tells the workbook as the macros left it: the parts of
+/// its file `now` ([`record_form`]) that are not those of the file of the step before
+/// (`before`; for the first, the workbook `original` as it was opened, written as it is).
+/// None when nothing differs.
+#[wasm_bindgen(js_name = recordBook)]
+pub fn record_book(
+    original: &[u8],
+    before: Option<Vec<u8>>,
+    now: &[u8],
+) -> Result<Option<String>, JsError> {
+    let before = match before {
+        Some(b) => b,
+        None => ras_workbook::patch::record::written(original).map_err(err)?,
+    };
+    let step = ras_workbook::patch::record::book_step(&before, now).map_err(err)?;
+    Ok(step.map(|s| s.line()))
+}
+
 #[wasm_bindgen(js_name = keepParts)]
 pub fn keep_parts(original: &[u8], saved: &[u8]) -> Result<Vec<u8>, JsError> {
     ras_ovba::carry_parts(original, saved).map_err(|e| err(e.to_string()))

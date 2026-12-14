@@ -129,7 +129,7 @@ ras book samples test/fixtures/samples.json --check   # check that the files are
 
 ## Making recorded edits again (ras book replay)
 
-Makes the edits of a recording (`*.edits.jsonl`), saved with “Save the Edits Recorded” of [RAS on web](web.md)'s “File”, again on a workbook in their order, undo and redo as recorded too. Use it to report a bug, or to repeat what was done on the page in a test.
+Makes the edits of a recording (`*.edits.jsonl`), saved with “Save the Edits Recorded” of [RAS on web](web.md)'s “File”, again on a workbook in their order, undo and redo as recorded too, and takes the recorded workbook where the macros changed it. Use it to report a bug, or to repeat what was done on the page in a test.
 
 ```sh
 ras book replay Book.edits.jsonl                 # on the workbook the recording names (in its folder), written to build/replay/Book.xlsm
@@ -137,6 +137,8 @@ ras book replay Book.edits.jsonl Book.xlsm -o after.xlsm
 ras book replay Book.edits.jsonl --check         # after each step, check that the workbook is the one the edits so far made on the file give
 ```
 
-A recording is JSON Lines, a step a line. The first line is its header (`{"ras":"edits","version":1,"workbook":"Book.xlsm"}`), the lines after it `{"edit": [...]}` (the edits of `ras book edit --op`), `{"undo": true}` and `{"redo": true}`. With `--check`, what differs is printed with the number of its step (as `ras book diff` prints it), and the exit code is 1.
+A recording is JSON Lines, a step a line. The first line is its header (`{"ras":"edits","version":2,"workbook":"Book.xlsm"}`), the lines after it `{"edit": [...]}` (the edits of `ras book edit --op`), `{"undo": true}`, `{"redo": true}` and `{"book": ...}`. With `--check`, what differs is printed with the number of its step (as `ras book diff` prints it), and the exit code is 1.
 
-What the macros change is not recorded. When a macro changes the workbook while recording, the header has `"macros": true` and `ras book replay` warns (the workbook made again is not the page's).
+When the macros change the workbook, the workbook they left is recorded as a `{"book": ...}` step: not the whole workbook, but the parts of its file that changed since the last `book` (the first, since the workbook opened and written as it is), the other parts by their CRC-32 only. The strings of the sheets are put in their cells (not told by the numbers of the shared strings), so that only the parts of the sheets the macros changed change, and the styles and the like when they added a format. At that step, `ras book replay` takes the recorded workbook in place of the one played again, and prints what differs between them as what the macros changed (as `ras book diff` prints it; the playground's “Changed cells” compare the same way). The steps after it are made on it. Played on a workbook other than the one recorded (another workbook, or one written by another version of RAS), the parts do not match the recording, and the step's line is named in an error.
+
+A recording of version 1 (without what the macros changed) has `"macros": true` in its header when the macros ran, and `ras book replay` warns.

@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, recordBook, recordForm, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -131,14 +131,11 @@ const history: { undo: Step[]; redo: Step[] } = { undo: [], redo: [] };
  */
 type Step = { bytes: Uint8Array } | { kept: number };
 
-/** The steps to undo and to redo dropped (those of the workbook kept open too): the macros ran on the workbook, or changed it (the recording tells it). */
+/** The steps to undo and to redo dropped (those of the workbook kept open too): the macros ran on the workbook, or changed it. */
 function clearHistory(which: "all" | "redo" = "all") {
     const steps = which === "all" ? [...history.undo, ...history.redo] : history.redo;
     forgetKept(steps);
-    if (which === "all") {
-        history.undo = [];
-        if (book) recording.macros = true;
-    }
+    if (which === "all") history.undo = [];
     history.redo = [];
 }
 
@@ -146,19 +143,80 @@ function clearHistory(which: "all" | "redo" = "all") {
  * The edits made on the page since the workbook was opened, undone and made again, a line each
  * (RAS ROADMAP #77): ［ファイル］ saves them (`*.edits.jsonl`), which `ras book replay` plays
  * again on the workbook as it was opened (and checks against the same edits made on the
- * file). What the macros changed is not in it: `macros` tells that they ran on the workbook.
+ * file). What the macros changed is in it as the workbook they left (`{ book }`, `recordBook`):
+ * the parts of its file that differ from the file of the last (`last`; the first, from the
+ * workbook as it was opened, `base`), taken once the workbook is left alone for a while, or
+ * before the next edit (`captureBook`). `macros`: what they changed could not be taken.
  */
-const recording: { lines: string[]; macros: boolean } = { lines: [], macros: false };
+const recording: {
+    lines: string[];
+    macros: boolean;
+    /** The workbook's file as it was opened. */
+    base: Uint8Array | null;
+    /** The file of the last `{ book }` (`recordForm`). */
+    last: Uint8Array | null;
+    /** The macros changed the workbook since the last `{ book }`. */
+    pending: boolean;
+    capturing: Promise<void> | null;
+    timer: number;
+} = { lines: [], macros: false, base: null, last: null, pending: false, capturing: null, timer: 0 };
+
+/** The recording started again, on the workbook as it is now opened (`base`). */
+function startRecording(base: Uint8Array) {
+    clearTimeout(recording.timer);
+    Object.assign(recording, { lines: [], macros: false, base, last: null, pending: false, capturing: null, timer: 0 });
+}
+
+/** The macros changed the workbook: the workbook they left is taken into the recording once it is left alone for a while (or before the next edit). */
+function macrosChanged() {
+    if (!book) return;
+    recording.pending = true;
+    clearTimeout(recording.timer);
+    recording.timer = window.setTimeout(() => void captureBook(), IDLE_MS);
+}
+
+/** The workbook as the macros left it, as a step of the recording (`{ book }`), when they changed it since the last. */
+async function captureBook(): Promise<void> {
+    for (;;) {
+        if (recording.capturing) {
+            await recording.capturing;
+            continue;
+        }
+        if (!recording.pending || !book || !recording.base) return;
+        recording.pending = false;
+        clearTimeout(recording.timer);
+        const of = book;
+        // (The recording of this workbook: not one started since.)
+        const base = recording.base;
+        const same = () => book === of && recording.base === base;
+        recording.capturing = (async () => {
+            try {
+                const now = recordForm(await current());
+                if (!same()) return;
+                const line = recordBook(base, recording.last ?? undefined, now);
+                if (line) recording.lines.push(line);
+                recording.last = now;
+            } catch {
+                // (Not taken: the steps after it may not be played again as they were made.)
+                if (same()) recording.macros = true;
+            }
+        })().finally(() => {
+            if (recording.base === base) recording.capturing = null;
+        });
+    }
+}
 
 /** A step of the recording: `{ edit }`, `{ undo: true }` or `{ redo: true }`. */
 function record(step: { edit: unknown } | { undo: true } | { redo: true }) {
     recording.lines.push(JSON.stringify(step));
 }
 
-/** ［ファイル］ > 編集の記録を保存: the recording, downloaded as `<workbook>.edits.jsonl`. */
-function saveRecording() {
+/** ［ファイル］ > 編集の記録を保存: the recording, downloaded as `<workbook>.edits.jsonl` (with the workbook as the macros left it). */
+async function saveRecording() {
+    if (!book) return;
+    await captureBook();
     if (!book || !recording.lines.length) return;
-    const header: Record<string, unknown> = { ras: "edits", version: 1, workbook: book.name };
+    const header: Record<string, unknown> = { ras: "edits", version: 2, workbook: book.name };
     if (recording.macros) header.macros = true;
     const stem = book.name.replace(/\.[^.]+$/, "");
     download(`${stem}.edits.jsonl`, [JSON.stringify(header), ...recording.lines].join("\n") + "\n", "application/jsonl");
@@ -342,7 +400,7 @@ function openFileMenu(frame: Window, x: number, y: number) {
         item(t("保存", "Save"), "Ctrl+S", () => void saveBook(), !book),
         item(t("名前を付けて保存…", "Save As…"), "Ctrl+Shift+S", () => void saveBook(true), !book),
         item(t("印刷…", "Print…"), "Ctrl+P", () => frame.postMessage({ type: "print", sheet: null, how: "preview", pages: null }, "*"), !book),
-        item(t(`編集の記録を保存（${recording.lines.length} 手順）`, `Save the Edits Recorded (${recording.lines.length} steps)`), "", () => saveRecording(), !book || !recording.lines.length),
+        item(t(`編集の記録を保存（${recording.lines.length} 手順）`, `Save the Edits Recorded (${recording.lines.length} steps)`), "", () => void saveRecording(), !book || (!recording.lines.length && !recording.pending)),
         sep(),
         item(t("マクロ…", "Macros…"), "Alt+F8", () => void runMacro(), !program),
     ];
@@ -467,8 +525,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     const page = pageFor(web);
     if (page && (await handOver(page, file.name, bytes, handle))) return;
     book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web };
-    recording.lines = [];
-    recording.macros = false;
+    startRecording(bytes);
     prepared = { bytes, data };
     dirty = false;
     $("output").textContent = "";
@@ -825,7 +882,10 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
     const same = s.same;
     s.same = null;
     if (snapshot) {
-        if (!edited) clearHistory();
+        if (!edited) {
+            clearHistory();
+            macrosChanged();
+        }
         if (edited || !s.first) setDirty(true);
         s.first = false;
         s.changes++;
@@ -1347,6 +1407,9 @@ async function edit(ops: unknown, frame: Window | null) {
     if (!book) return;
     const list = (Array.isArray(ops) ? ops : [ops]) as EditOp[];
     const shownOnly = list.length > 0 && list.every((o) => o.op === "view");
+    // (What the macros changed before it, first.)
+    if (!shownOnly) await captureBook();
+    if (!book) return;
     const s = session;
     // (Cells inserted or deleted move what is under them: a while for a large workbook. The
     // program's workbook tells it is busy itself, `busyLater`.)
@@ -1403,7 +1466,10 @@ async function inPlace(s: Session | null, list: EditOp[], frame: Window | null, 
     const redrawn = changed(s, r.reply, r.snapshot, frame, true);
     if (typeof r.undo === "number") remember({ kept: r.undo });
     // (The program wrote to other cells too: no step takes that back, as a macro clears Excel's.)
-    else if (r.snapshot) clearHistory();
+    else if (r.snapshot) {
+        clearHistory();
+        macrosChanged();
+    }
     if (!redrawn) frame?.postMessage({ type: "idle" }, "*");
     return true;
 }

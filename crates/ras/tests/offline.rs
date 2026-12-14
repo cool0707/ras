@@ -7145,4 +7145,76 @@ fn book_replay_plays_a_recording_again_and_checks_it() {
     );
     assert_ne!(code, 0);
     assert!(err.contains("1 行目"), "{err}");
+    // What the macros changed (as RAS on web records it): the workbook they left, by the parts
+    // of its file; told as `ras book diff` tells it, and the steps after it made on it.
+    use ras_workbook::patch::{apply, parse_ops, record};
+    let base = std::fs::read(dir.join("Book.xlsx")).unwrap();
+    let ops = |j: &str| parse_ops(&serde_json::from_str(j).unwrap(), Some("Sheet1")).unwrap();
+    let typed = r#"{"op":"set","sheet":"Sheet1","range":"B2","text":"4"}"#;
+    let page = apply(&base, &ops(typed)).unwrap();
+    let page = apply(
+        &page,
+        &ops(r#"{"op":"set","sheet":"Sheet1","range":"E1","text":"マクロ"}"#),
+    )
+    .unwrap();
+    let now = record::own_strings(
+        &Book::open_bytes_as(&page, false)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    let step = record::book_step(&record::written(&base).unwrap(), &now)
+        .unwrap()
+        .unwrap();
+    std::fs::write(
+        dir.join("macros.edits.jsonl"),
+        [
+            record::header(Some("Book.xlsx")),
+            format!("{{\"edit\":{typed}}}"),
+            step.line(),
+            r#"{"edit":{"op":"set","sheet":"Sheet1","range":"E2","text":"=E1&\"!\""}}"#.to_string(),
+            String::new(),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "replay",
+            "macros.edits.jsonl",
+            "--check",
+            "-o",
+            "macros.xlsx",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("手順 2（3 行目）: マクロが変えたもの"),
+        "{out}"
+    );
+    assert!(out.contains("E1"), "{out}");
+    assert!(err.is_empty(), "{err}");
+    let mut b = Book::open(&dir.join("macros.xlsx")).unwrap();
+    assert_eq!(
+        b.get(0, at("E1:E2"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![vec![text("マクロ")], vec![text("マクロ!")]]
+    );
+    // Played on another workbook: the file of the step is not made.
+    sales().save(&dir.join("Other.xlsx")).unwrap();
+    let other = apply(
+        &std::fs::read(dir.join("Other.xlsx")).unwrap(),
+        &ops(r#"{"op":"sheet","action":"add","sheet":"Sheet1","name":"More"}"#),
+    )
+    .unwrap();
+    std::fs::write(dir.join("Other.xlsx"), other).unwrap();
+    let (code, _, err) = ras(
+        &dir,
+        &["book", "replay", "macros.edits.jsonl", "Other.xlsx"],
+    );
+    assert_ne!(code, 0);
+    assert!(err.contains("3 行目"), "{err}");
 }
