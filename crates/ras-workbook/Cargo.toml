@@ -40,3 +40,7 @@ cfb = { workspace = true }
 # The passwords of protected sheets (シートの保護), hashed as Excel hashes them.
 sha2 = "0.11"
 base64 = "0.22"
+# The parts of a workbook's file a recording holds (patch::record), checked by their CRC-32.
+crc32fast = { workspace = true }
+# The shared strings of the sheets a recording holds, put in their cells (patch::record).
+quick-xml = "0.41"

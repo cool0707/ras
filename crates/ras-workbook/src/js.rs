@@ -505,8 +505,11 @@ pub const METHODS: &[&str] = &[
     "removeMovedSheets",
     "setManual",
     "savedManual",
+    "setIteration",
+    "savedIteration",
     "recalculate",
     "calculatedSheets",
+    "circularReference",
     "udfResults",
     "settleRules",
     "entryRefused",
@@ -656,7 +659,13 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
     // run on it) is no value of a cell: it waits for no function.
     if matches!(
         method,
-        "sheetCount" | "sheetInfo" | "activeTab" | "setFolder" | "setManual" | "savedManual"
+        "sheetCount"
+            | "sheetInfo"
+            | "activeTab"
+            | "setFolder"
+            | "setManual"
+            | "savedManual"
+            | "savedIteration"
     ) {
         return method_call(b, method, args);
     }
@@ -728,13 +737,12 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "filterMode" | "hidden" | "chartSeries" | "chartValues" | "outlineLevel"
         | "showDetail" | "outlineSummary" | "visibleAreas" | "specialCells" | "format"
         | "displayFormat" | "mergeArea" | "tabColor" | "exportProblem" | "exportProblems"
-        | "savedManual" | "usedRange" | "end" | "currentRegion" | "evaluate" | "resolve"
-        | "hyperlinks" | "notes" | "runs" | "pageBreaks" | "tables" | "validations"
-        | "conditions" | "activeTab" | "window" | "rangeBox" | "anchorBox" | "cellAt"
-        | "markerAt" | "names" | "printArea" | "threads" | "bookProtection" | "pageSetup"
-        | "headerPicture" | "linkSources" | "linkStatus" | "settleRules" | "entryRefused" => {
-            Effect::None
-        }
+        | "savedManual" | "savedIteration" | "circularReference" | "usedRange" | "end"
+        | "currentRegion" | "evaluate" | "resolve" | "hyperlinks" | "notes" | "runs"
+        | "pageBreaks" | "tables" | "validations" | "conditions" | "activeTab" | "window"
+        | "rangeBox" | "anchorBox" | "cellAt" | "markerAt" | "names" | "printArea" | "threads"
+        | "bookProtection" | "pageSetup" | "headerPicture" | "linkSources" | "linkStatus"
+        | "settleRules" | "entryRefused" => Effect::None,
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
         // (Edits of the file made when it is saved.)
@@ -744,7 +752,7 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "markObjects" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
-        | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
+        | "setIteration" | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
         "setFormat" | "setNumberFormat" | "clearFormats" | "clear" | "setRich" => {
             match a.sheet_range(b, 0) {
                 Ok((si, r)) => Effect::Range(si, crate::book::live::around(r)),
@@ -1227,11 +1235,27 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             none
         }
         "savedManual" => Ok(json!(b.manual())),
+        // `Application.Iteration`, `MaxIterations`, `MaxChange`: `[on, count, delta]`.
+        "setIteration" => {
+            let count = a.f(1).clamp(1.0, 32767.0) as u32;
+            b.set_iteration(a.b(0), count, a.f(2).max(0.0));
+            none
+        }
+        "savedIteration" => {
+            let (on, count, delta) = b.iteration();
+            Ok(json!([on, count, delta]))
+        }
         "recalculate" => {
             b.recalculate();
             none
         }
         "calculatedSheets" => Ok(json!(b.calculated_sheets())),
+        // `Worksheet.CircularReference`: `[row, col]` of the sheet's first circular reference.
+        "circularReference" => {
+            let i = sheet(b, a.u(0))?;
+            Ok(b.circular_reference(i)?
+                .map_or(Json::Null, |at| json!([at.row + 1, at.col + 1])))
+        }
         "udfResults" => b.udf_results(a.at(0)).map(|()| Json::Null),
         // The conditional formats and input rules that call the program's functions are worked
         // out (before the workbook is drawn): `call` hands what they ask for.

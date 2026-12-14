@@ -588,5 +588,6 @@ describe("fill", () => {
 | `ras book grep apple` | Find in every sheet (`sheet!address` and the contents) |
 | `ras book view Book.xlsx` | Create HTML that shows the sheets in a grid |
 | `ras book edit Book.xlsm --sheet Sheet1 --set B2=100` | Edit cells and write to the workbook (`--clear A1:C3`, `--insert 3:4`, `--delete B:B`, `--op '<JSON>'`; AutoFit column widths with `--op '{"op":"fit","range":"A:D"}'`; change the sheets of the project's workbook with `ras sheet`) |
+| `ras book replay Book.edits.jsonl --check` | Make the edits recorded on RAS on web again, checking after each step that the workbook is the one the edits made on the file give (`-o out.xlsm` writes it) |
 | `ras sheet list` / `add Summary` / `copy Sheet1` / `rename Sheet1 --code-name Sales` / `remove Sheet3` | List, add, duplicate, rename, and remove sheets (changes the workbook and the `objects/` files together) |
 | `ras build` / `ras pack` | Output VBA / write it into the workbook |

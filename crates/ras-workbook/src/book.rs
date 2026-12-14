@@ -349,6 +349,10 @@ fn file_criterion(
     })
 }
 
+/// The most references between formulas looked at for the loops of a workbook read
+/// ([`Book::circular_references`]): past them, its loops are told once it is calculated.
+const LOOP_REFERENCES: usize = 4_000_000;
+
 /// What the engine is given of the formulas of a file (`spreadsheet_calc::unsupported`): not
 /// the functions it has only a stand-in for, the program's own functions too, and no name that
 /// refers to another workbook.
@@ -435,12 +439,21 @@ pub struct Book {
     marked_styled: Vec<usize>,
     /// Every formula was calculated again since [`Book::take_changes`] was last asked.
     all_changed: bool,
+    /// The cells inserted and deleted since then, while the cells that change are listed.
+    shifted: Vec<live::Moved>,
+    /// The last rows (columns) sorted, while the cells that change are listed: what puts them
+    /// back ([`Book::take_order`]).
+    last_order: Option<live::Order>,
     names: Names,
     /// Number formats parsed so far.
     formats: HashMap<String, NumberFormat>,
     /// While `rebuild`: the graph was built again already, for a formula entered in manual
     /// calculation (the formulas still wait to be calculated).
     graph_built: bool,
+    /// The loops of the formulas read from the file were looked for ([`Book::circular_references`]):
+    /// the file holds them as values, so that the engine, which did not calculate them, does not
+    /// know of them.
+    loops_found: bool,
     /// The sheets (by their id in the model) whose rows `Range.AdvancedFilter` hid in place,
     /// with the rows of the list.
     advanced: HashMap<u64, RangeRef>,
@@ -604,9 +617,12 @@ impl Book {
             marked_looks: 0,
             marked_styled: Vec::new(),
             all_changed: false,
+            shifted: Vec::new(),
+            last_order: None,
             names: Names::default(),
             formats: HashMap::new(),
             graph_built: false,
+            loops_found: false,
             advanced: HashMap::new(),
             links,
             drawn_rev: 0,
@@ -665,6 +681,38 @@ impl Book {
     pub fn manual(&self) -> bool {
         *self.file.calculation_properties().calc_mode()
             == umya_spreadsheet::CalculateModeValues::Manual
+    }
+
+    /// `Application.Iteration`, `MaxIterations` and `MaxChange`: whether circular references
+    /// are calculated over and over (at most `count` times, until no value changes by more
+    /// than `delta`) instead of being reported ([`Book::circular_references`]). Like the
+    /// calculation mode, the settings are the workbook's (`calcPr`), saved with it. Changing
+    /// them calculates every formula again (when calculation is automatic, as the next value is
+    /// read or [`Book::calculated_sheets`] asks).
+    pub fn set_iteration(&mut self, on: bool, count: u32, delta: f64) {
+        let was = self.iteration();
+        if (on, count, delta) == was {
+            return;
+        }
+        // (Only what changed is written into the file's `calcPr`.)
+        let p = self.file.calculation_properties_mut();
+        if on != was.0 {
+            p.set_iterate(on);
+        }
+        if count != was.1 {
+            p.set_iterate_count(count);
+        }
+        if delta != was.2 {
+            p.set_iterate_delta(delta);
+        }
+        self.rebuild_all();
+    }
+
+    /// The iterative calculation of the workbook ([`Book::set_iteration`]): whether it is on,
+    /// the most times and the most change, as its file says (until it is set).
+    pub fn iteration(&self) -> (bool, u32, f64) {
+        let p = self.file.calculation_properties();
+        (p.iterate(), p.iterate_count(), p.iterate_delta())
     }
 
     /// The formulas that wait to be calculated again (`Application.Calculate`, and every read
@@ -742,6 +790,44 @@ impl Book {
         self.rebuild_quiet = false;
         self.all_changed = true;
         self.calc.recalc_all(&mut grid::grid!(self));
+    }
+
+    /// The circular references of the workbook, as Excel tells of them (the status bar,
+    /// `Worksheet.CircularReference`): a cell on each loop of formulas that read one another,
+    /// in the order of the sheets and then of the cells (by rows). What the last calculation
+    /// found: while calculation is automatic, what waits is calculated first; while it is
+    /// manual, a formula written since is not looked at until `calculate`. None with iterative
+    /// calculation on (the loops are then calculated, not reported).
+    pub fn circular_references(&mut self) -> Vec<(usize, CellRef)> {
+        self.flush();
+        // Those of the file, as Excel tells of them when it opens it: from the formulas' graph,
+        // once (then the calculations keep the list). (While a structure change waits in manual
+        // calculation, the graph is not the workbook's yet.)
+        if !self.loops_found && !self.rebuild {
+            self.loops_found = true;
+            self.calc.find_loops(&grid::view!(self), LOOP_REFERENCES);
+        }
+        let mut out: Vec<(usize, CellRef)> = self
+            .calc
+            .circular
+            .iter()
+            .copied()
+            .filter(|(si, _)| *si < self.sheets.len())
+            .collect();
+        out.sort_by_key(|(si, c)| (*si, c.row, c.col));
+        out.dedup();
+        out
+    }
+
+    /// `Worksheet.CircularReference`: the first circular reference of sheet `si`
+    /// ([`Book::circular_references`]), or None.
+    pub fn circular_reference(&mut self, si: usize) -> Result<Option<CellRef>> {
+        self.check_sheet(si)?;
+        Ok(self
+            .circular_references()
+            .into_iter()
+            .find(|(s, _)| *s == si)
+            .map(|(_, c)| c))
     }
 
     /// Something other than cells changed: the graph is built again, and every cell may

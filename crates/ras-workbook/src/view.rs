@@ -20,6 +20,8 @@ mod emf;
 pub(crate) mod tests;
 pub(crate) mod xml;
 
+#[cfg(test)]
+pub(crate) use again::shift_cells;
 pub use again::{live_data, patch, put_heads};
 pub use drawing::Parts;
 
@@ -481,10 +483,22 @@ fn data_parted(
     };
     // ブックの保護 (シート構成): `{ structure, password }`.
     let protection = crate::patch::book_protection(book.workbook());
-    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images });
+    let circular = circular_of(book);
+    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images });
     // (Put in as they are: written into the object above, every cell would be copied.)
     data["sheets"] = Json::Array(sheets);
     Ok(data)
+}
+
+/// The circular references of the workbook, for the status bar (循環参照: B1): `[sheet, cell]`
+/// for each, the sheet by its name and the cell as A1 ([`Book::circular_references`]).
+pub(crate) fn circular_of(book: &mut Book) -> Json {
+    let list: Vec<Json> = book
+        .circular_references()
+        .into_iter()
+        .map(|(si, at)| json!([book.sheet_name(si).unwrap_or_default(), at.a1()]))
+        .collect();
+    Json::Array(list)
 }
 
 /// What the page has of the sheets besides their cells and objects ([`decorate`]): their
@@ -766,7 +780,7 @@ pub fn page_of_text(data: &str, file: &str) -> String {
          <div id=\"ribbon\"></div>\n\
          <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
          <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
-         <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
+         <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"circ\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
          <script id=\"ras-data\" type=\"application/json\">{embedded}</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
     )
 }

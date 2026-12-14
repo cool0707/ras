@@ -102,6 +102,9 @@ pub(crate) fn merge(held: &mut Changes, more: Changes) {
             }
         }
     }
+    // (What changed before cells moved, where they went; then how they moved.)
+    held.moved_by(&more.moves);
+    held.moves.extend(more.moves);
     held.cells.extend(more.cells);
     held.written.extend(more.written);
     held.sized.extend(more.sized);

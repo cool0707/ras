@@ -2434,3 +2434,78 @@ fn a_hyperlink_of_a_range_is_one_link() {
     assert_eq!(b.remove_hyperlinks(0, rng("B3")).unwrap(), 1);
     assert!(b.hyperlinks(0, rng("A1:Z9")).unwrap().is_empty());
 }
+
+#[test]
+fn circular_references_are_listed_until_the_loop_is_broken() {
+    let mut b = Book::new_book();
+    assert_eq!(b.circular_references(), vec![]);
+    formula(&mut b, "C3", "=D3+1");
+    formula(&mut b, "D3", "=C3+1");
+    formula(&mut b, "A5", "=A5*2");
+    // A cell on each loop, by rows; Excel shows 0 for them.
+    assert_eq!(b.circular_references(), vec![(0, at("C3")), (0, at("A5"))]);
+    assert_eq!(b.circular_reference(0).unwrap(), Some(at("C3")));
+    assert_eq!(read(&mut b, "A5", Read::Value), num(0.0));
+    let other = b.add_sheet(1, None).unwrap();
+    assert_eq!(b.circular_reference(other).unwrap(), None);
+    assert!(b.circular_reference(9).is_err());
+    // A loop broken is no longer listed.
+    put(&mut b, "D3", num(4.0));
+    assert_eq!(b.circular_references(), vec![(0, at("A5"))]);
+    assert_eq!(read(&mut b, "C3", Read::Value), num(5.0));
+    put(&mut b, "A5", num(1.0));
+    assert_eq!(b.circular_references(), vec![]);
+}
+
+#[test]
+fn iterative_calculation_calculates_loops_instead_of_listing_them() {
+    let mut b = Book::new_book();
+    assert_eq!(b.iteration(), (false, 100, 0.001));
+    put(&mut b, "A1", num(10.0));
+    // B1 is half of A1 plus half of itself: 10 when the loop settles.
+    formula(&mut b, "B1", "=A1/2+B1/2");
+    assert_eq!(b.circular_references(), vec![(0, at("B1"))]);
+    // At most once, from the 0 the loop showed: half of 10.
+    b.set_iteration(true, 1, 0.001);
+    assert_eq!(b.iteration(), (true, 1, 0.001));
+    assert_eq!(b.circular_references(), vec![]);
+    assert_eq!(read(&mut b, "B1", Read::Value), num(5.0));
+    b.set_iteration(true, 100, 0.001);
+    let Val::Num(n) = read(&mut b, "B1", Read::Value) else {
+        panic!("a number")
+    };
+    assert!((n - 10.0).abs() < 0.01, "{n}");
+    // Saved with the workbook, as Excel saves them.
+    let again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+    assert_eq!(again.iteration(), (true, 100, 0.001));
+    b.set_iteration(false, 100, 0.001);
+    assert_eq!(b.circular_references(), vec![(0, at("B1"))]);
+}
+
+#[test]
+fn circular_references_wait_for_calculate_when_calculation_is_manual() {
+    let mut b = Book::new_book();
+    put(&mut b, "A1", num(1.0));
+    formula(&mut b, "B1", "=A1+1");
+    b.set_manual(true);
+    formula(&mut b, "A1", "=B1+1");
+    // (The formula entered is worked out: B1 still reads the old A1.)
+    b.recalculate();
+    assert_eq!(b.circular_references(), vec![(0, at("A1"))]);
+}
+
+#[test]
+fn circular_references_of_a_workbook_read_are_told_without_calculating() {
+    let mut b = Book::new_book();
+    put(&mut b, "A1", num(1.0));
+    formula(&mut b, "B2", "=C2+A1");
+    formula(&mut b, "C2", "=B2");
+    formula(&mut b, "D2", "=B2*2");
+    // The file holds the loop as values (0), not as a circular reference.
+    let mut again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+    assert_eq!(again.circular_references(), vec![(0, at("B2"))]);
+    assert_eq!(again.circular_reference(0).unwrap(), Some(at("B2")));
+    put(&mut again, "C2", num(3.0));
+    assert_eq!(again.circular_references(), vec![]);
+    assert_eq!(read(&mut again, "D2", Read::Value), num(8.0));
+}

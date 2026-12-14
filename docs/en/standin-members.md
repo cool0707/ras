@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Page`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-950 of 1524 members work on the stand-in.
+951 of 1524 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -1616,7 +1616,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## Excel.Worksheet
 
-49 of 66
+50 of 66
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1628,7 +1628,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `cells` | `Worksheet.Cells` | ✓ |
 | `chartObjects` | `Worksheet.ChartObjects` | ✓ |
 | `checkSpelling` | `Worksheet.CheckSpelling` | ✗ |
-| `circularReference` | `Worksheet.CircularReference` | ✗ |
+| `circularReference` | `Worksheet.CircularReference` | ✓ |
 | `codeName` | `Worksheet.CodeName` | ✓ |
 | `columns` | `Worksheet.Columns` | ✓ |
 | `comments` | `Worksheet.Comments` | ✓ |

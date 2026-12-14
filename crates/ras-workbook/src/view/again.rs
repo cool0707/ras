@@ -9,7 +9,7 @@ use serde_json::{Map, Value as Json, json};
 use super::SheetCache;
 use crate::book::Book;
 use crate::book::cond::CondFx;
-use crate::book::live::Changes;
+use crate::book::live::{Changes, Moved};
 use crate::book::view::{Again, SheetDrawn};
 use crate::{CellRef, RangeRef};
 
@@ -135,6 +135,12 @@ pub fn patch(
     // (The sheets whose objects the edit changed, with those the caller tells.)
     let mut redrawn: Vec<String> = redraw.to_vec();
     redrawn.extend(changes.objects.iter().map(|si| name(book, si)));
+    // Cells inserted and deleted: what the page has of their sheets moved as they moved, their
+    // objects drawn again (they moved with the cells), and what else they have.
+    let Some(shifted) = shift_cache(book, cache, &changes.moves) else {
+        return Ok(None);
+    };
+    redrawn.extend(shifted.iter().cloned());
     let redraw = &redrawn[..];
     // (What the conditional formats of the sheets whose rules changed give the cells: taken
     // again.)
@@ -143,19 +149,117 @@ pub fn patch(
     let Some(mut patch) = cells_patch(book, limits, cache, changes, controls, redraw)? else {
         return Ok(None);
     };
+    // (Before the cells: the page moves those it has first.)
+    if let Some(sheets) = patch["sheets"].as_array_mut() {
+        for name in &shifted {
+            let list: Vec<Json> = changes
+                .moves
+                .iter()
+                .filter(|m| book.sheet_name(m.sheet()) == Some(name.as_str()))
+                .map(Moved::json)
+                .collect();
+            if let Some(sheet) = sheets.iter_mut().find(|s| s["name"] == name.as_str()) {
+                sheet["shift"] = Json::Array(list);
+            }
+        }
+    }
     // What the page has of the sheets besides their cells, and of the workbook itself.
-    if !changes.heads.is_empty() {
-        let heads = super::heads_of(book, &changes.heads);
+    // (Cells moved: the rules of any sheet may refer to them.)
+    let heads = match changes.moves.is_empty() {
+        true => changes.heads.clone(),
+        false => (0..book.sheet_count()).collect(),
+    };
+    if !heads.is_empty() {
+        let heads = super::heads_of(book, &heads);
         put_heads(&mut patch, cache, &heads);
     }
-    if changes.names {
+    if changes.names || !changes.moves.is_empty() {
         patch["book"]["names"] = super::names_of(book);
+    }
+    // (Any edit of the cells may make or break a loop of formulas.)
+    if !changes.cells.is_empty() || !changes.written.is_empty() || changes.names {
+        patch["book"]["circular"] = super::circular_of(book);
     }
     if changes.book {
         let protection = crate::patch::book_protection(book.workbook());
         patch["book"]["protection"] = protection.unwrap_or(Json::Null);
     }
     Ok(Some(patch))
+}
+
+/// Moves what `cache` has of the sheets whose cells moved (cells inserted or deleted, rows
+/// sorted: `moves`, in their order) as the page moves what it has: the cells kept whole, where the conditional
+/// formats were found to give something. The names of those sheets the page has; None when
+/// one of them is drawn only in part (the cells moved in from past where it is drawn are not
+/// the page's): the sheets are then taken again.
+fn shift_cache(book: &Book, cache: &mut SheetCache, moves: &[Moved]) -> Option<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for m in moves {
+        let name = book.sheet_name(m.sheet())?.to_string();
+        let Some(shape) = cache.shapes.get(&name) else {
+            continue;
+        };
+        if shape.head.get("truncated") == Some(&Json::Bool(true)) {
+            return None;
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    for m in moves {
+        let Some(name) = book.sheet_name(m.sheet()) else {
+            continue;
+        };
+        let mover = m.mover();
+        if let Some(cond) = cache
+            .shapes
+            .get_mut(name)
+            .and_then(|shape| shape.meta.cond.as_mut())
+        {
+            *cond = cond
+                .drain()
+                .filter_map(|((r, c), fx)| {
+                    let to = mover(CellRef::new(r, c))?;
+                    Some(((to.row, to.col), fx))
+                })
+                .collect();
+        }
+        if let Some(Json::Array(cells)) = cache
+            .sheets
+            .get_mut(name)
+            .and_then(|whole| whole.get_mut("cells"))
+        {
+            shift_cells(cells, m);
+        }
+    }
+    Some(names)
+}
+
+/// The cells of a sheet (by rows, as the page has them) moved as `m` moves them: those it
+/// deletes are no longer there.
+pub(crate) fn shift_cells(cells: &mut Vec<Json>, m: &Moved) {
+    let mover = m.mover();
+    let at = |c: &Json| {
+        CellRef::new(
+            c["r"].as_u64().unwrap_or(0) as u32,
+            c["c"].as_u64().unwrap_or(0) as u32,
+        )
+    };
+    cells.retain_mut(|cell| match mover(at(cell)) {
+        Some(to) => {
+            cell["r"] = to.row.into();
+            cell["c"] = to.col.into();
+            true
+        }
+        None => false,
+    });
+    // (Cells of some columns moved down or up, rows sorted: no longer by rows.)
+    if m.reorders() {
+        cells.sort_by_cached_key(|c| {
+            let a = at(c);
+            (a.row, a.col)
+        });
+    }
 }
 
 /// [`patch`] of the cells that changed (and of the objects drawn again).
@@ -648,12 +752,13 @@ pub fn live_data(
     let changed: HashSet<String> = changes
         .cells
         .iter()
-        .map(|(si, _)| si)
-        .chain(&changes.sized)
-        .chain(&changes.styled)
-        .chain(&changes.objects)
-        .chain(&changes.heads)
-        .filter_map(|si| book.sheet_name(*si).map(str::to_string))
+        .map(|(si, _)| *si)
+        .chain(changes.sized.iter().copied())
+        .chain(changes.styled.iter().copied())
+        .chain(changes.objects.iter().copied())
+        .chain(changes.heads.iter().copied())
+        .chain(changes.moves.iter().map(Moved::sheet))
+        .filter_map(|si| book.sheet_name(si).map(str::to_string))
         .collect();
     cache.reuse = if changes.all {
         HashSet::new()

@@ -7055,3 +7055,166 @@ fn the_stand_in_saves_the_captions_and_values_of_activex_controls() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn run_tells_circular_references_and_iterates() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "circular",
+        &mut sales(),
+        &[(
+            "src/loops.ras",
+            r#"export function loops() {
+    const ws = Sheet1;
+    debug.print("none", ws.circularReference == null);
+    ws.range("E2").formula = "=F2+1";
+    ws.range("F2").formula = "=E2+1";
+    debug.print("loop", ws.circularReference.address, ws.range("E2").value);
+    application.iteration = true;
+    application.maxIterations = 3;
+    debug.print("iterating", ws.circularReference == null, ws.range("E2").value);
+    application.iteration = false;
+    ws.range("F2").value = 1;
+    debug.print("broken", ws.circularReference == null, ws.range("E2").value);
+}
+"#,
+        )],
+    );
+    let (code, out, err) = ras(&dir, &["run", "Loops.loops"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("none true\n"), "{out}");
+    assert!(out.contains("loop $E$2 0\n"), "{out}");
+    assert!(out.contains("iterating true "), "{out}");
+    assert!(out.contains("broken true 2\n"), "{out}");
+}
+
+#[test]
+fn book_replay_plays_a_recording_again_and_checks_it() {
+    let dir = temp_dir("replay");
+    sales().save(&dir.join("Book.xlsx")).unwrap();
+    std::fs::write(
+        dir.join("Book.edits.jsonl"),
+        [
+            r#"{"ras":"edits","version":1,"workbook":"Book.xlsx"}"#,
+            r#"{"edit":{"op":"set","sheet":"Sheet1","range":"B2","text":"4"}}"#,
+            r#"{"edit":[{"op":"insert","sheet":"Sheet1","range":"2:2"},{"op":"set","sheet":"Sheet1","range":"A2","text":"いちご"}]}"#,
+            r#"{"edit":{"op":"sheet","action":"rename","sheet":"Sheet1","name":"売上"}}"#,
+            r#"{"undo":true}"#,
+            r#"{"redo":true}"#,
+            "",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    // The workbook the recording names, beside it; checked, nothing written.
+    let (code, out, err) = ras(&dir, &["book", "replay", "Book.edits.jsonl", "--check"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("5 手順を行い直しました"), "{out}");
+    assert!(
+        out.contains("どの手順の後も、編集をファイルに行ったブックと同じです"),
+        "{out}"
+    );
+    assert!(!dir.join("build").exists());
+    let (code, out, err) = ras(
+        &dir,
+        &["book", "replay", "Book.edits.jsonl", "-o", "out.xlsx"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let mut b = Book::open(&dir.join("out.xlsx")).unwrap();
+    assert_eq!(b.sheet_name(0), Some("売上"));
+    assert_eq!(
+        b.get(0, at("A2:C3"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![
+            vec![text("いちご"), Val::Empty, Val::Empty],
+            vec![text("りんご"), Val::Num(4.0), Val::Num(400.0)],
+        ]
+    );
+    // The project's workbook is untouched.
+    assert_eq!(
+        Book::open(&dir.join("Book.xlsx")).unwrap().sheet_name(0),
+        Some("Sheet1")
+    );
+    // A step that cannot be made names its line.
+    std::fs::write(dir.join("bad.edits.jsonl"), "{\"undo\":true}\n").unwrap();
+    let (code, _, err) = ras(
+        &dir,
+        &["book", "replay", "bad.edits.jsonl", "Book.xlsx", "--check"],
+    );
+    assert_ne!(code, 0);
+    assert!(err.contains("1 行目"), "{err}");
+    // What the macros changed (as RAS on web records it): the workbook they left, by the parts
+    // of its file; told as `ras book diff` tells it, and the steps after it made on it.
+    use ras_workbook::patch::{apply, parse_ops, record};
+    let base = std::fs::read(dir.join("Book.xlsx")).unwrap();
+    let ops = |j: &str| parse_ops(&serde_json::from_str(j).unwrap(), Some("Sheet1")).unwrap();
+    let typed = r#"{"op":"set","sheet":"Sheet1","range":"B2","text":"4"}"#;
+    let page = apply(&base, &ops(typed)).unwrap();
+    let page = apply(
+        &page,
+        &ops(r#"{"op":"set","sheet":"Sheet1","range":"E1","text":"マクロ"}"#),
+    )
+    .unwrap();
+    let now = record::own_strings(
+        &Book::open_bytes_as(&page, false)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    let step = record::book_step(&record::written(&base).unwrap(), &now)
+        .unwrap()
+        .unwrap();
+    std::fs::write(
+        dir.join("macros.edits.jsonl"),
+        [
+            record::header(Some("Book.xlsx")),
+            format!("{{\"edit\":{typed}}}"),
+            step.line(),
+            r#"{"edit":{"op":"set","sheet":"Sheet1","range":"E2","text":"=E1&\"!\""}}"#.to_string(),
+            String::new(),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "replay",
+            "macros.edits.jsonl",
+            "--check",
+            "-o",
+            "macros.xlsx",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("手順 2（3 行目）: マクロが変えたもの"),
+        "{out}"
+    );
+    assert!(out.contains("E1"), "{out}");
+    assert!(err.is_empty(), "{err}");
+    let mut b = Book::open(&dir.join("macros.xlsx")).unwrap();
+    assert_eq!(
+        b.get(0, at("E1:E2"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![vec![text("マクロ")], vec![text("マクロ!")]]
+    );
+    // Played on another workbook: the file of the step is not made.
+    sales().save(&dir.join("Other.xlsx")).unwrap();
+    let other = apply(
+        &std::fs::read(dir.join("Other.xlsx")).unwrap(),
+        &ops(r#"{"op":"sheet","action":"add","sheet":"Sheet1","name":"More"}"#),
+    )
+    .unwrap();
+    std::fs::write(dir.join("Other.xlsx"), other).unwrap();
+    let (code, _, err) = ras(
+        &dir,
+        &["book", "replay", "macros.edits.jsonl", "Other.xlsx"],
+    );
+    assert_ne!(code, 0);
+    assert!(err.contains("3 行目"), "{err}");
+}

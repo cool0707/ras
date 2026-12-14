@@ -12,6 +12,7 @@ description: ras book dump / diff / grep / view で、Excel なしにブック�
 | `ras book grep` | 全シートのセルを検索して、見つかったセルと内容を出力する |
 | `ras book view` | シートを Excel に近い見た目のグリッドで表示する HTML を作る |
 | `ras book edit` | セルを Excel と同じように編集してファイルに書き込む（[ブックを編集する](book-edit.md)） |
+| `ras book replay` | RAS on web で記録した編集を、ブックに順に行い直す |
 
 ## 中身を見る（ras book dump）
 
@@ -125,3 +126,19 @@ ras book samples test/fixtures/samples.json --check   # ファイルがレシピ
 ```
 
 `edits` には `ras book edit --op` の編集も書けます。数式は計算し直します。
+
+## 記録した編集を行い直す（ras book replay）
+
+[RAS on web](web.md) の［ファイル］の［編集の記録を保存］で保存した記録（`*.edits.jsonl`）を、ブックに順に行い直します。元に戻す・やり直しも記録のとおりに行い、マクロが変えたところでは記録したブックに替えます。不具合の報告や、ページでの操作をテストで繰り返すのに使います。
+
+```sh
+ras book replay Book.edits.jsonl                 # 記録にあるブック（記録と同じフォルダー）に行い、build/replay/Book.xlsm に書く
+ras book replay Book.edits.jsonl Book.xlsm -o after.xlsm
+ras book replay Book.edits.jsonl --check         # 手順ごとに、ここまでの編集をファイルに行ったブックと同じか確かめる
+```
+
+記録は 1 行に 1 手順の JSON Lines です。1 行目は記録の見出し（`{"ras":"edits","version":2,"workbook":"Book.xlsm"}`）、続く行は `{"edit": [...]}`（`ras book edit --op` と同じ編集）・`{"undo": true}`・`{"redo": true}`・`{"book": ...}` です。`--check` で違いがあると、手順の番号と違い（`ras book diff` と同じ形）を出して終了コード 1 で終わります。
+
+マクロがブックを変えたときは、マクロの後のブックを `{"book": ...}` の手順として記録します。ブック全体ではなく、ブックのファイルのパートのうち、前の `book`（最初は、開いたブックをそのまま書き出したもの）から変わったものだけを持ちます。ほかのパートは CRC-32 だけを持ちます。シートの文字列はセルの中に置くので（共有文字列の番号に頼らないので）、変わるのはマクロが変えたシートのパートと、書式を足したときのスタイルなどだけです。`ras book replay` は、その手順でブックを記録のブックに替え、それまでに行い直したブックとの違いを「マクロが変えたもの」として出します（`ras book diff` と同じ形。プレイグラウンドの「変更されたセル」と同じ比べ方です）。その後の手順は、替えたブックに行います。記録と違うブック（ほかのブック、または別の版の RAS で書き出したもの）に行い直すと、パートが記録と合わないため、その手順の行を示してエラーになります。
+
+版 1 の記録（マクロが変えたものを持たないもの）は、マクロが動いていれば見出しに `"macros": true` があり、`ras book replay` は警告を出します。

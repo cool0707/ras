@@ -2281,6 +2281,14 @@ module.exports = function createExcel(rt, addon, options) {
         get ProtectContents() {
             return false;
         }
+        /**
+         * `CircularReference`: the cell of the sheet's first circular reference (by rows), as the
+         * last calculation found it; Nothing without one, and while iterative calculation is on.
+         */
+        get CircularReference() {
+            const at = book(() => this.$wb.$book.circularReference(this.$index()));
+            return at === null ? null : new Range(this, at[0], at[1], at[0], at[1]);
+        }
         get EnableCalculation() {
             return true;
         }
@@ -4366,6 +4374,7 @@ module.exports = function createExcel(rt, addon, options) {
             // The links relative to the workbook's file are in its folder.
             if (file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, file))));
             handle.setManual(app.$state.Calculation === XL.manual);
+            iterationOf(handle);
         }
         get $typeName() {
             return "Workbook";
@@ -5173,6 +5182,27 @@ module.exports = function createExcel(rt, addon, options) {
         return ["ctrl", "alt", "shift"].filter((m) => mods.has(m)).map((m) => `${m}+`).join("") + key;
     }
 
+    /** The settings of iterative calculation, which `Application` gives every workbook. */
+    const ITERATION = ["Iteration", "MaxIterations", "MaxChange"];
+    /** The workbook `handle` (a `Book`) given the application's iterative calculation. */
+    function iterationOf(handle) {
+        const st = app.$state;
+        book(() => handle.setIteration(st.Iteration, st.MaxIterations, st.MaxChange));
+    }
+    /** The application's iterative calculation given to the workbooks `books`; what they then calculate is told (`Calculate`). */
+    function iterationTo(books) {
+        for (const b of books.slice()) {
+            if (b.$closed) continue;
+            iterationOf(b.$book);
+            calculated(b, false);
+        }
+    }
+    /** The application takes the iterative calculation of the first workbook it opens, as Excel does. */
+    function iterationFrom(handle) {
+        const [on, count, change] = book(() => handle.savedIteration());
+        Object.assign(app.$state, { Iteration: on, MaxIterations: count, MaxChange: change });
+    }
+
     const APP_STATE = {
         ScreenUpdating: true, EnableEvents: true, Calculation: XL.automatic, DisplayAlerts: true, StatusBar: false, Cursor: -4143, Interactive: true,
         DisplayStatusBar: true, EnableCancelKey: 1, Caption: "Microsoft Excel", Visible: true, WindowState: -4137, AskToUpdateLinks: true,
@@ -5310,6 +5340,33 @@ module.exports = function createExcel(rt, addon, options) {
             for (const b of this.$books) b.$book.setManual(mode === XL.manual);
             // Back to automatic: what waited is calculated.
             if (was === XL.manual && mode !== XL.manual) for (const b of this.$books.slice()) calculated(b, false);
+        }
+        /**
+         * Iterative calculation (`Iteration`, at most `MaxIterations` times, until no value changes
+         * by more than `MaxChange`): circular references are calculated over and over instead of
+         * being reported (`Worksheet.CircularReference` is then Nothing). The settings are those of
+         * every open workbook, and are saved with them, as Excel does.
+         */
+        get Iteration() {
+            return this.$state.Iteration;
+        }
+        set Iteration(v) {
+            this.$state.Iteration = rt.cbool(v);
+            iterationTo(this.$books);
+        }
+        get MaxIterations() {
+            return this.$state.MaxIterations;
+        }
+        set MaxIterations(v) {
+            this.$state.MaxIterations = rt.cnum(v);
+            iterationTo(this.$books);
+        }
+        get MaxChange() {
+            return this.$state.MaxChange;
+        }
+        set MaxChange(v) {
+            this.$state.MaxChange = rt.cnum(v);
+            iterationTo(this.$books);
         }
         /** `xlCopy` (1) or `xlCut` (2) while cells are copied or cut; setting 0 (False) forgets them. */
         get CutCopyMode() {
@@ -5511,7 +5568,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
     for (const prop of Object.keys(APP_STATE)) {
-        if (prop === "Calculation") continue;
+        if (prop === "Calculation" || ITERATION.includes(prop)) continue;
         Object.defineProperty(Application.prototype, prop, {
             get() {
                 return this.$state[prop];
@@ -5547,6 +5604,7 @@ module.exports = function createExcel(rt, addon, options) {
             // Excel takes its calculation mode from the first workbook it opens.
             const manual = handle.savedManual();
             if (manual) app.$state.Calculation = XL.manual;
+            iterationFrom(handle);
             project = new Workbook(handle, file, true);
             app.$sources.push(file);
             rt.note(L(`Excel を使わずに RAS 上で実行します（ブック: ${path.basename(file)}）`, `Running on RAS without Excel (workbook: ${path.basename(file)})`));
@@ -5658,6 +5716,7 @@ module.exports = function createExcel(rt, addon, options) {
                 x.sheet.$sort = x.sort;
             }
             wb.$book.setManual(app.$state.Calculation === XL.manual);
+            iterationOf(wb.$book);
         }
         app.$books = snap.books.map((b) => b.wb);
         app.$sources = snap.sources.slice();
@@ -5705,6 +5764,7 @@ module.exports = function createExcel(rt, addon, options) {
         wb.$active = openingSheet(handle);
         if (wb.$file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
         handle.setManual(app.$state.Calculation === XL.manual);
+        iterationOf(handle);
         wb.$rev++;
         wb.$dirty = false;
         if (clip !== null && clip.range.$sheet.$wb === wb) clip = null;
@@ -8060,9 +8120,18 @@ module.exports = function createExcel(rt, addon, options) {
          * its count of changes before the events (to tell what their handlers changed).
          * `objects`: the host edited the workbook's controls and shapes on it (a shape moved,
          * deleted, a picture put): what the program holds of them is read again of it.
+         * `structure`: the host added, removed, moved or renamed sheets, inserted or deleted
+         * cells, changed names (RAS ROADMAP #77), and these are the sheets as they were before
+         * (`[[name, codeName], ...]`): the sheets are found again in the workbook, as when it
+         * is read again (`reload`).
          */
-        refresh(formats, changes, objects) {
+        refresh(formats, changes, objects, structure) {
             const wb = projectBook();
+            if (structure) {
+                // (The same workbook, whose sheets or names changed: found again in it.)
+                resync(wb, wb.$book, structure);
+                objectsEdited(wb);
+            }
             if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
             if (objects) {
                 objectsEdited(wb);
@@ -8095,41 +8164,10 @@ module.exports = function createExcel(rt, addon, options) {
             const wb = projectBook();
             if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
             const handle = book(() => Book.open(file));
-            const old = wb.$sheets.map((sheet, i) => ({ sheet, name: sheet.Name, codeName: wb.$codeName(i) }));
-            const active = wb.$sheets[wb.$active];
-            wb.$book = handle;
-            wb.$codeNames = null;
-            const used = new Set();
-            const sheets = [];
-            const n = handle.sheetCount();
-            for (let i = 0; i < n; i++) {
-                const info = book(() => handle.sheetInfo(i));
-                // (By its name, else by its code name: a sheet renamed.)
-                const same = old.find((o) => !used.has(o) && sameName(o.name, info.name)) || old.find((o) => !used.has(o) && o.codeName && sameName(o.codeName, info.codeName || ""));
-                if (same) used.add(same);
-                sheets.push(same ? same.sheet : new Worksheet(wb));
-            }
-            wb.$sheets.length = 0;
-            wb.$sheets.push(...sheets);
-            for (const sheet of wb.$sheets) {
-                sheet.$formats = new Map();
-                sheet.$sort = null;
-                forgetControls(sheet);
-                sheet.$shapes = undefined;
-                sheet.$notes = undefined;
-            }
-            const at = wb.$sheets.indexOf(active);
-            wb.$active = at >= 0 ? at : openingSheet(handle);
+            resync(wb, handle);
             if (wb.$file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
             handle.setManual(app.$state.Calculation === XL.manual);
-            wb.$rev++;
-            wb.$dirty = true;
-            controlsRev++;
-            const gone = (r) => r instanceof Range && !wb.$sheets.includes(r.$sheet) && r.$sheet.$wb === wb;
-            if (clip !== null && clip.range.$sheet.$wb === wb) clip = null;
-            if (gone(app.$selection)) app.$selection = null;
-            if (gone(app.$activeCell)) app.$activeCell = null;
-            app.$lastFind = null;
+            iterationOf(handle);
             const rev = wb.$rev;
             for (const c of changes || []) {
                 const sheet = userSheet(c.sheet);
@@ -8138,6 +8176,51 @@ module.exports = function createExcel(rt, addon, options) {
             return rev;
         },
     };
+    /**
+     * The project's workbook `wb` given its workbook `handle` (another, read again from a file,
+     * or the same, whose sheets the host added, removed, moved or renamed, whose cells it
+     * inserted or deleted, whose names it changed): the sheets the program holds stay the same
+     * objects (by their names, else by their code names: a sheet renamed), and what they
+     * remember of it (formats, sort, controls, shapes, notes) is forgotten, as is what refers
+     * to a sheet that is gone (the cut or copied cells, the selection). `before`: the names
+     * and code names of the sheets the program holds as they were (`[[name, codeName], ...]`),
+     * when `handle` is the workbook they are no longer in.
+     */
+    function resync(wb, handle, before) {
+        const old = wb.$sheets.map((sheet, i) => (before ? { sheet, name: (before[i] || [])[0] || "", codeName: (before[i] || [])[1] || "" } : { sheet, name: sheet.Name, codeName: wb.$codeName(i) }));
+        const active = wb.$sheets[wb.$active];
+        wb.$book = handle;
+        wb.$codeNames = null;
+        const used = new Set();
+        const sheets = [];
+        const n = handle.sheetCount();
+        for (let i = 0; i < n; i++) {
+            const info = book(() => handle.sheetInfo(i));
+            // (By its name, else by its code name: a sheet renamed.)
+            const same = old.find((o) => !used.has(o) && sameName(o.name, info.name)) || old.find((o) => !used.has(o) && o.codeName && sameName(o.codeName, info.codeName || ""));
+            if (same) used.add(same);
+            sheets.push(same ? same.sheet : new Worksheet(wb));
+        }
+        wb.$sheets.length = 0;
+        wb.$sheets.push(...sheets);
+        for (const sheet of wb.$sheets) {
+            sheet.$formats = new Map();
+            sheet.$sort = null;
+            forgetControls(sheet);
+            sheet.$shapes = undefined;
+            sheet.$notes = undefined;
+        }
+        const at = wb.$sheets.indexOf(active);
+        wb.$active = at >= 0 ? at : openingSheet(handle);
+        wb.$rev++;
+        wb.$dirty = true;
+        controlsRev++;
+        const gone = (r) => r instanceof Range && !wb.$sheets.includes(r.$sheet) && r.$sheet.$wb === wb;
+        if (clip !== null && clip.range.$sheet.$wb === wb) clip = null;
+        if (gone(app.$selection)) app.$selection = null;
+        if (gone(app.$activeCell)) app.$activeCell = null;
+        app.$lastFind = null;
+    }
     function cancelled(sheet, event, range) {
         if (!sheet.$wb.$project && !sheet.$code) return false;
         const a = ownEvent(sheet, event, [range, false]);

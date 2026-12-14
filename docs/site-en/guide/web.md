@@ -53,6 +53,8 @@ The bar at the top of the page (the question about the macros, notes) closes wit
 
 The output of `debug.print` and the errors of the macros are in “Show Output” of “File”.
 
+The edits made on the page (undo and redo too), and the workbook as the macros changed it (only the parts that changed, such as its sheets), are recorded from when it is opened. The recording “Save the Edits Recorded” of “File” downloads (`*.edits.jsonl`) is made again with [`ras book replay`](book.md#making-recorded-edits-again-ras-book-replay).
+
 ### Printing
 
 - Check the pages as the page setup makes them in the print preview of “File” (Ctrl+P), and print them from the browser's print dialog with “Print” (they can be saved as a PDF too).
