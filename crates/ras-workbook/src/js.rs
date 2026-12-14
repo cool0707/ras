@@ -1287,7 +1287,12 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         }
         "removeHyperlinks" => {
             let (i, r) = a.sheet_range(b, 0)?;
-            b.remove_hyperlinks(i, r).map(|n| json!(n))
+            // (`exact`: only the link of exactly the range.)
+            if a.b(5) {
+                b.link_range(i, r, None, true).map(|()| Json::Null)
+            } else {
+                b.remove_hyperlinks(i, r).map(|n| json!(n))
+            }
         }
         "tables" => b.tables_of(sheet(b, a.u(0))?),
         "validations" => b.validations_of(sheet(b, a.u(0))?),

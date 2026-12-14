@@ -315,7 +315,12 @@ fn edit_one(
                 table,
                 range,
             } => super::insert::table_resize_on_model(book, sheet, table, *range)?,
-            Op::Link { sheet, range, link } => {
+            Op::Link {
+                sheet,
+                range,
+                link,
+                exact,
+            } => {
                 if range.count() > 1_000_000 {
                     return Err(ras_i18n::tr!(
                         "リンクを付ける範囲が大きすぎます",
@@ -332,7 +337,7 @@ fn edit_one(
                         .set_tooltip(ras_ovba::xml::encode_xstring(&l.tip));
                     h
                 });
-                book.link_range(si, *range, link)?;
+                book.link_range(si, *range, link, *exact)?;
             }
             Op::Note {
                 sheet,

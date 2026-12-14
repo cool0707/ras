@@ -2340,8 +2340,58 @@ fn a_hyperlink_replaces_only_a_link_of_the_same_range() {
         all.iter()
             .any(|l| l.range == rng("A1:C3") && l.address == "https://example.com/d")
     );
-    // Taken away from a cell: every link that meets it.
+    // The links of a range: those that hold it or lie in it, not those that only overlap it
+    // (as Excel's Range.Hyperlinks and ハイパーリンクの削除).
+    assert_eq!(b.hyperlinks(0, rng("C3:E5")).unwrap().len(), 0);
+    assert_eq!(b.remove_hyperlinks(0, rng("C3:E5")).unwrap(), 0);
+    assert_eq!(b.hyperlinks(0, rng("A1:C3")).unwrap().len(), 2);
+    assert_eq!(b.hyperlinks(0, rng("A1:B1")).unwrap().len(), 1);
+    // Taken away from a cell: every link that holds it, whole.
     assert_eq!(b.remove_hyperlinks(0, rng("B2")).unwrap(), 3);
+    // `ras book edit`'s link: as ハイパーリンクの挿入 (Ctrl+K) and ハイパーリンクの削除.
+    b.link_range(
+        0,
+        rng("A1:B2"),
+        Some(umya_spreadsheet::Hyperlink::default()),
+        false,
+    )
+    .unwrap();
+    b.link_range(
+        0,
+        rng("B2:C3"),
+        Some(umya_spreadsheet::Hyperlink::default()),
+        false,
+    )
+    .unwrap();
+    assert_eq!(b.hyperlinks(0, rng("A1:Z9")).unwrap().len(), 2);
+    b.link_range(0, rng("B2:C3"), None, false).unwrap();
+    assert_eq!(
+        b.hyperlinks(0, rng("A1:Z9")).unwrap()[0].range,
+        rng("A1:B2")
+    );
+    // Exactly the range: not the links in it or around it.
+    b.link_range(
+        0,
+        rng("A1"),
+        Some(umya_spreadsheet::Hyperlink::default()),
+        false,
+    )
+    .unwrap();
+    b.link_range(
+        0,
+        rng("A1:C3"),
+        Some(umya_spreadsheet::Hyperlink::default()),
+        false,
+    )
+    .unwrap();
+    b.link_range(0, rng("A1:B2"), None, true).unwrap();
+    let left: Vec<RangeRef> = b
+        .hyperlinks(0, rng("A1:Z9"))
+        .unwrap()
+        .iter()
+        .map(|l| l.range)
+        .collect();
+    assert_eq!(left, [rng("A1"), rng("A1:C3")]);
 }
 
 #[test]

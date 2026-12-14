@@ -1505,7 +1505,7 @@ fn links_conditional_formats_tables_and_functions_for_the_grid() {
     let sheet = &data["sheets"][0];
     assert_eq!(
         sheet["links"],
-        json!([{ "r": 9, "c": 0, "url": "https://example.com" }])
+        json!([{ "r": 9, "c": 0, "range": [9, 0, 9, 0], "url": "https://example.com" }])
     );
     // D2:D5 over 500 (800, 1000, 1200) in the rule's format: bold, filled, with borders.
     let css = |sheet: &Json, r: u64, c: u64| -> String {
@@ -1604,8 +1604,8 @@ fn hyperlinks_inserted_and_taken_away() {
     assert_eq!(
         view(&out)["sheets"][0]["links"],
         json!([
-            { "r": 1, "c": 2, "url": "https://example.org/a?b=1&c=2", "tip": "説明" },
-            { "r": 9, "c": 0, "url": "https://example.com" }
+            { "r": 1, "c": 2, "range": [1, 2, 1, 2], "url": "https://example.org/a?b=1&c=2", "tip": "説明" },
+            { "r": 9, "c": 0, "range": [9, 0, 9, 0], "url": "https://example.com" }
         ])
     );
     // A place in the workbook, in place of the cell's link: the page's relationship goes.
@@ -1619,7 +1619,7 @@ fn hyperlinks_inserted_and_taken_away() {
     assert!(!part(&to, "xl/worksheets/_rels/sheet1.xml.rels").contains("example.org"));
     assert_eq!(
         view(&to)["sheets"][0]["links"][0],
-        json!({ "r": 1, "c": 2, "to": "Summary!A1" })
+        json!({ "r": 1, "c": 2, "range": [1, 2, 1, 2], "to": "Summary!A1" })
     );
     // Taken away: the last one takes `<hyperlinks>` with it.
     let off = apply(&to, &ops(r#"[{"op":"link","range":"A1:C10","off":true}]"#)).unwrap();
@@ -1641,7 +1641,7 @@ fn hyperlinks_inserted_and_taken_away() {
     );
     assert_eq!(
         view(&other)["sheets"][1]["links"],
-        json!([{ "r": 1, "c": 1, "url": "mailto:a@example.com" }])
+        json!([{ "r": 1, "c": 1, "range": [1, 1, 1, 1], "url": "mailto:a@example.com" }])
     );
     assert_eq!(edit(r#"{"op":"link","range":"B2","off":true}"#), BOOK);
     assert!(parse_ops(&json!({"op":"link","range":"A1"}), Some("Data")).is_err());

@@ -261,12 +261,15 @@ pub enum Op {
         to: String,
         folder: Option<String>,
     },
-    /// A hyperlink given to the cells of `range` (in place of the ones they have): Excel's
-    /// "リンクの挿入"; None: their hyperlinks taken away ("ハイパーリンクの削除").
+    /// A hyperlink given to the cells of `range` (in place of a link of the same range): Excel's
+    /// "リンクの挿入"; None: their hyperlinks taken away ("ハイパーリンクの削除": those that hold
+    /// the range or lie in it), or with `exact` only the link of exactly `range` (one of those of
+    /// a selection of several areas, which are those that lie in an area).
     Link {
         sheet: String,
         range: RangeRef,
         link: Option<Link>,
+        exact: bool,
     },
     /// The note of the cell `at` (in place of the one it has): Excel's "新しいメモ" and
     /// "メモの編集"; None: taken away ("メモの削除").
@@ -1420,6 +1423,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         tip: text("tip").unwrap_or_default(),
                     })
                 },
+                exact: o.get("exact").and_then(Json::as_bool).unwrap_or(false),
             },
             "note" => {
                 let at = range_of(o, "at")?;

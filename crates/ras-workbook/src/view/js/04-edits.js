@@ -705,13 +705,38 @@
         ref.addEventListener("input", () => ref.setCustomValidity(""));
         (now && place.checked ? ref : web.checked ? addr : shown).focus();
     }
-    // "ハイパーリンクの削除": the links of the selection go, and the cells get the style 標準.
+    // The links of the selection as Excel's "ハイパーリンクの削除" takes them (of one area, those that
+    // hold it or lie in it; of several areas, those that lie in an area): { r1, c1, r2, c2 }, and
+    // the areas of the selection.
+    function selectedLinks() {
+        const areas = allAreas().map((a) => ({
+            r1: a.kind === "cols" || a.kind === "all" ? 0 : a.r1,
+            r2: a.kind === "cols" || a.kind === "all" ? MAXR - 1 : a.r2,
+            c1: a.kind === "rows" || a.kind === "all" ? 0 : a.c1,
+            c2: a.kind === "rows" || a.kind === "all" ? MAXC - 1 : a.c2,
+        }));
+        const holds = (o, i) => o.r1 <= i.r1 && o.c1 <= i.c1 && o.r2 >= i.r2 && o.c2 >= i.c2;
+        const links = new Map();
+        for (const l of (view && view.sheet.links) || []) {
+            if (!l.range) continue;
+            const [r1, c1, r2, c2] = l.range;
+            links.set(l.range.join(), { r1, c1, r2, c2 });
+        }
+        const of = [...links.values()].filter((l) => (areas.length === 1 ? holds(l, areas[0]) || holds(areas[0], l) : areas.some((a) => holds(a, l))));
+        return { of, areas };
+    }
+    // "ハイパーリンクの削除", as Excel does it: the links of the selection go, and their cells (not
+    // the others selected) get the style 標準.
     function removeLinks() {
         if (!editable || busy || !sel || !view) return;
         const sheet = view.sheet.name;
-        postEdit(allAreas().flatMap((a) => [{ op: "link", sheet, range: rangeText(a), off: true }, { op: "format", sheet, range: areaText(a), set: { style: "Normal" } }]));
+        const { of, areas } = selectedLinks();
+        const text = (l) => (l.r1 === l.r2 && l.c1 === l.c2 ? address(l.r1, l.c1) : `${address(l.r1, l.c1)}:${address(l.r2, l.c2)}`);
+        // (One area: the edit takes the same links; several: each link, not those around it.)
+        const ops = areas.length === 1 ? [{ op: "link", sheet, range: rangeText(allAreas()[0]), off: true }] : of.map((l) => ({ op: "link", sheet, range: text(l), off: true, exact: true }));
+        postEdit(ops.concat(of.map((l) => ({ op: "format", sheet, range: text(l), set: { style: "Normal" } }))));
     }
-    const linksIn = () => allAreas().some((a) => (view.sheet.links || []).some((l) => l.r >= a.r1 && l.r <= a.r2 && l.c >= a.c1 && l.c <= a.c2));
+    const linksIn = () => selectedLinks().of.length > 0;
 
     // ---- コメント（スレッド形式）, as Excel 365 shows them: the card of the active cell's thread
     // beside the cell while it is selected (not over the sheet: the cells are worked on with it

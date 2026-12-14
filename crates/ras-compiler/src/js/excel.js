@@ -959,12 +959,12 @@ module.exports = function createExcel(rt, addon, options) {
         ClearContents() {
             this.$write((a, b, i) => b.clear(i, ...a.$bounds(), false));
             // (Excel takes the hyperlinks away with the contents; the look of the cells stays.)
-            for (const a of this.$list()) book(() => this.$book.removeHyperlinks(this.$i, ...a.$bounds()));
+            unlinkCells(this, false);
         }
         Clear() {
             this.$write((a, b, i) => b.clear(i, ...a.$bounds(), true));
             // ("すべてクリア" takes the hyperlinks away too.)
-            for (const a of this.$list()) book(() => this.$book.removeHyperlinks(this.$i, ...a.$bounds()));
+            unlinkCells(this, false);
         }
         ClearFormats() {
             this.$each((a, b, i) => b.clearFormats(i, ...a.$bounds()));
@@ -2830,14 +2830,32 @@ module.exports = function createExcel(rt, addon, options) {
             unlinkCells(this.Range, true);
         }
     }
-    /** The hyperlinks of `range`'s cells taken away; `plain`: their look too (`Delete`). */
+    /**
+     * The hyperlinks of `range`'s cells, as Excel has them (`Range.Hyperlinks`): those whose range
+     * holds the range or lies in it; of a range of several areas, those that lie in an area.
+     */
+    function linksOf(range) {
+        const areas = range.$list();
+        const out = [];
+        for (const a of areas) {
+            const [r1, c1, r2, c2] = a.$bounds();
+            for (const l of book(() => range.$sheet.$wb.$book.hyperlinks(range.$sheet.$index(), r1, c1, r2, c2))) {
+                if (areas.length > 1 && !(l.row >= r1 && l.col >= c1 && l.lastRow <= r2 && l.lastCol <= c2)) continue;
+                if (!out.some((o) => o.row === l.row && o.col === l.col && o.lastRow === l.lastRow && o.lastCol === l.lastCol)) out.push(l);
+            }
+        }
+        return out;
+    }
+    /** The hyperlinks of `range`'s cells (`linksOf`) taken away; `plain`: their look too (`Delete`). */
     function unlinkCells(range, plain) {
         const wb = range.$sheet.$wb;
         wb.$changed();
-        for (const a of range.$list()) {
-            const list = book(() => wb.$book.hyperlinks(range.$sheet.$index(), ...a.$bounds()));
-            book(() => wb.$book.removeHyperlinks(range.$sheet.$index(), ...a.$bounds()));
-            if (!plain) continue;
+        const areas = range.$list();
+        const list = linksOf(range);
+        if (areas.length === 1) book(() => wb.$book.removeHyperlinks(range.$sheet.$index(), ...areas[0].$bounds()));
+        // (Several areas: each link that lies in one, and not the links around them.)
+        else for (const l of list) book(() => wb.$book.removeHyperlinks(range.$sheet.$index(), l.row, l.col, l.lastRow, l.lastCol, true));
+        if (plain) {
             for (const l of list) {
                 const cell = new Range(range.$sheet, l.row, l.col, l.lastRow, l.lastCol);
                 const font = cell.Font;
@@ -2875,16 +2893,14 @@ module.exports = function createExcel(rt, addon, options) {
             return "Hyperlinks";
         }
         get $all() {
-            const areas = this.$range ? this.$range.$list().map((a) => a.$bounds()) : [[1, 1, MAX_ROWS, MAX_COLS]];
+            const list = linksOf(this.$range || new Range(this.$sheet, 1, 1, MAX_ROWS, MAX_COLS));
             const seen = new Set();
             const out = [];
-            for (const b of areas) {
-                for (const l of book(() => this.$sheet.$wb.$book.hyperlinks(this.$sheet.$index(), ...b))) {
-                    const key = `${l.row},${l.col}`;
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                    out.push(new Hyperlink(this.$sheet, l.row, l.col));
-                }
+            for (const l of list) {
+                const key = `${l.row},${l.col}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                out.push(new Hyperlink(this.$sheet, l.row, l.col));
             }
             return out;
         }

@@ -1681,7 +1681,8 @@ impl Book {
                 if out.len() >= LINK_CELLS {
                     break;
                 }
-                let mut j = json!({ "r": at.row, "c": at.col });
+                // (The link's range: [r1, c1, r2, c2].)
+                let mut j = json!({ "r": at.row, "c": at.col, "range": [r.start.row, r.start.col, r.end.row, r.end.col] });
                 j[if h.location() { "to" } else { "url" }] = json!(h.url());
                 if !h.tooltip().is_empty() {
                     j["tip"] = json!(ras_ovba::xml::decode_xstring(h.tooltip()));

@@ -1010,6 +1010,14 @@ export function ranges() {
     // Areas: a link each; the text in the first cell; the link of the last area returned.
     const m = ws.hyperlinks.add(ws.range("P1:P2,R1:R2"), "https://example.com/m", "", "", "disp");
     console.log(`${m.range.address(false, false)} [${ws.range("P1").value}] [${ws.range("R1").value}] ${ws.range("P1:R2").hyperlinks.count} ${ws.range("R2").font.underline}`);
+    // The links of a range: those that hold it or lie in it, not those that only overlap it.
+    console.log(`of ${ws.range("N2:O3").hyperlinks.count} ${ws.range("N2").hyperlinks.count}`);
+    ws.range("N2:O3").clearHyperlinks();
+    console.log(`cleared ${ws.range("M1:N2").hyperlinks.count}`);
+    // Of several areas: those that lie in an area.
+    console.log(`areas ${ws.range("P1,R1:R2").hyperlinks.count}`);
+    ws.range("P1,R1:R2").hyperlinks.delete();
+    console.log(`deleted ${ws.range("P1:P2").hyperlinks.count} ${ws.range("R1").hyperlinks.count} ${ws.range("R2").font.underline}`);
 }
 
 export function edit() {
@@ -1147,6 +1155,10 @@ fn hyperlinks_are_followed_with_their_event() {
             "inner 2 1 2",
             "N2 https://example.com/r2",
             "R1:R2 [disp] [] 2 2",
+            "of 1 2",
+            "cleared 1",
+            "areas 1",
+            "deleted 1 0 -4142",
         ]
     );
 }
