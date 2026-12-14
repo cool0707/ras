@@ -151,6 +151,8 @@ pub fn patch(
     if changes.names {
         patch["book"]["names"] = super::names_of(book);
     }
+    // (Any edit of the cells may make or break a loop of formulas.)
+    patch["book"]["circular"] = super::circular_of(book);
     if changes.book {
         let protection = crate::patch::book_protection(book.workbook());
         patch["book"]["protection"] = protection.unwrap_or(Json::Null);

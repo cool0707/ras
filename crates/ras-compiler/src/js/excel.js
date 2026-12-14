@@ -2281,6 +2281,14 @@ module.exports = function createExcel(rt, addon, options) {
         get ProtectContents() {
             return false;
         }
+        /**
+         * `CircularReference`: the cell of the sheet's first circular reference (by rows), as the
+         * last calculation found it; Nothing without one, and while iterative calculation is on.
+         */
+        get CircularReference() {
+            const at = book(() => this.$wb.$book.circularReference(this.$index()));
+            return at === null ? null : new Range(this, at[0], at[1], at[0], at[1]);
+        }
         get EnableCalculation() {
             return true;
         }
@@ -4366,6 +4374,7 @@ module.exports = function createExcel(rt, addon, options) {
             // The links relative to the workbook's file are in its folder.
             if (file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, file))));
             handle.setManual(app.$state.Calculation === XL.manual);
+            iterationOf(handle);
         }
         get $typeName() {
             return "Workbook";
@@ -5173,6 +5182,27 @@ module.exports = function createExcel(rt, addon, options) {
         return ["ctrl", "alt", "shift"].filter((m) => mods.has(m)).map((m) => `${m}+`).join("") + key;
     }
 
+    /** The settings of iterative calculation, which `Application` gives every workbook. */
+    const ITERATION = ["Iteration", "MaxIterations", "MaxChange"];
+    /** The workbook `handle` (a `Book`) given the application's iterative calculation. */
+    function iterationOf(handle) {
+        const st = app.$state;
+        book(() => handle.setIteration(st.Iteration, st.MaxIterations, st.MaxChange));
+    }
+    /** The application's iterative calculation given to the workbooks `books`; what they then calculate is told (`Calculate`). */
+    function iterationTo(books) {
+        for (const b of books.slice()) {
+            if (b.$closed) continue;
+            iterationOf(b.$book);
+            calculated(b, false);
+        }
+    }
+    /** The application takes the iterative calculation of the first workbook it opens, as Excel does. */
+    function iterationFrom(handle) {
+        const [on, count, change] = book(() => handle.savedIteration());
+        Object.assign(app.$state, { Iteration: on, MaxIterations: count, MaxChange: change });
+    }
+
     const APP_STATE = {
         ScreenUpdating: true, EnableEvents: true, Calculation: XL.automatic, DisplayAlerts: true, StatusBar: false, Cursor: -4143, Interactive: true,
         DisplayStatusBar: true, EnableCancelKey: 1, Caption: "Microsoft Excel", Visible: true, WindowState: -4137, AskToUpdateLinks: true,
@@ -5310,6 +5340,33 @@ module.exports = function createExcel(rt, addon, options) {
             for (const b of this.$books) b.$book.setManual(mode === XL.manual);
             // Back to automatic: what waited is calculated.
             if (was === XL.manual && mode !== XL.manual) for (const b of this.$books.slice()) calculated(b, false);
+        }
+        /**
+         * Iterative calculation (`Iteration`, at most `MaxIterations` times, until no value changes
+         * by more than `MaxChange`): circular references are calculated over and over instead of
+         * being reported (`Worksheet.CircularReference` is then Nothing). The settings are those of
+         * every open workbook, and are saved with them, as Excel does.
+         */
+        get Iteration() {
+            return this.$state.Iteration;
+        }
+        set Iteration(v) {
+            this.$state.Iteration = rt.cbool(v);
+            iterationTo(this.$books);
+        }
+        get MaxIterations() {
+            return this.$state.MaxIterations;
+        }
+        set MaxIterations(v) {
+            this.$state.MaxIterations = rt.cnum(v);
+            iterationTo(this.$books);
+        }
+        get MaxChange() {
+            return this.$state.MaxChange;
+        }
+        set MaxChange(v) {
+            this.$state.MaxChange = rt.cnum(v);
+            iterationTo(this.$books);
         }
         /** `xlCopy` (1) or `xlCut` (2) while cells are copied or cut; setting 0 (False) forgets them. */
         get CutCopyMode() {
@@ -5511,7 +5568,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
     for (const prop of Object.keys(APP_STATE)) {
-        if (prop === "Calculation") continue;
+        if (prop === "Calculation" || ITERATION.includes(prop)) continue;
         Object.defineProperty(Application.prototype, prop, {
             get() {
                 return this.$state[prop];
@@ -5547,6 +5604,7 @@ module.exports = function createExcel(rt, addon, options) {
             // Excel takes its calculation mode from the first workbook it opens.
             const manual = handle.savedManual();
             if (manual) app.$state.Calculation = XL.manual;
+            iterationFrom(handle);
             project = new Workbook(handle, file, true);
             app.$sources.push(file);
             rt.note(L(`Excel を使わずに RAS 上で実行します（ブック: ${path.basename(file)}）`, `Running on RAS without Excel (workbook: ${path.basename(file)})`));
@@ -5658,6 +5716,7 @@ module.exports = function createExcel(rt, addon, options) {
                 x.sheet.$sort = x.sort;
             }
             wb.$book.setManual(app.$state.Calculation === XL.manual);
+            iterationOf(wb.$book);
         }
         app.$books = snap.books.map((b) => b.wb);
         app.$sources = snap.sources.slice();
@@ -5705,6 +5764,7 @@ module.exports = function createExcel(rt, addon, options) {
         wb.$active = openingSheet(handle);
         if (wb.$file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
         handle.setManual(app.$state.Calculation === XL.manual);
+        iterationOf(handle);
         wb.$rev++;
         wb.$dirty = false;
         if (clip !== null && clip.range.$sheet.$wb === wb) clip = null;
@@ -8122,6 +8182,7 @@ module.exports = function createExcel(rt, addon, options) {
             wb.$active = at >= 0 ? at : openingSheet(handle);
             if (wb.$file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
             handle.setManual(app.$state.Calculation === XL.manual);
+            iterationOf(handle);
             wb.$rev++;
             wb.$dirty = true;
             controlsRev++;

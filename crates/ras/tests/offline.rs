@@ -7055,3 +7055,37 @@ fn the_stand_in_saves_the_captions_and_values_of_activex_controls() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn run_tells_circular_references_and_iterates() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "circular",
+        &mut sales(),
+        &[(
+            "src/loops.ras",
+            r#"export function loops() {
+    const ws = Sheet1;
+    debug.print("none", ws.circularReference == null);
+    ws.range("E2").formula = "=F2+1";
+    ws.range("F2").formula = "=E2+1";
+    debug.print("loop", ws.circularReference.address, ws.range("E2").value);
+    application.iteration = true;
+    application.maxIterations = 3;
+    debug.print("iterating", ws.circularReference == null, ws.range("E2").value);
+    application.iteration = false;
+    ws.range("F2").value = 1;
+    debug.print("broken", ws.circularReference == null, ws.range("E2").value);
+}
+"#,
+        )],
+    );
+    let (code, out, err) = ras(&dir, &["run", "Loops.loops"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("none true\n"), "{out}");
+    assert!(out.contains("loop $E$2 0\n"), "{out}");
+    assert!(out.contains("iterating true "), "{out}");
+    assert!(out.contains("broken true 2\n"), "{out}");
+}

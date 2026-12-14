@@ -117,8 +117,10 @@
             const images = data.images || (data.images = []);
             for (const src of patch.images) images.push(src);
         }
-        // (What the page has of the workbook itself that an edit changed: its names.)
+        // (What the page has of the workbook itself that an edit changed: its names, its
+        // circular references.)
         for (const k of Object.keys(patch.book || {})) data[k] = patch.book[k];
+        showCircular();
         // (As when the workbook is posted again: nothing waited for is answered now.)
         runWait = null;
         setBusy(false);

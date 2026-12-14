@@ -13,9 +13,18 @@
     // cells selected (those shown), as Excel's
 
     function showMode() {
+        showCircular();
         $("mode").textContent = !entry ? T("準備完了", "Ready") : entry.point ? T("参照", "Point") : entry.mode === "edit" ? T("編集", "Edit") : T("入力", "Enter");
         // (Run mode: said before it, as a badge.)
         $("mode").classList.toggle("running", runMode);
+    }
+    // The circular references, as Excel's status bar tells of them: the cell of the first on the
+    // sheet shown, or only that there are some (on other sheets). None with iterative calculation.
+    function showCircular() {
+        const list = (data && data.circular) || [];
+        const name = view && view.sheet ? view.sheet.name : null;
+        const here = list.find((c) => c[0] === name);
+        $("circ").textContent = here ? T(`循環参照: ${here[1]}`, `Circular References: ${here[1]}`) : list.length ? T("循環参照", "Circular References") : "";
     }
     // A number as the status bar shows it: in the number format of the active cell, as Excel
     // 2021 shows it (General in at most 11 characters, without separators).
