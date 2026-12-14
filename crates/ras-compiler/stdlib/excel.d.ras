@@ -2020,6 +2020,27 @@ declare namespace Excel {
         Characters(start?: any, length?: any): Characters;
 
         /**
+         * セルの文字列にふりがなを付ける（Excel は MS-IME の読みを使う）。
+         * @en Gives the text of the cells furigana (Excel takes the readings from MS-IME).
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.setphonetic
+         */
+        SetPhonetic(): void;
+
+        /**
+         * ふりがなの設定（文字の種類・配置）を表す Phonetic を返す。
+         * @en Returns the Phonetic object that holds how the furigana are shown (their characters, their alignment).
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.phonetic
+         */
+        readonly Phonetic: Phonetic;
+
+        /**
+         * セルのふりがなの集まりを返す。
+         * @en Returns the furigana of the cells.
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.phonetics
+         */
+        readonly Phonetics: Phonetics;
+
+        /**
          * 範囲の外周に罫線を引く。
          * @en Draws a border around the outside of the range.
          * @see https://learn.microsoft.com/office/vba/api/excel.range.borderaround
@@ -2429,6 +2450,111 @@ declare namespace Excel {
         // その他のメンバー
         ThemeColor: any;
         TintAndShade: any;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * セルのふりがなの設定、または Phonetics の 1 つのふりがなを表す。
+     * @en Represents how the furigana of cells are shown, or one furigana of Phonetics.
+     * @see https://learn.microsoft.com/office/vba/api/excel.phonetic
+     */
+    interface Phonetic {
+        /**
+         * ふりがなの文字の種類（xlKatakanaHalf 0・xlKatakana 1・xlHiragana 2・xlNoConversion 3）。
+         * @en The characters of the furigana (xlKatakanaHalf 0, xlKatakana 1, xlHiragana 2, xlNoConversion 3).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetic.charactertype
+         */
+        CharacterType: int;
+
+        /**
+         * ふりがなの配置（xlPhoneticAlignNoControl 0・Left 1・Center 2・Distributed 3）。
+         * @en The alignment of the furigana (xlPhoneticAlignNoControl 0, Left 1, Center 2, Distributed 3).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetic.alignment
+         */
+        Alignment: int;
+
+        /**
+         * ふりがなの文字列。
+         * @en The text of the furigana.
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetic.text
+         */
+        Text: string;
+
+        /**
+         * ふりがなを付けた文字の位置（1 から）。
+         * @en Where the characters the furigana are of begin (from 1).
+         */
+        readonly Start: int;
+
+        /**
+         * ふりがなを付けた文字の数。
+         * @en The number of the characters the furigana are of.
+         */
+        readonly Length: int;
+
+        /**
+         * ふりがなを削除する。
+         * @en Deletes the furigana.
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        Visible: boolean;
+        readonly Font: Font;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * セルのふりがなの集まり。
+     * @en The furigana of cells.
+     * @see https://learn.microsoft.com/office/vba/api/excel.phonetics
+     */
+    interface Phonetics {
+        /**
+         * 番号（1 から）でふりがなを返す（既定メンバー）。
+         * @en Returns a furigana by number, from 1 (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.item
+         */
+        (index: int): Phonetic;
+
+        /**
+         * ふりがなの数。
+         * @en The number of the furigana.
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.count
+         */
+        readonly Count: int;
+
+        /**
+         * 指定した番号（1 から）のふりがな。
+         * @en The furigana of the number given (from 1).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.item
+         */
+        Item(index: int): Phonetic;
+
+        /**
+         * セルの文字列の一部にふりがなを付ける。
+         * @en Gives characters of the text of the cell furigana.
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.add
+         */
+        Add(start: int, length: int, text: string): void;
+
+        /**
+         * ふりがなをすべて削除する。
+         * @en Deletes all the furigana.
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        CharacterType: int;
+        Alignment: int;
+        Visible: boolean;
+        readonly Start: int;
+        readonly Length: int;
+        Text: string;
+        readonly Font: Font;
         readonly Application: Application;
         readonly Parent: object;
     }

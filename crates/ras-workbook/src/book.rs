@@ -1920,33 +1920,6 @@ impl Book {
         Some(format!("{r:02X}{g:02X}{b:02X}"))
     }
 
-    /// Gives the text of the cell `at` furigana: `runs` of (`start`, `end` in UTF-16 code units
-    /// of the text, reading), shown as `kind` (`Hiragana`, `halfwidthKatakana`, `noConversion`;
-    /// None: full-width katakana). No runs remove them. The formulas that read the cell
-    /// (`PHONETIC`) are calculated again, though its value is the same. A cell without text
-    /// takes none.
-    pub fn set_phonetic(
-        &mut self,
-        si: usize,
-        at: CellRef,
-        runs: &[(u32, u32, String)],
-        kind: Option<&str>,
-    ) -> Result<()> {
-        self.check_sheet(si)?;
-        self.flush();
-        let Some(c) = self
-            .file
-            .sheet_mut(si)
-            .ok()
-            .and_then(|ws| ws.existing_cell_mut(coord(at)))
-        else {
-            return Ok(());
-        };
-        c.cell_value_mut().set_phonetic_runs(runs, kind);
-        self.touch(si, at);
-        Ok(())
-    }
-
     /// Notes that a cell changed.
     fn touch(&mut self, si: usize, at: CellRef) {
         self.pending.push((si, at));
@@ -2802,6 +2775,7 @@ mod fit;
 mod grid;
 pub use fit::text_box_size;
 pub(crate) use fit::wide;
+pub use phonetic::{ImeWord, readings_of};
 mod format;
 mod inspect;
 mod links;
@@ -2809,6 +2783,7 @@ pub mod live;
 mod notes;
 mod outline;
 mod pages;
+mod phonetic;
 pub use pages::{BreakMove, font_digit, set_font_digits};
 mod paste;
 mod print;

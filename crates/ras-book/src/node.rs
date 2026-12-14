@@ -111,6 +111,27 @@ impl JsBook {
         vec![w, h]
     }
 
+    /// The reading of `text` in hiragana from MS-IME (`Application.GetPhonetic`); null where
+    /// there is no MS-IME (macOS, Linux).
+    #[napi]
+    pub fn ime_phonetic(text: String) -> Option<String> {
+        crate::ime::phonetic(&text)
+    }
+
+    /// The readings `Range.SetPhonetic` gives `text`, from MS-IME's words
+    /// (`book::readings_of`): `[[start (from 1), length, reading in hiragana]]` in UTF-16 code
+    /// units; null where there is no MS-IME.
+    #[napi]
+    pub fn ime_readings(text: String) -> Option<Json> {
+        let words = crate::ime::words(&text)?;
+        Some(Json::Array(
+            book::readings_of(&text, &words)
+                .into_iter()
+                .map(|(s, e, r)| serde_json::json!([s + 1, e - s, r]))
+                .collect(),
+        ))
+    }
+
     /// Whether the engine has a worksheet function.
     #[napi]
     pub fn is_function(name: String) -> bool {

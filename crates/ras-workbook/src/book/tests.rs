@@ -378,24 +378,46 @@ fn furigana_go_with_the_text_as_in_excel() {
     assert_eq!(ph(&mut b, "E2"), Value::text("トウキョウ"), "filled");
 }
 
-/// Furigana given to a cell (`set_phonetic`): the formulas that read it are calculated again,
-/// though its value is the same.
+/// Furigana given to a cell as `Phonetics.Add`, `Phonetic.CharacterType` and `Alignment` give
+/// them: kept in the characters the cell shows them in, and the formulas that read the cell
+/// calculated again, though its value is the same.
 #[test]
 fn phonetic_follows_furigana_given() {
     let mut b = Book::open_bytes(&with_furigana()).unwrap();
     formula(&mut b, "C1", "=PHONETIC(A4)");
     formula(&mut b, "C2", "=PHONETIC(A1)");
     assert_eq!(read(&mut b, "C1", Read::Value), text("ヒラガナ"));
-    b.set_phonetic(
-        0,
-        CellRef::new(3, 0),
-        &[(0, 4, "かな".into())],
-        Some("Hiragana"),
-    )
-    .unwrap();
-    assert_eq!(read(&mut b, "C1", Read::Value), text("かな"));
-    b.set_phonetic(0, CellRef::new(0, 0), &[], None).unwrap();
+    let a4 = CellRef::new(3, 0);
+    b.set_phonetics(0, a4, &[(0, 4, "かな".into())]).unwrap();
+    assert_eq!(
+        read(&mut b, "C1", Read::Value),
+        text("カナ"),
+        "kept as katakana"
+    );
+    assert_eq!(
+        b.phonetics_at(0, a4).unwrap(),
+        serde_json::json!({ "text": true, "runs": [[1, 4, "カナ"]], "kind": 1, "alignment": 1 })
+    );
+    b.set_phonetic_shown(0, a4, Some(2), Some(2)).unwrap();
+    assert_eq!(
+        read(&mut b, "C1", Read::Value),
+        text("かな"),
+        "the readings in hiragana"
+    );
+    assert_eq!(
+        b.phonetics_at(0, a4).unwrap(),
+        serde_json::json!({ "text": true, "runs": [[1, 4, "かな"]], "kind": 2, "alignment": 2 })
+    );
+    b.set_phonetics(0, CellRef::new(0, 0), &[]).unwrap();
     assert_eq!(read(&mut b, "C2", Read::Value), text("東京"), "taken away");
+    // A number takes none.
+    put(&mut b, "B1", num(5.0));
+    b.set_phonetics(0, CellRef::new(0, 1), &[(0, 1, "ご".into())])
+        .unwrap();
+    assert_eq!(
+        b.phonetics_at(0, CellRef::new(0, 1)).unwrap()["text"],
+        false
+    );
 }
 
 #[test]

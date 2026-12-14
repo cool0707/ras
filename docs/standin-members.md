@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Graphic`・`Excel.HeaderFooter`・`Excel.Page`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-951 / 1524 個のメンバーを互換レイヤーで使えます。
+968 / 1550 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -15,7 +15,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Application
 
-71 / 128 個
+72 / 128 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -72,7 +72,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `executeExcel4Macro` | `Application.ExecuteExcel4Macro` | ✗ |
 | `fileDialog` | `Application.FileDialog` | ✓ |
 | `getOpenFilename` | `Application.GetOpenFilename` | Excel |
-| `getPhonetic` | `Application.GetPhonetic` | ✗ |
+| `getPhonetic` | `Application.GetPhonetic` | ✓ |
 | `getSaveAsFilename` | `Application.GetSaveAsFilename` | Excel |
 | `goto` | `Application.Goto` | ✓ |
 | `height` | `Application.Height` | ✗ |
@@ -221,7 +221,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Characters
 
-7 / 9 個
+8 / 9 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -232,7 +232,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `font` | `Characters.Font` | ✓ |
 | `insert` | `Characters.Insert` | ✓ |
 | `parent` | `Characters.Parent` | ✓ |
-| `phoneticCharacters` | `Characters.PhoneticCharacters` | ✗ |
+| `phoneticCharacters` | `Characters.PhoneticCharacters` | ✓ |
 | `text` | `Characters.Text` | ✓ |
 
 ## Excel.Chart
@@ -1023,9 +1023,46 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `topMargin` | `PageSetup.TopMargin` | ✓ |
 | `zoom` | `PageSetup.Zoom` | ✓ |
 
+## Excel.Phonetic
+
+7 / 10 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `alignment` | `Phonetic.Alignment` | ✓ |
+| `application` | `Phonetic.Application` | ✗ |
+| `characterType` | `Phonetic.CharacterType` | ✓ |
+| `delete` | `Phonetic.Delete` | ✓ |
+| `font` | `Phonetic.Font` | ✗ |
+| `length` | `Phonetic.Length` | ✓ |
+| `parent` | `Phonetic.Parent` | ✓ |
+| `start` | `Phonetic.Start` | ✓ |
+| `text` | `Phonetic.Text` | ✓ |
+| `visible` | `Phonetic.Visible` | ✗ |
+
+## Excel.Phonetics
+
+5 / 13 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `Phonetics.Add` | ✓ |
+| `alignment` | `Phonetics.Alignment` | ✗ |
+| `application` | `Phonetics.Application` | ✗ |
+| `characterType` | `Phonetics.CharacterType` | ✗ |
+| `count` | `Phonetics.Count` | ✓ |
+| `delete` | `Phonetics.Delete` | ✓ |
+| `font` | `Phonetics.Font` | ✗ |
+| `item` | `Phonetics.Item` | ✓ |
+| `length` | `Phonetics.Length` | ✗ |
+| `parent` | `Phonetics.Parent` | ✓ |
+| `start` | `Phonetics.Start` | ✗ |
+| `text` | `Phonetics.Text` | ✗ |
+| `visible` | `Phonetics.Visible` | ✗ |
+
 ## Excel.Range
 
-101 / 133 個
+104 / 136 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1124,6 +1161,8 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `pageBreak` | `Range.PageBreak` | ✓ |
 | `parent` | `Range.Parent` | ✓ |
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
+| `phonetic` | `Range.Phonetic` | ✓ |
+| `phonetics` | `Range.Phonetics` | ✓ |
 | `pivotTable` | `Range.PivotTable` | ✗ |
 | `precedents` | `Range.Precedents` | ✗ |
 | `prefixCharacter` | `Range.PrefixCharacter` | ✗ |
@@ -1141,6 +1180,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `rowHeight` | `Range.RowHeight` | ✓ |
 | `rows` | `Range.Rows` | ✓ |
 | `select` | `Range.Select` | ✓ |
+| `setPhonetic` | `Range.SetPhonetic` | ✓ |
 | `show` | `Range.Show` | ✓ |
 | `showDetail` | `Range.ShowDetail` | ✓ |
 | `shrinkToFit` | `Range.ShrinkToFit` | ✓ |

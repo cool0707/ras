@@ -1126,6 +1126,31 @@ module.exports = function createExcel(rt, addon, options) {
         Characters(start, length) {
             return new CellCharacters(this, opt(start) === undefined ? 1 : rt.cnum(start), opt(length) === undefined ? null : rt.cnum(length));
         }
+        /**
+         * `SetPhonetic`: furigana for the text of the cells (constants), as Excel gives them:
+         * MS-IME's readings of its words with kanji (`Book.imeReadings`). Without MS-IME
+         * (macOS, Linux, the browser) none are given, with a warning.
+         */
+        SetPhonetic() {
+            const read = typeof Book.imeReadings === "function" ? Book.imeReadings : null;
+            for (const { a, row, col } of phoneticCells(this)) {
+                const p = book(() => a.$book.phonetics(a.$i, row, col));
+                if (!p.text) continue;
+                const runs = read ? read(rt.cstr(a.$at(row, col).Value2)) : null;
+                if (runs === null) return noIme(), true;
+                this.$sheet.$wb.$changed();
+                book(() => a.$book.setPhonetics(a.$i, row, col, runs));
+            }
+            return true;
+        }
+        /** `Phonetic`: how the furigana of the cells are shown (of the first cell; set on all). */
+        get Phonetic() {
+            return new CellPhonetic(this, null);
+        }
+        /** `Phonetics`: the furigana of the cells, one after the other. */
+        get Phonetics() {
+            return new CellPhonetics(this);
+        }
 
         // ---- cells inserted and deleted
         Insert(shift, copyOrigin) {
@@ -3538,6 +3563,173 @@ module.exports = function createExcel(rt, addon, options) {
      * (from `start`, `length` of them; to the end without it). A cell of a number or a formula
      * has no characters of its own: their font is the cell's.
      */
+    /** The cells of the range that can hold text (inside its sheet's used range), row by row. */
+    function phoneticCells(range) {
+        const out = [];
+        const used = range.$sheet.UsedRange;
+        for (const a of range.$list()) {
+            for (let row = Math.max(a.$r1, used.$r1); row <= Math.min(a.$r2, used.$r2); row++) {
+                for (let col = Math.max(a.$c1, used.$c1); col <= Math.min(a.$c2, used.$c2); col++) out.push({ a, row, col });
+            }
+        }
+        return out;
+    }
+    let imeWarned = false;
+    /** Furigana asked for where there is no MS-IME to read the text: once, a warning. */
+    function noIme() {
+        if (imeWarned) return;
+        imeWarned = true;
+        console.error(L("[ras] ふりがなの読みは MS-IME で作ります。MS-IME が無いため、SetPhonetic はふりがなを付けず、GetPhonetic はかなをカタカナにしただけの文字列を返します", "[ras] Readings of furigana come from MS-IME. There is none here: SetPhonetic gives no furigana, and GetPhonetic gives the text with its kana as katakana"));
+    }
+    /** Hiragana as full-width katakana (what GetPhonetic gives). */
+    function katakana(s) {
+        return s.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+    }
+    const phoneticFailed = (what) => {
+        throw new RasError(L(`Phonetics クラスの ${what} メソッドが失敗しました。`, `${what} method of Phonetics class failed`), 1004, "Microsoft Excel");
+    };
+
+    /**
+     * `Phonetic`: how the furigana of the cells are shown (`Range.Phonetic`; `item`: null), or
+     * one of the readings of a cell (`Phonetics.Item`: `{ a, row, col, index }`).
+     */
+    class CellPhonetic {
+        constructor(range, item) {
+            this.$range = range;
+            this.$item = item;
+        }
+        get $typeName() {
+            return "Phonetic";
+        }
+        $cell() {
+            if (this.$item) return this.$item;
+            const a = this.$range.$single();
+            return { a, row: a.$r1, col: a.$c1 };
+        }
+        $read() {
+            const { a, row, col } = this.$cell();
+            return book(() => a.$book.phonetics(a.$i, row, col));
+        }
+        /** Set on its own cell, or on all those of the range. */
+        $set(kind, alignment) {
+            const cells = this.$item ? [this.$item] : phoneticCells(this.$range);
+            this.$range.$sheet.$wb.$changed();
+            for (const { a, row, col } of cells) book(() => a.$book.setPhoneticShown(a.$i, row, col, kind, alignment));
+        }
+        /** `CharacterType`: xlKatakanaHalf 0, xlKatakana 1, xlHiragana 2, xlNoConversion 3. */
+        get CharacterType() {
+            return this.$read().kind;
+        }
+        set CharacterType(v) {
+            const n = rt.cnum(v);
+            if (![0, 1, 2, 3].includes(n)) fail();
+            this.$set(n, null);
+        }
+        /** `Alignment`: xlPhoneticAlignNoControl 0, Left 1, Center 2, Distributed 3. */
+        get Alignment() {
+            return this.$read().alignment;
+        }
+        set Alignment(v) {
+            const n = rt.cnum(v);
+            if (![0, 1, 2, 3].includes(n)) fail();
+            this.$set(null, n);
+        }
+        /** `Text`: the reading (of an item), or the cell's text with its furigana (PHONETIC). */
+        get Text() {
+            const { a, row, col, index } = this.$cell();
+            if (this.$item) {
+                const run = this.$read().runs[index];
+                return run ? run[2] : "";
+            }
+            const v = book(() => a.$book.evaluate(a.$i, `PHONETIC(${a.$at(row, col).Address(false, false)})`));
+            return typeof v === "string" ? v : "";
+        }
+        set Text(v) {
+            if (!this.$item) rt.unsupported(L("Range.Phonetic.Text への代入", "assigning Range.Phonetic.Text"));
+            const { a, row, col, index } = this.$item;
+            const runs = this.$read().runs.map((r) => r.slice());
+            if (!runs[index]) fail();
+            runs[index][2] = rt.cstr(v);
+            this.$range.$sheet.$wb.$changed();
+            book(() => a.$book.setPhonetics(a.$i, row, col, runs));
+        }
+        /** `Start`, `Length`: where an item's reading is in the text (from 1). */
+        get Start() {
+            const run = this.$item && this.$read().runs[this.$item.index];
+            return run ? run[0] : 0;
+        }
+        get Length() {
+            const run = this.$item && this.$read().runs[this.$item.index];
+            return run ? run[1] : 0;
+        }
+        /** `Delete`: an item's reading taken away. */
+        Delete() {
+            if (!this.$item) rt.unsupported(L("Range.Phonetic.Delete", "Range.Phonetic.Delete"));
+            const { a, row, col, index } = this.$item;
+            const runs = this.$read().runs.filter((_, i) => i !== index);
+            this.$range.$sheet.$wb.$changed();
+            book(() => a.$book.setPhonetics(a.$i, row, col, runs));
+            return true;
+        }
+        get Parent() {
+            return this.$range;
+        }
+    }
+
+    /** `Phonetics`: the readings of the cells of a range, one after the other. */
+    class CellPhonetics {
+        constructor(range) {
+            this.$range = range;
+        }
+        get $typeName() {
+            return "Phonetics";
+        }
+        $items() {
+            const out = [];
+            for (const { a, row, col } of phoneticCells(this.$range)) {
+                const p = book(() => a.$book.phonetics(a.$i, row, col));
+                p.runs.forEach((_, index) => out.push(new CellPhonetic(this.$range, { a, row, col, index })));
+            }
+            return out;
+        }
+        get Count() {
+            return this.$items().length;
+        }
+        Item(index) {
+            return this.$items()[rt.cnum(index) - 1] || rt.raise(9);
+        }
+        *[Symbol.iterator]() {
+            yield* this.$items();
+        }
+        /**
+         * `Add(Start, Length, Text)`: a reading for characters of the text of the first cell, as
+         * Excel adds it: refused (1004) for no characters, past the text, an empty reading, one
+         * over another, or a cell without text.
+         */
+        Add(start, length, text) {
+            const a = this.$range.$single();
+            const [row, col] = [a.$r1, a.$c1];
+            const p = book(() => a.$book.phonetics(a.$i, row, col));
+            const [s, n, t] = [rt.cnum(start), rt.cnum(length), rt.cstr(text)];
+            const len = p.text ? rt.cstr(a.$at(row, col).Value2).length : 0;
+            if (!p.text || s < 1 || n < 1 || s + n - 1 > len || t === "") phoneticFailed("Add");
+            if (p.runs.some(([rs, rn]) => s < rs + rn && rs < s + n)) phoneticFailed("Add");
+            const runs = [...p.runs, [s, n, t]].sort((x, y) => x[0] - y[0]);
+            this.$range.$sheet.$wb.$changed();
+            book(() => a.$book.setPhonetics(a.$i, row, col, runs));
+            return true;
+        }
+        /** `Delete`: the readings of the cells taken away. */
+        Delete() {
+            this.$range.$sheet.$wb.$changed();
+            for (const { a, row, col } of phoneticCells(this.$range)) book(() => a.$book.setPhonetics(a.$i, row, col, []));
+            return true;
+        }
+        get Parent() {
+            return this.$range;
+        }
+    }
+
     class CellCharacters {
         constructor(range, start, length) {
             this.$range = range;
@@ -3600,6 +3792,35 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Count() {
             return this.Text.length;
+        }
+        /**
+         * `PhoneticCharacters`: the reading of the characters (of the first cell): one that is of
+         * just these characters, else "". Set: the readings over them replaced by this one (none
+         * for "").
+         */
+        get PhoneticCharacters() {
+            const { cell } = this.$cells()[0];
+            const a = cell.$single();
+            const p = book(() => a.$book.phonetics(a.$i, a.$r1, a.$c1));
+            if (!p.text) return "";
+            const [s, e] = this.$span(rt.cstr(cell.Value2).length);
+            const run = p.runs.find(([rs, rn]) => rs - 1 === s && rs - 1 + rn === e);
+            return run ? run[2] : "";
+        }
+        set PhoneticCharacters(v) {
+            const reading = rt.cstr(v);
+            for (const { cell } of this.$cells()) {
+                const a = cell.$single();
+                const p = book(() => a.$book.phonetics(a.$i, a.$r1, a.$c1));
+                if (!p.text) continue;
+                const [s, e] = this.$span(rt.cstr(cell.Value2).length);
+                if (e <= s) continue;
+                const runs = p.runs.filter(([rs, rn]) => !(rs - 1 < e && s < rs - 1 + rn));
+                if (reading !== "") runs.push([s + 1, e - s, reading]);
+                runs.sort((x, y) => x[0] - y[0]);
+                this.$range.$sheet.$wb.$changed();
+                book(() => a.$book.setPhonetics(a.$i, a.$r1, a.$c1, runs));
+            }
         }
         Insert(text) {
             this.Text = text;
@@ -5387,6 +5608,21 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Columns(i) {
             return activeSheet().Columns(i);
+        }
+        /**
+         * `GetPhonetic(Text)`: the reading of the text in full-width katakana, as Excel gives it
+         * from MS-IME (`Book.imePhonetic`). Without MS-IME, the text with its kana as katakana
+         * (a warning, once). Without a text, "" (the other readings of the last are not kept).
+         */
+        GetPhonetic(text) {
+            const t = opt(text) === undefined ? "" : rt.cstr(text);
+            if (t === "") return "";
+            const reading = typeof Book.imePhonetic === "function" ? Book.imePhonetic(t) : null;
+            if (reading === null || reading === undefined) {
+                noIme();
+                return katakana(t);
+            }
+            return katakana(reading);
         }
         /** Centimetres and inches in points (the unit of the margins of `PageSetup`). */
         CentimetersToPoints(centimeters) {
@@ -8271,6 +8507,7 @@ module.exports = function createExcel(rt, addon, options) {
     const classes = {
         Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, CommentThreaded, ListObjects, ListObject, ListColumn, Validation,
         FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
+        Phonetic: CellPhonetic, Phonetics: CellPhonetics,
         HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak, Outline,
         ChartObjects, ChartObject, Chart, Series,
     };

@@ -527,6 +527,9 @@ pub const METHODS: &[&str] = &[
     "notes",
     "autoFill",
     "runs",
+    "phonetics",
+    "setPhonetics",
+    "setPhoneticShown",
     "setRich",
     "pageBreaks",
     "setPageBreak",
@@ -742,7 +745,7 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "pageBreaks" | "tables" | "validations" | "conditions" | "activeTab" | "window"
         | "rangeBox" | "anchorBox" | "cellAt" | "markerAt" | "names" | "printArea" | "threads"
         | "bookProtection" | "pageSetup" | "headerPicture" | "linkSources" | "linkStatus"
-        | "settleRules" | "entryRefused" => Effect::None,
+        | "settleRules" | "entryRefused" | "phonetics" => Effect::None,
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
         // (Edits of the file made when it is saved.)
@@ -752,7 +755,8 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "markObjects" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
-        | "setIteration" | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
+        | "setIteration" | "calculatedSheets" | "udfResults" | "touchVolatile" | "setPhonetics"
+        | "setPhoneticShown" => Effect::Cells,
         "setFormat" | "setNumberFormat" | "clearFormats" | "clear" | "setRich" => {
             match a.sheet_range(b, 0) {
                 Ok((si, r)) => Effect::Range(si, crate::book::live::around(r)),
@@ -1355,6 +1359,35 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "runs" => {
             let (i, at) = a.sheet_cell(b, 0)?;
             b.runs_at(i, at)
+        }
+        // `Range.Phonetic` / `Phonetics` of a cell (`Book::phonetics_at`).
+        "phonetics" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            b.phonetics_at(i, at)
+        }
+        // The readings of a cell replaced: `[[start (from 1), length, reading]]`.
+        "setPhonetics" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            let runs: Vec<(u32, u32, String)> = a
+                .at(3)
+                .as_array()
+                .map(|rs| {
+                    rs.iter()
+                        .filter_map(|r| {
+                            let start = r.get(0)?.as_u64()?.max(1) as u32 - 1;
+                            let len = r.get(1)?.as_u64()? as u32;
+                            Some((start, start + len, r.get(2)?.as_str()?.to_string()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            b.set_phonetics(i, at, &runs).map(|()| Json::Null)
+        }
+        // `Phonetic.CharacterType` / `Alignment` of a cell (null: as it is).
+        "setPhoneticShown" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            let n = |k: usize| a.at(k).as_u64().map(|v| v as u8);
+            b.set_phonetic_shown(i, at, n(3), n(4)).map(|()| Json::Null)
         }
         "setRich" => {
             let (i, r) = a.sheet_range(b, 0)?;

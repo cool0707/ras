@@ -31,6 +31,7 @@
    "Evaluate",
    "FileDialog",
    "GetOpenFilename",
+   "GetPhonetic",
    "GetSaveAsFilename",
    "Goto",
    "HinstancePtr",
@@ -277,6 +278,8 @@
    "PageBreak",
    "Parent",
    "PasteSpecial",
+   "Phonetic",
+   "Phonetics",
    "Range",
    "RemoveDuplicates",
    "Replace",
@@ -285,6 +288,7 @@
    "RowHeight",
    "Rows",
    "Select",
+   "SetPhonetic",
    "Show",
    "ShowDetail",
    "ShrinkToFit",
@@ -649,7 +653,30 @@
    "Font",
    "Insert",
    "Parent",
+   "PhoneticCharacters",
    "Text"
+  ],
+  "excel": []
+ },
+ "Phonetic": {
+  "members": [
+   "Alignment",
+   "CharacterType",
+   "Delete",
+   "Length",
+   "Parent",
+   "Start",
+   "Text"
+  ],
+  "excel": []
+ },
+ "Phonetics": {
+  "members": [
+   "Add",
+   "Count",
+   "Delete",
+   "Item",
+   "Parent"
   ],
   "excel": []
  },
