@@ -494,6 +494,49 @@ fn characters_given_formats_are_made_in_place_and_undone() {
     page.check();
 }
 
+/// The furigana of a cell as the page has them (`ph`), or null.
+fn furigana_shown(data: &Json, at: &str) -> Json {
+    let at = CellRef::parse(at).unwrap();
+    data["sheets"][0]["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["r"] == at.row && c["c"] == at.col)
+        .and_then(|c| c.get("ph").cloned())
+        .unwrap_or(Json::Null)
+}
+
+#[test]
+fn furigana_are_edited_shown_in_part_and_undone() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    // ふりがなの編集 and ふりがなの表示, as the page makes them.
+    let edit = r#"[{"op":"phonetic","range":"A2","reading":"りんご"},{"op":"phonetic","range":"A2:A3","visible":true}]"#;
+    let (undo, part) = page.edit(edit);
+    assert!(part);
+    assert_eq!(
+        furigana_shown(&page.data, "A2"),
+        json!({ "on": true, "r": [[0, 3, "リンゴ"]], "k": 1, "al": 1 })
+    );
+    assert_eq!(furigana_shown(&page.data, "A3")["on"], json!(true));
+    let out = page.check();
+    // The file is the one the edit of the file gives.
+    let file = apply(&bytes, &Page::ops(edit)).unwrap();
+    assert_eq!(changed(&file, &out), Vec::<String>::new());
+    // Undone: none; made again.
+    let (redo, _) = page.undo(undo);
+    assert!(furigana_shown(&page.data, "A2").is_null());
+    assert_eq!(normal(&page.data), first);
+    page.check();
+    page.undo(redo);
+    assert_eq!(
+        furigana_shown(&page.data, "A2")["r"],
+        json!([[0, 3, "リンゴ"]])
+    );
+    page.check();
+}
+
 #[test]
 fn an_edit_refused_leaves_the_workbook_as_it_was() {
     let bytes = plain();

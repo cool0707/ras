@@ -738,6 +738,109 @@
     }
     const linksIn = () => selectedLinks().of.length > 0;
 
+    // ---- ホーム > ふりがなの表示/非表示 (ROADMAP 81): ふりがなの表示, ふりがなの編集 and
+    // ふりがなの設定, as Excel's, on the cells selected (the editing of one cell, the active one).
+    // The kinds and alignments are named as the edit names them, in the order of Excel's numbers.
+    const PHONETIC_KINDS = ["halfwidthKatakana", "katakana", "hiragana", "noConversion"];
+    const PHONETIC_ALIGNS = ["noControl", "left", "center", "distributed"];
+    // ふりがなの表示: shown on the cells selected when the active cell does not show them, else
+    // hidden; the rows Excel fits (not given a height) fit to them.
+    function togglePhonetic(on) {
+        if (!editable || busy || !sel || !view) return;
+        if (entry) commit(null);
+        const sheet = view.sheet.name;
+        if (on === undefined) on = !phoneticShown(cellOf(sel.ar, sel.ac));
+        const list = allAreas();
+        const ops = list.map((a) => ({ op: "phonetic", sheet, range: areaText(a), visible: on }));
+        const rows = refit(view.sheet, list, null, on);
+        if (rows.length) ops.push({ op: "fit", sheet, rows });
+        postEdit(ops);
+    }
+    // ふりがなの編集 (Alt+Shift+↑): the readings of the active cell's text, one for each part of it
+    // that has one, or one for the whole text. (Without the IME of Windows the page cannot read the
+    // text for them, as Excel does for a cell without any: they are typed.)
+    function askPhoneticEdit() {
+        if (!editable || busy || !sel || !view) return;
+        if (entry) commit(null);
+        const sheet = view.sheet.name;
+        const [r, c] = [sel.ar, sel.ac];
+        const cell = cellOf(r, c);
+        const at = address(r, c);
+        if (!cell || cell.k !== "string" || cell.f) {
+            showError(T("ふりがなを編集できるのは、文字列が入力されたセルだけです。", "Only a cell with text typed into it has furigana to edit."));
+            return;
+        }
+        const text = cell.t;
+        const now = (cell.ph && cell.ph.r) || [];
+        const form = openDialog(T("ふりがなの編集", "Edit Phonetic Field"), "phoneticdlg");
+        form.appendChild(el("p", "phtext", text));
+        const inputs = [];
+        for (const [s, e, reading] of now) {
+            const input = field(form, T(`「${text.slice(s, e)}」:`, `"${text.slice(s, e)}":`));
+            input.value = reading;
+            inputs.push([s, e, input]);
+        }
+        const whole = field(form, now.length ? T("文字列全体を 1 つのふりがなにする:", "One reading for the whole text:") : T("ふりがな:", "Reading:"));
+        whole.placeholder = now.length ? T("（空のときは上のふりがな）", "(empty: the readings above)") : "";
+        const shown = check(form, T("ふりがなを表示する", "Show the furigana"), true);
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+            const op = { op: "phonetic", sheet, range: at };
+            if (whole.value.trim() || !now.length) op.reading = whole.value.trim();
+            else op.readings = inputs.filter(([, , i]) => i.value.trim()).map(([s, e, i]) => ({ start: s + 1, length: e - s, text: i.value.trim() }));
+            const ops = [op];
+            if (shown.checked !== phoneticShown(cell)) {
+                ops.push({ op: "phonetic", sheet, range: at, visible: shown.checked });
+                const rows = refit(view.sheet, [{ r1: r, c1: c, r2: r, c2: c }], null, shown.checked);
+                if (rows.length) ops.push({ op: "fit", sheet, rows });
+            }
+            postEdit(ops);
+        });
+        (inputs.length ? inputs[0][2] : whole).focus();
+    }
+    // ふりがなの設定: the characters of the furigana of the cells selected (ひらがな, 全角カタカナ,
+    // 半角カタカナ) and how they are aligned over their text.
+    function askPhoneticSettings() {
+        if (!editable || busy || !sel || !view) return;
+        if (entry) commit(null);
+        const sheet = view.sheet.name;
+        const cell = cellOf(sel.ar, sel.ac);
+        const ph = (cell && cell.ph) || { k: 1, al: 1 };
+        const form = openDialog(T("ふりがなの設定", "Phonetic Properties"), "phoneticdlg");
+        const radios = (title, name, options, value) => {
+            const box = form.appendChild(el("fieldset"));
+            box.appendChild(el("legend", null, title));
+            const out = [];
+            for (const [n, label] of options) {
+                const line = box.appendChild(el("label"));
+                const radio = line.appendChild(el("input"));
+                radio.type = "radio";
+                radio.name = name;
+                radio.value = String(n);
+                radio.checked = n === value;
+                line.appendChild(document.createTextNode(label));
+                out.push(radio);
+            }
+            return out;
+        };
+        const kinds = radios(T("種類", "Type"), "kind", [[2, T("ひらがな", "Hiragana")], [1, T("全角カタカナ", "Full-width Katakana")], [0, T("半角カタカナ", "Half-width Katakana")]], ph.k);
+        const aligns = radios(T("配置", "Alignment"), "align", [[0, T("標準", "No Control")], [1, T("左寄せ", "Left")], [2, T("中央揃え", "Center")], [3, T("均等割り付け", "Distributed")]], ph.al);
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+            const kind = kinds.find((r) => r.checked);
+            const align = aligns.find((r) => r.checked);
+            const set = {};
+            if (kind) set.kind = PHONETIC_KINDS[+kind.value];
+            if (align) set.alignment = PHONETIC_ALIGNS[+align.value];
+            if (!set.kind && !set.alignment) return;
+            postEdit(allAreas().map((a) => ({ op: "phonetic", sheet, range: areaText(a), ...set })));
+        });
+    }
+
     // ---- コメント（スレッド形式）, as Excel 365 shows them: the card of the active cell's thread
     // beside the cell while it is selected (not over the sheet: the cells are worked on with it
     // shown), and 校閲 > コメントの表示, the pane of all the comments of the sheet (where they are

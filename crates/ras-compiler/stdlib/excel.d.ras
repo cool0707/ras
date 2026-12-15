@@ -2499,8 +2499,14 @@ declare namespace Excel {
          */
         Delete(): void;
 
-        // その他のメンバー
+        /**
+         * セルのふりがなを表示するかどうか（ふりがなの表示）。
+         * @en Whether the furigana of the cells are shown (Show Phonetic Field).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetic.visible
+         */
         Visible: boolean;
+
+        // その他のメンバー
         readonly Font: Font;
         readonly Application: Application;
         readonly Parent: object;
@@ -2547,10 +2553,16 @@ declare namespace Excel {
          */
         Delete(): void;
 
+        /**
+         * セルのふりがなを表示するかどうか（ふりがなの表示）。
+         * @en Whether the furigana of the cells are shown (Show Phonetic Field).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.visible
+         */
+        Visible: boolean;
+
         // その他のメンバー
         CharacterType: int;
         Alignment: int;
-        Visible: boolean;
         readonly Start: int;
         readonly Length: int;
         Text: string;

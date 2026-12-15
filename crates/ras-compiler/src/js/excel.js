@@ -3634,6 +3634,21 @@ module.exports = function createExcel(rt, addon, options) {
             if (![0, 1, 2, 3].includes(n)) fail();
             this.$set(null, n);
         }
+        /**
+         * `Visible`: whether the furigana of the cell (the first of the range) are shown
+         * (ふりがなの表示). Set: of all the cells of the range (of an item, its cell).
+         */
+        get Visible() {
+            return !!this.$read().visible;
+        }
+        set Visible(v) {
+            const on = rt.cbool(v);
+            this.$range.$sheet.$wb.$changed();
+            if (this.$item) {
+                const { a, row, col } = this.$item;
+                book(() => a.$book.setPhoneticVisible(a.$i, row, col, row, col, on));
+            } else for (const a of this.$range.$list()) book(() => a.$book.setPhoneticVisible(a.$i, ...a.$bounds(), on));
+        }
         /** `Text`: the reading (of an item), or the cell's text with its furigana (PHONETIC). */
         get Text() {
             const { a, row, col, index } = this.$cell();
@@ -3694,6 +3709,13 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Count() {
             return this.$items().length;
+        }
+        /** `Visible`: whether the furigana of the range's cells are shown (its first cell's). */
+        get Visible() {
+            return new CellPhonetic(this.$range).Visible;
+        }
+        set Visible(v) {
+            new CellPhonetic(this.$range).Visible = v;
         }
         Item(index) {
             return this.$items()[rt.cnum(index) - 1] || rt.raise(9);

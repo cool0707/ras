@@ -666,7 +666,8 @@
    "Length",
    "Parent",
    "Start",
-   "Text"
+   "Text",
+   "Visible"
   ],
   "excel": []
  },
@@ -676,7 +677,8 @@
    "Count",
    "Delete",
    "Item",
-   "Parent"
+   "Parent",
+   "Visible"
   ],
   "excel": []
  },

@@ -970,6 +970,21 @@
         };
         colorButton("fill", "fill", T("塗りつぶしの色", "Fill Color"), T("塗りつぶしなし", "No fill"));
         colorButton("color", "fontColor", T("フォントの色", "Font Color"), T("自動", "Automatic"));
+        // ふりがなの表示/非表示, its menu ふりがなの表示・ふりがなの編集・ふりがなの設定 (ROADMAP 81).
+        button("phonetic", {
+            text: "亜",
+            title: T("ふりがなの表示/非表示", "Show/Hide Phonetic Field"),
+            moreTitle: T("ふりがな", "Phonetic Guide"),
+            split: true,
+            edits: true,
+            act: () => togglePhonetic(),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "phonetics");
+                item(pop, T("ふりがなの表示", "Show Phonetic Field"), () => togglePhonetic()).classList.toggle("on", !!sel && phoneticShown(cellOf(sel.ar, sel.ac)));
+                item(pop, T("ふりがなの編集", "Edit Phonetic Field"), askPhoneticEdit, "Alt+Shift+↑");
+                item(pop, T("ふりがなの設定", "Phonetic Settings…"), askPhoneticSettings);
+            },
+        });
 
         group(home, T("配置", "Alignment"));
         const alignRows = into.appendChild(el("div", "rstack wide"));
@@ -1848,6 +1863,7 @@
         const code = (sel ? numberCodeAt(sel.ar, sel.ac)[0] : cell.n) || "General";
         tools.numberFormat.value = NUMBER_FORMATS.some(([c]) => c === code) ? code : "";
         tools.merge.classList.toggle("on", !!sel && single(sel) && mergedIn(sel));
+        tools.phonetic.classList.toggle("on", !!sel && phoneticShown(cellOf(sel.ar, sel.ac)));
         tools.filter.classList.toggle("on", !!view.sheet.filter);
         tools.filterClear.disabled = !editable || !(view.sheet.advancedFilter || (view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length));
         tools.freeze.classList.toggle("on", !!(view.fr || view.fc));

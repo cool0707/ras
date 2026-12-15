@@ -30,6 +30,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 置換 | ✓ Ctrl+H | ✗ | ✓ `Range.replace`（書式の置換は ✗） |
 | 重複の削除 | ✓ | ✓ `removeDuplicates` | ✓ `removeDuplicates` |
 | 区切り位置 | ✓ データ → 区切り位置（区切り文字・固定長、引用符、G/標準・文字列、表示先、プレビュー） | ✓ `textToColumns` | ✓ `Range.textToColumns`（`fieldInfo` の列ごとの形式・日付の並び・削除を含む） |
+| ふりがなの表示・編集・設定 | ✓ ホーム → ふりがなの表示/非表示（亜）とそのメニューのふりがなの編集（Alt+Shift+↑）・ふりがなの設定（種類・配置）。読みは入力する | ✓ `phonetic` | ✓ `Range.Phonetic`（`visible`・`characterType`・`alignment`）・`Phonetics`（`add`・`delete`）・`setPhonetic`（読みを MS-IME から作る。Windows だけ）。フォントは ✗ |
 
 ### 書式
 
@@ -142,6 +143,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加・削除・変更した図形・コントロールとグラフは、保存のときに `ras book edit` の同じ編集（`shape`・`picture`・`control`・`activeX`・`object`・`chart`）をファイルに行う（グループの中の図形の変更と、ActiveX コントロールのキャプション・値も）。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
 2. **CLI に無いもの（シートプレビューにはある）:** 置換。
+   **互換レイヤーにだけあるもの:** ふりがなの読みを MS-IME から作る（`setPhonetic`。Excel の「ふりがなの編集」は読みの無いセルでこれを行う）。シートプレビューと `ras book edit` では読みを入力する。
 3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）、グラフの書式（色・軸の設定など）。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分けは `ras book edit --help`・`ras sheet --help` と [ブックを編集する](site/guide/book-edit.md#どれを使うか) に書き、プロジェクトのブックに `--op sheet` を使うと警告を出す。
 5. **どこにも無いもの:** 小計。入れるときは `Op` に足し、3 つの入口に同時に出す。

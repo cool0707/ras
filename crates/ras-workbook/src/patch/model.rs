@@ -339,6 +339,25 @@ fn edit_one(
                 });
                 book.link_range(si, *range, link, *exact)?;
             }
+            Op::Phonetic {
+                sheet,
+                range,
+                visible,
+                readings,
+                kind,
+                alignment,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                if kind.is_some() || alignment.is_some() {
+                    book.set_phonetic_shown_in(si, *range, *kind, *alignment)?;
+                }
+                if let Some(readings) = readings {
+                    book.edit_readings(si, range.start, readings)?;
+                }
+                if let Some(on) = visible {
+                    book.set_phonetic_visible(si, *range, *on)?;
+                }
+            }
             Op::Note {
                 sheet,
                 at,

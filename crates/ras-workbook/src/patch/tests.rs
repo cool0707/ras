@@ -7438,3 +7438,121 @@ fn the_modules_of_a_macro_workbook_follow_its_sheets() {
         ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook"]
     );
 }
+
+/// The cell `at` of the first sheet as the page draws it.
+fn view_cell(bytes: &[u8], r: u32, c: u32) -> Json {
+    view(bytes)["sheets"][0]["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["r"] == r && x["c"] == c)
+        .cloned()
+        .unwrap_or(Json::Null)
+}
+
+#[test]
+fn furigana_shown_edited_and_set() {
+    // ふりがなの編集: readings of parts of the text, kept in the characters the cell shows them
+    // in (full-width katakana unless set), and the cell's settings written as its own.
+    let typed = edit(r#"{"op":"set","range":"F20","text":"東京都に行く"}"#);
+    let out = apply(
+        &typed,
+        &ops(r#"{"op":"phonetic","range":"F20","readings":[{"start":1,"length":3,"text":"とうきょうと"},{"start":5,"length":1,"text":"い"}]}"#),
+    )
+    .unwrap();
+    let strings = part_text(&out, "xl/sharedStrings.xml");
+    assert!(
+        strings.contains(
+            "<rPh sb=\"0\" eb=\"3\"><t>トウキョウト</t></rPh><rPh sb=\"4\" eb=\"5\"><t>イ</t></rPh>"
+        ),
+        "{strings}"
+    );
+    assert!(!part_text(&out, SHEET1).contains("ph=\"1\""));
+    // Not shown: the page has the readings, to edit them.
+    assert_eq!(
+        view_cell(&out, 19, 5)["ph"],
+        json!({ "on": false, "r": [[0, 3, "トウキョウト"], [4, 5, "イ"]], "k": 1, "al": 1 })
+    );
+    // ふりがなの表示: the cells of the range take `ph` (the empty ones too, within the cells
+    // used), and the page shows the furigana.
+    let shown = apply(
+        &out,
+        &ops(r#"{"op":"phonetic","range":"F20:G20","visible":true}"#),
+    )
+    .unwrap();
+    let doc = part_text(&shown, SHEET1);
+    assert!(
+        doc.contains("r=\"F20\"") && doc.contains("ph=\"1\""),
+        "{doc}"
+    );
+    assert_eq!(view_cell(&shown, 19, 5)["ph"]["on"], json!(true));
+    // ふりがなの設定: hiragana, centred.
+    let set = apply(
+        &shown,
+        &ops(r#"{"op":"phonetic","range":"F20","kind":"hiragana","alignment":"center"}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        view_cell(&set, 19, 5)["ph"],
+        json!({ "on": true, "r": [[0, 3, "とうきょうと"], [4, 5, "い"]], "k": 2, "al": 2 })
+    );
+    // One reading for the whole text; none (an empty one) takes them away.
+    let whole = apply(
+        &set,
+        &ops(r#"{"op":"phonetic","range":"F20","reading":"とうきょうとにいく"}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        view_cell(&whole, 19, 5)["ph"]["r"],
+        json!([[0, 6, "とうきょうとにいく"]])
+    );
+    let none = apply(
+        &whole,
+        &ops(r#"{"op":"phonetic","range":"F20","reading":""}"#),
+    )
+    .unwrap();
+    assert_eq!(view_cell(&none, 19, 5)["ph"]["r"], json!([]));
+    // Hidden again: no `ph`, and without readings the page has nothing of them.
+    let hidden = apply(
+        &none,
+        &ops(r#"{"op":"phonetic","range":"F:F","visible":false}"#),
+    )
+    .unwrap();
+    assert!(!part_text(&hidden, SHEET1).contains("ph=\"1\""));
+    assert_eq!(view_cell(&hidden, 19, 5)["ph"], Json::Null);
+}
+
+#[test]
+fn furigana_edits_refused() {
+    let typed = edit(r#"{"op":"set","range":"F20","text":"東京"}"#);
+    let refuse = |json: &str| apply(&typed, &ops(json)).unwrap_err();
+    // Of one cell only, within its text, of a cell with text.
+    assert!(
+        parse_ops(
+            &serde_json::from_str(r#"{"op":"phonetic","range":"F20:F21","reading":"a"}"#).unwrap(),
+            Some("Data")
+        )
+        .is_err()
+    );
+    assert!(
+        parse_ops(
+            &serde_json::from_str(r#"{"op":"phonetic","range":"F20"}"#).unwrap(),
+            Some("Data")
+        )
+        .is_err()
+    );
+    assert!(
+        parse_ops(
+            &serde_json::from_str(r#"{"op":"phonetic","range":"F20","kind":"romaji"}"#).unwrap(),
+            Some("Data")
+        )
+        .is_err()
+    );
+    assert!(
+        refuse(
+            r#"{"op":"phonetic","range":"F20","readings":[{"start":2,"length":2,"text":"きょう"}]}"#
+        )
+        .contains("2")
+    );
+    assert!(!refuse(r#"{"op":"phonetic","range":"F21","reading":"とうきょう"}"#).is_empty());
+}

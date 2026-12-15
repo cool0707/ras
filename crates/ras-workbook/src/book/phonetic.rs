@@ -3,7 +3,7 @@
 //! readings are kept in the characters the cell shows them in (its `CharacterType`), and the
 //! formulas that read the cell (`PHONETIC`) are calculated again.
 
-use gridcraft_core::CellRef;
+use gridcraft_core::{CellRef, RangeRef};
 use serde_json::{Value as Json, json};
 use umya_spreadsheet::{PhoneticAlignment, PhoneticProperties, PhoneticType};
 
@@ -11,7 +11,7 @@ use super::{Book, Result, coord};
 
 /// `XlPhoneticCharacterType` of a kind: xlKatakanaHalf 0, xlKatakana 1, xlHiragana 2,
 /// xlNoConversion 3.
-fn type_number(t: PhoneticType) -> u8 {
+pub(super) fn type_number(t: PhoneticType) -> u8 {
     match t {
         PhoneticType::HalfwidthKatakana => 0,
         PhoneticType::FullwidthKatakana => 1,
@@ -31,7 +31,7 @@ fn type_of(n: u8) -> Option<PhoneticType> {
 }
 
 /// `XlPhoneticAlignment`: xlPhoneticAlignNoControl 0, Left 1, Center 2, Distributed 3.
-fn alignment_number(a: PhoneticAlignment) -> u8 {
+pub(super) fn alignment_number(a: PhoneticAlignment) -> u8 {
     match a {
         PhoneticAlignment::NoControl => 0,
         PhoneticAlignment::Left => 1,
@@ -74,8 +74,8 @@ impl Book {
     }
 
     /// The furigana of the cell `at`, as `Range.Phonetic` and `Phonetics` read them:
-    /// `{ text, runs: [[start (from 1), length, reading]], kind, alignment }` (in UTF-16 code
-    /// units; `kind` and `alignment` Excel's numbers). `text` false: the cell holds no text (a
+    /// `{ text, runs: [[start (from 1), length, reading]], visible, kind, alignment }` (in UTF-16
+    /// code units; `kind` and `alignment` Excel's numbers; `visible` whether they are shown). `text` false: the cell holds no text (a
     /// number, a formula, nothing), whose kind is the sheet's.
     pub fn phonetics_at(&self, si: usize, at: CellRef) -> Result<Json> {
         self.check_sheet(si)?;
@@ -89,6 +89,7 @@ impl Book {
             return Ok(json!({
                 "text": false,
                 "runs": [],
+                "visible": self.phonetic_visible(si, at),
                 "kind": type_number(sheet.phonetic_type()),
                 "alignment": alignment_number(sheet.alignment()),
             }));
@@ -106,6 +107,7 @@ impl Book {
         Ok(json!({
             "text": true,
             "runs": runs,
+            "visible": self.phonetic_visible(si, at),
             "kind": type_number(shown.phonetic_type()),
             "alignment": alignment_number(shown.alignment()),
         }))
@@ -180,6 +182,115 @@ impl Book {
             v.set_phonetic_properties(Some(&shown));
         }
         self.touch(si, at);
+        Ok(())
+    }
+}
+
+impl Book {
+    /// The cells of `r` an edit of how furigana are shown writes to: every cell of a range, and
+    /// of whole rows or columns those within the cells used.
+    fn phonetic_cells(&mut self, si: usize, r: RangeRef) -> Vec<CellRef> {
+        let r = if r.is_full_cols() || r.is_full_rows() {
+            match self.used_range(si).and_then(|u| u.intersection(&r)) {
+                Some(u) => u,
+                None => return Vec::new(),
+            }
+        } else {
+            r
+        };
+        r.iter().collect()
+    }
+
+    /// Excel's "ふりがなの表示" (`Range.Phonetic.Visible`): whether the furigana of the cells
+    /// of `r` are shown (the cell's `ph`). Shown: every cell of the range takes it (of whole rows
+    /// or columns, those within the cells used), so that text typed into it later shows its
+    /// furigana; not shown: the cells that are.
+    pub fn set_phonetic_visible(&mut self, si: usize, r: RangeRef, on: bool) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let cells = if on {
+            if r.count() > 1_000_000 && !(r.is_full_cols() || r.is_full_rows()) {
+                return Err(ras_i18n::tr!(
+                    "ふりがなを表示する範囲が大きすぎます",
+                    "The range to show the furigana of is too large"
+                )
+                .into());
+            }
+            self.phonetic_cells(si, r)
+        } else {
+            self.file_cells_in(si, r)
+        };
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            for at in cells {
+                if on {
+                    if !ws.cell(coord(at)).is_some_and(|c| c.show_phonetic()) {
+                        ws.cell_mut(coord(at)).set_show_phonetic(true);
+                    }
+                } else if let Some(c) = ws.existing_cell_mut(coord(at)) {
+                    c.set_show_phonetic(false);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Excel's "ふりがなの編集" of the cell `at`: its text given these readings (`(start, end,
+    /// reading)` in UTF-16 code units from 0, an end of `u32::MAX` the end of the text; none: no
+    /// furigana). A cell without text (a number, a formula, nothing) is refused, as Excel has
+    /// none to edit.
+    pub fn edit_readings(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        readings: &[(u32, u32, String)],
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let Some((text, _)) = self.phonetic_cell(si, at) else {
+            return Err(ras_i18n::tr!(
+                "ふりがなを付けられるのは文字列の定数のセルだけです",
+                "Only a cell holding a text constant takes furigana"
+            )
+            .into());
+        };
+        let len = text.encode_utf16().count() as u32;
+        let mut runs = Vec::with_capacity(readings.len());
+        for (s, e, r) in readings {
+            let e = if *e == u32::MAX { len } else { *e };
+            if *s >= e || e > len {
+                return Err(ras_i18n::trf!(
+                    "ふりがなの位置がセルの文字列（{len} 文字）の外です",
+                    "The furigana are placed outside the text of the cell ({len} characters)"
+                ));
+            }
+            runs.push((*s, e, r.clone()));
+        }
+        self.set_phonetics(si, at, &runs)
+    }
+
+    /// Whether the furigana of the cell `at` are shown (its `ph`).
+    pub fn phonetic_visible(&self, si: usize, at: CellRef) -> bool {
+        self.file
+            .sheet(si)
+            .ok()
+            .and_then(|ws| ws.cell(coord(at)))
+            .is_some_and(|c| c.show_phonetic())
+    }
+
+    /// Excel's "ふりがなの設定" of the cells of `r`: the characters of their furigana and how
+    /// they are aligned (Excel's numbers; None: as they are), for each cell with text.
+    pub fn set_phonetic_shown_in(
+        &mut self,
+        si: usize,
+        r: RangeRef,
+        kind: Option<u8>,
+        alignment: Option<u8>,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        for at in self.file_cells_in(si, r) {
+            self.set_phonetic_shown(si, at, kind, alignment)?;
+        }
         Ok(())
     }
 }

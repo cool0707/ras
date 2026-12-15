@@ -1684,7 +1684,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues, xlAscending, "a,b");
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
     ws.range("A1").characters(1, 2).font.bold = true;
-    ws.range("A1").phonetic.visible = true;
+    ws.range("A1").phonetic.font.bold = true;
     ws.sort.sortFields.item(1).dataOption = xlSortNormal;
     ws.listObjects.item(1).listRows.add();
     activeWindow.zoom = 80;
@@ -3894,7 +3894,7 @@ export function go() {
 /// Furigana in the stand-in as Excel 2021 gives them (ROADMAP 81): `Phonetics.Add` / `Item` /
 /// `Delete`, `Phonetic.CharacterType` / `Text`, `Characters.PhoneticCharacters`, and
 /// `SetPhonetic` / `GetPhonetic`, which take the readings from MS-IME where there is one (else
-/// none, with a warning).
+/// none, with a warning); `Phonetic.Visible` / `Phonetics.Visible`.
 #[test]
 fn the_stand_in_gives_furigana_as_excel_does() {
     if !has_node() {
@@ -3931,6 +3931,12 @@ export function go() {
     c.setPhonetic();
     debug.print(`set: ${runs(c)}`);
     debug.print(`get: ${Application.getPhonetic("東京ひらがな")}`);
+    // ふりがなの表示: of the cells of a range, the empty ones too.
+    debug.print(`visible: ${c.phonetic.visible}`);
+    Sheet1.range("H1:H2").phonetic.visible = true;
+    debug.print(`visible: ${c.phonetic.visible} ${Sheet1.range("H2").phonetics.visible}`);
+    c.phonetics.visible = false;
+    debug.print(`visible: ${c.phonetic.visible} ${Sheet1.range("H2").phonetic.visible}`);
 }
 "#,
     )
@@ -3951,12 +3957,21 @@ export function go() {
         "{out}"
     );
     assert_eq!(printed[6], "after a value: 0 2", "the kind stays: {out}");
+    assert_eq!(
+        printed[9..],
+        [
+            "visible: false",
+            "visible: true true",
+            "visible: false true"
+        ],
+        "{out}"
+    );
     if err.contains("MS-IME") {
-        assert_eq!(printed[7..], ["set: ", "get: 東京ヒラガナ"], "{out}");
+        assert_eq!(printed[7..9], ["set: ", "get: 東京ヒラガナ"], "{out}");
     } else {
         // (Excel 2021 gives these, from MS-IME.)
         assert_eq!(
-            printed[7..],
+            printed[7..9],
             ["set: 1+3:とうきょうと 5+1:い", "get: トウキョウヒラガナ"],
             "{out}"
         );

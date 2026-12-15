@@ -120,6 +120,11 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .dlg.ttcdlg fieldset[hidden], .dlg.ttcdlg .ttcwidths[hidden] { display: none; }
 .dlg.ttcdlg fieldset legend { padding: 0 4px; color: var(--muted-fg); }
 .dlg.ttcdlg fieldset label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.dlg.phoneticdlg { min-width: 300px; }
+.dlg.phoneticdlg .phtext { margin: 4px 0 8px; font-size: 14px; word-break: break-all; }
+.dlg.phoneticdlg fieldset { margin: 6px 0; padding: 4px 8px 6px; border: 1px solid var(--line); border-radius: 4px; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.dlg.phoneticdlg fieldset legend { padding: 0 4px; color: var(--muted-fg); }
+.dlg.phoneticdlg fieldset label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 .dlg.ttcdlg .ttcother { width: 2.2em; text-align: center; }
 .dlg.ttcdlg .ttcpreview { max-height: 180px; overflow: auto; border: 1px solid var(--line); background: var(--surface); }
 .dlg.ttcdlg .ttcpreview table { border-collapse: collapse; font: 12px/1.5 Consolas, "MS Gothic", monospace; }
@@ -259,6 +264,9 @@ td .cficon.top { bottom: auto; top: 1px; }
 td .cfaxis { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #000; z-index: -1; pointer-events: none; }
 /* Text that runs over the empty cells to its right: their gridlines are under it. */
 td.ov { overflow: visible; }
+/* Furigana shown over the text (ふりがなの表示): 6 points to the 11 of the text, as Excel's furigana font. */
+td ruby { ruby-position: over; }
+td ruby rt { font-size: 55%; line-height: 1; text-decoration: none; }
 td.ov .ovt { overflow: hidden; white-space: nowrap; pointer-events: none; }
 /* (In the frozen rows, over the frozen cells next to it, which are drawn over one another.) */
 td.frz.ov { z-index: 3; }

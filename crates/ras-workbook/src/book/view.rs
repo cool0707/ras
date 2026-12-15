@@ -1152,6 +1152,33 @@ impl Book {
                             cell["rt"] = super::rich::runs_json(&runs);
                         }
                     }
+                    // Furigana (ROADMAP 81): `on` whether they are shown (ふりがなの表示), the
+                    // readings over the characters of the text (`[start, end, reading]` in UTF-16
+                    // code units), their kind and how they are aligned (`XlPhoneticCharacterType`
+                    // and `XlPhoneticAlignment`'s numbers). Text cells shown so or with readings.
+                    if c.formula.is_none()
+                        && let Some(x) = ws.cell((col + 1, row + 1))
+                        && matches!(
+                            x.raw_value(),
+                            umya_spreadsheet::CellRawValue::String(_)
+                                | umya_spreadsheet::CellRawValue::RichText(_)
+                        )
+                    {
+                        let v = x.cell_value();
+                        let runs = v.phonetic_runs();
+                        if x.show_phonetic() || !runs.is_empty() {
+                            let shown = v.phonetic_shown(ws.phonetic_properties());
+                            cell["ph"] = json!({
+                                "on": x.show_phonetic(),
+                                "r": runs
+                                    .into_iter()
+                                    .map(|(s, e, r)| json!([s, e, r]))
+                                    .collect::<Vec<_>>(),
+                                "k": super::phonetic::type_number(shown.phonetic_type()),
+                                "al": super::phonetic::alignment_number(shown.alignment()),
+                            });
+                        }
+                    }
                 }
                 out_cells.push(cell);
             }

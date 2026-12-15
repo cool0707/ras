@@ -530,6 +530,7 @@ pub const METHODS: &[&str] = &[
     "phonetics",
     "setPhonetics",
     "setPhoneticShown",
+    "setPhoneticVisible",
     "setRich",
     "pageBreaks",
     "setPageBreak",
@@ -756,7 +757,7 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "setIteration" | "calculatedSheets" | "udfResults" | "touchVolatile" | "setPhonetics"
-        | "setPhoneticShown" => Effect::Cells,
+        | "setPhoneticShown" | "setPhoneticVisible" => Effect::Cells,
         "setFormat" | "setNumberFormat" | "clearFormats" | "clear" | "setRich" => {
             match a.sheet_range(b, 0) {
                 Ok((si, r)) => Effect::Range(si, crate::book::live::around(r)),
@@ -1388,6 +1389,12 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let (i, at) = a.sheet_cell(b, 0)?;
             let n = |k: usize| a.at(k).as_u64().map(|v| v as u8);
             b.set_phonetic_shown(i, at, n(3), n(4)).map(|()| Json::Null)
+        }
+        // `Phonetic.Visible` / `Phonetics.Visible` of a range (ふりがなの表示).
+        "setPhoneticVisible" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.set_phonetic_visible(i, r, a.at(5).as_bool().unwrap_or(false))
+                .map(|()| Json::Null)
         }
         "setRich" => {
             let (i, r) = a.sheet_range(b, 0)?;
