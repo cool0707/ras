@@ -3951,6 +3951,8 @@ export function go() {
     f.colorIndex = 5;
     debug.print(`font: ${f.color} ${f.colorIndex}`);
     f.colorIndex = xlColorIndexAutomatic;
+    c.phonetics.font.underline = xlUnderlineStyleDouble;
+    debug.print(`underline: ${f.underline}`);
     c.phonetics.font.underline = xlUnderlineStyleNone;
     debug.print(`font: ${f.color} ${f.colorIndex} ${f.underline}`);
     try { f.size = 500; debug.print("size ok"); } catch (e) { debug.print(`size ${e.code}`); }
@@ -3984,6 +3986,7 @@ export function go() {
             "font: メイリオ 9 true false 2 255 3 1",
             "font of B2: 游ゴシック false",
             "font: 16711680 5",
+            "underline: -4119",
             "font: 0 -4105 -4142",
             "size 1004",
         ],

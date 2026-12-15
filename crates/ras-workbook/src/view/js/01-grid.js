@@ -437,7 +437,7 @@
     function phoneticCss(f) {
         if (!f) return "font-size:55%;";
         let css = `font-family:${fontFamily(f.name)};font-size:${f.size}pt;font-weight:${f.b ? "bold" : "normal"};font-style:${f.i ? "italic" : "normal"};`;
-        if (f.u) css += "text-decoration:underline;";
+        if (f.u && f.u !== "none") css += `text-decoration:underline${/double/i.test(f.u) ? " double" : ""};`;
         if (f.color) css += `color:${f.color};`;
         return css;
     }

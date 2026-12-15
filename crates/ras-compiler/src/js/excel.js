@@ -3618,7 +3618,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /**
          * `Font`: the font of the furigana (ふりがなの設定's フォント; of the first cell, set on
-         * all): `Name`, `Size`, `Bold`, `Italic`, `Underline` (single or none), `Color` and
+         * all): `Name`, `Size`, `Bold`, `Italic`, `Underline` (every kind), `Color` and
          * `ColorIndex` (xlColorIndexAutomatic: 自動) are the workbook's; every other setting is
          * accepted, and gives back what was set while the program runs.
          */
@@ -3643,9 +3643,10 @@ module.exports = function createExcel(rt, addon, options) {
                 italic: [() => font().i === true, (v) => set({ italic: rt.cbool(v) })],
                 underline: [() => UNDERLINES[font().u] ?? XL.none, (v) => {
                     const n = typeof v === "boolean" ? (v ? UNDERLINES.single : XL.none) : rt.cnum(v);
-                    if (n === XL.none || n === 0) set({ underline: false });
-                    else if (n === UNDERLINES.single || n === -1) set({ underline: true });
-                    else rt.unsupported(L("ふりがなのフォントの一重下線以外の下線", "underlines of the font of furigana other than single"));
+                    // (True, -1, as in Excel: single.)
+                    const kind = n === XL.none || n === 0 ? "none" : n === -1 ? "single" : keyOf(UNDERLINES, n);
+                    if (kind === undefined) fail();
+                    set({ underline: kind });
                 }],
                 color: [() => (font().color ? cssToColor(font().color) : 0), (v) => set({ color: colorToCss(v) })],
                 colorindex: [() => font().colorIndex ?? XL.automatic, (v) => {

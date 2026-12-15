@@ -842,12 +842,22 @@ fn phonetic_of(o: &Json, sheet: String) -> Result<Op> {
 }
 
 /// The font of furigana of a `phonetic` edit: `{ "name", "size" (points), "bold", "italic",
-/// "underline", "color": "#RRGGBB" | null (自動) }`, each to change.
+/// "underline": true | false | "none" | "single" | "double" | "singleAccounting" |
+/// "doubleAccounting", "color": "#RRGGBB" | null (自動) }`, each to change.
+/// The underlines of the font of furigana (Excel's kinds).
+const PHONETIC_UNDERLINES: [&str; 5] = [
+    "none",
+    "single",
+    "double",
+    "singleAccounting",
+    "doubleAccounting",
+];
+
 pub(crate) fn phonetic_font_of(f: &Json) -> Result<crate::book::PhoneticFont> {
     let wrong = || {
         ras_i18n::tr!(
-            "`font` は {\"name\": \"ＭＳ Ｐゴシック\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": false, \"color\": \"#FF0000\"} の形で指定してください",
-            "`font` is {\"name\": \"MS PGothic\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": false, \"color\": \"#FF0000\"}"
+            "`font` は {\"name\": \"ＭＳ Ｐゴシック\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": \"double\", \"color\": \"#FF0000\"} の形で指定してください（underline: true・false・none・single・double・singleAccounting・doubleAccounting）",
+            "`font` is {\"name\": \"MS PGothic\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": \"double\", \"color\": \"#FF0000\"} (underline: true, false, none, single, double, singleAccounting, doubleAccounting)"
         )
     };
     let o = f.as_object().ok_or_else(wrong)?;
@@ -878,7 +888,16 @@ pub(crate) fn phonetic_font_of(f: &Json) -> Result<crate::book::PhoneticFont> {
         },
         bold: flag("bold")?,
         italic: flag("italic")?,
-        underline: flag("underline")?,
+        underline: match o.get("underline") {
+            None => None,
+            Some(Json::Bool(b)) => Some(if *b { "single" } else { "none" }.to_string()),
+            Some(v) => Some(
+                v.as_str()
+                    .filter(|u| PHONETIC_UNDERLINES.contains(u))
+                    .ok_or_else(wrong)?
+                    .to_string(),
+            ),
+        },
         color: match o.get("color") {
             None => None,
             Some(Json::Null) => Some(None),

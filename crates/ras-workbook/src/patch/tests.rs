@@ -7611,6 +7611,27 @@ fn the_font_of_furigana_is_set() {
     )
     .unwrap();
     assert!(view_cell(&auto, 19, 5)["ph"]["f"].get("color").is_none());
+    // The kinds of underline: double, then none.
+    let double = apply(
+        &auto,
+        &ops(r#"{"op":"phonetic","range":"F20","font":{"underline":"double"}}"#),
+    )
+    .unwrap();
+    assert_eq!(view_cell(&double, 19, 5)["ph"]["f"]["u"], "double");
+    let none = apply(
+        &double,
+        &ops(r#"{"op":"phonetic","range":"F20","font":{"underline":"none"}}"#),
+    )
+    .unwrap();
+    assert!(view_cell(&none, 19, 5)["ph"]["f"].get("u").is_none());
+    assert!(
+        parse_ops(
+            &serde_json::from_str(r#"{"op":"phonetic","range":"F20","font":{"underline":"wavy"}}"#)
+                .unwrap(),
+            Some("Data")
+        )
+        .is_err()
+    );
     // A workbook with one font: the font of the other texts' furigana (the second, which
     // `fontId="1"` names) is not the one set.
     let one = Book::new_book().to_bytes().unwrap();

@@ -883,21 +883,25 @@
         };
         const bold = flag(T("太字", "Bold"), f0.b);
         const italic = flag(T("斜体", "Italic"), f0.i);
-        const under = flag(T("下線", "Underline"), f0.u);
+        // 下線: of the kinds of セルの書式設定.
+        const under = labeled(T("下線:", "Underline:"), el("select"));
+        for (const [v, label] of UNDERLINES) under.appendChild(el("option", null, label)).value = v;
+        const u0 = f0.u || "none";
+        under.value = u0;
         const auto = flag(T("色: 自動", "Color: Automatic"), !f0.color);
         const color = box.appendChild(el("input"));
         color.type = "color";
         color.title = T("色", "Color");
         color.value = f0.color || "#000000";
         const sample = box.appendChild(el("div", "phsample", T("アア亜Ａａ", "アア亜Ａａ")));
-        const now = () => ({ name: name.value.trim() || f0.name, size: +size.value || f0.size, b: bold.checked, i: italic.checked, u: under.checked, color: auto.checked ? null : color.value.toUpperCase() });
+        const now = () => ({ name: name.value.trim() || f0.name, size: +size.value || f0.size, b: bold.checked, i: italic.checked, u: under.value, color: auto.checked ? null : color.value.toUpperCase() });
         const showSample = () => {
             const f = now();
-            sample.style.cssText = phoneticCss({ ...f, u: f.u ? "single" : "" });
+            sample.style.cssText = phoneticCss(f);
             color.disabled = auto.checked;
         };
         for (const i of [name, size, bold, italic, under, auto, color]) i.addEventListener("input", showSample);
-        size.addEventListener("change", showSample);
+        for (const s of [size, under]) s.addEventListener("change", showSample);
         color.addEventListener("input", () => (auto.checked = false));
         showSample();
         dialogButtons(form);
@@ -915,7 +919,7 @@
             if (f.size !== f0.size) font.size = f.size;
             if (f.b !== !!f0.b) font.bold = f.b;
             if (f.i !== !!f0.i) font.italic = f.i;
-            if (f.u !== !!f0.u) font.underline = f.u;
+            if (f.u !== u0) font.underline = f.u;
             if ((f.color || null) !== ((f0.color || "").toUpperCase() || null)) font.color = f.color;
             if (Object.keys(font).length) set.font = font;
             if (!Object.keys(set).length) return;

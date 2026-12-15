@@ -56,14 +56,15 @@ fn in_kind(reading: &str, kind: PhoneticType) -> String {
 }
 
 /// The font of furigana as ふりがなの設定 changes it (its フォント): None in a field keeps what
-/// it is. `size` in points, `color` `#RRGGBB` (None in it: 自動).
+/// it is. `size` in points, `underline` Excel's kind (`none`, `single`, `double`,
+/// `singleAccounting`, `doubleAccounting`), `color` `#RRGGBB` (None in it: 自動).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhoneticFont {
     pub name: Option<String>,
     pub size: Option<f64>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
-    pub underline: Option<bool>,
+    pub underline: Option<String>,
     pub color: Option<Option<String>>,
 }
 
@@ -161,11 +162,13 @@ impl Book {
         if let Some(i) = change.italic {
             f.set_italic(i);
         }
-        if let Some(u) = change.underline {
-            if u {
-                f.set_underline("single");
-            } else {
+        match change.underline.as_deref() {
+            None => {}
+            Some("none") => {
                 f.set_font_underline(umya_spreadsheet::Underline::default());
+            }
+            Some(u) => {
+                f.set_underline(u);
             }
         }
         if let Some(c) = &change.color {
