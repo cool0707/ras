@@ -346,10 +346,11 @@ fn edit_one(
                 readings,
                 kind,
                 alignment,
+                font,
             } => {
                 let si = sheet_index(book, sheet)?;
-                if kind.is_some() || alignment.is_some() {
-                    book.set_phonetic_shown_in(si, *range, *kind, *alignment)?;
+                if kind.is_some() || alignment.is_some() || font.is_some() {
+                    book.set_phonetic_shown_in(si, *range, *kind, *alignment, font.as_ref())?;
                 }
                 if let Some(readings) = readings {
                     book.edit_readings(si, range.start, readings)?;

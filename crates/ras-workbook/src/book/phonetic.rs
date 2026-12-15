@@ -55,7 +55,119 @@ fn in_kind(reading: &str, kind: PhoneticType) -> String {
     gridcraft_functions::phonetic_form(reading, Some(kind.as_str()))
 }
 
+/// The font of furigana as ふりがなの設定 changes it (its フォント): None in a field keeps what
+/// it is. `size` in points, `color` `#RRGGBB` (None in it: 自動).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PhoneticFont {
+    pub name: Option<String>,
+    pub size: Option<f64>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub color: Option<Option<String>>,
+}
+
+impl PhoneticFont {
+    /// Changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == PhoneticFont::default()
+    }
+}
+
 impl Book {
+    /// The font of furigana by `fontId` `id`: the stylesheet's, when it is smaller than the
+    /// Normal style's font, as the furigana font of a workbook Excel made is (游ゴシック 6 to the
+    /// 11 of the text); else (a workbook made by another program, whose second font is another)
+    /// the Normal style's font at 6/11 of its size.
+    fn phonetic_font(&self, id: u32) -> Option<umya_spreadsheet::Font> {
+        let normal = self.file.font_by_id(0)?;
+        let size = |f: &umya_spreadsheet::Font| if f.size() > 0.0 { f.size() } else { 11.0 };
+        if let Some(f) = self.file.font_by_id(id)
+            && (id == 0 || size(&f) < size(&normal))
+        {
+            return Some(f);
+        }
+        let mut f = umya_spreadsheet::Font::default();
+        f.set_name_with_scheme(normal.name(), normal.scheme())
+            .set_size((size(&normal) * 6.0 / 11.0 * 2.0).round() / 2.0);
+        f.set_font_char_set(normal.font_char_set().clone())
+            .set_font_family_numbering(normal.font_family_numbering().clone());
+        Some(f)
+    }
+
+    /// The font furigana are drawn in by `fontId` `id` ([`Book::phonetic_font`]):
+    /// `{ name, size, b, i, u, color }` as the page draws a font.
+    pub(super) fn phonetic_font_json(
+        &self,
+        id: u32,
+        theme: &umya_spreadsheet::drawing::Theme,
+    ) -> Option<Json> {
+        let f = self.phonetic_font(id)?;
+        let mut out =
+            json!({ "name": f.name(), "size": if f.size() > 0.0 { f.size() } else { 11.0 } });
+        if f.bold() {
+            out["b"] = json!(true);
+        }
+        if f.italic() {
+            out["i"] = json!(true);
+        }
+        let u = umya_spreadsheet::EnumTrait::value_string(f.font_underline().val());
+        if u != "none" {
+            out["u"] = json!(u);
+        }
+        if let Some(c) = super::view::css_color(f.color(), theme) {
+            out["color"] = json!(c);
+        }
+        Some(out)
+    }
+
+    /// The number of the font (`fontId`) that is the font `id` changed as `change` says: one of
+    /// the stylesheet like it, or a new one.
+    fn phonetic_font_id(&mut self, id: u32, change: &PhoneticFont) -> u32 {
+        if change.is_empty() {
+            return id;
+        }
+        let Some(mut f) = self.phonetic_font(id) else {
+            return id;
+        };
+        // The second font is the one the texts' furigana are in when they name none of their own
+        // (`fontId="1"`, as every workbook Excel writes has): a stylesheet without it gets it
+        // first, so that a new font is not taken for it.
+        if self.file.font_by_id(1).is_none()
+            && let Some(d) = self.phonetic_font(1)
+        {
+            self.file.font_id_of(&d);
+        }
+        if let Some(n) = &change.name {
+            // (Not the theme's font any more.)
+            f.set_name_with_scheme(n.as_str(), "none");
+        }
+        if let Some(s) = change.size {
+            f.set_size(s);
+        }
+        if let Some(b) = change.bold {
+            f.set_bold(b);
+        }
+        if let Some(i) = change.italic {
+            f.set_italic(i);
+        }
+        if let Some(u) = change.underline {
+            if u {
+                f.set_underline("single");
+            } else {
+                f.set_font_underline(umya_spreadsheet::Underline::default());
+            }
+        }
+        if let Some(c) = &change.color {
+            let mut color = umya_spreadsheet::Color::default();
+            if let Some(c) = c {
+                color.set_argb_str(format!("FF{}", c.trim_start_matches('#').to_uppercase()));
+            }
+            f.set_color(color);
+        }
+        self.file.font_id_of(&f)
+    }
+
     /// The text of the cell `at` (a constant text; None for a number, a formula or nothing) and
     /// how its furigana are shown.
     fn phonetic_cell(&self, si: usize, at: CellRef) -> Option<(String, PhoneticProperties)> {
@@ -144,7 +256,8 @@ impl Book {
     }
 
     /// `Range.Phonetic.CharacterType` and `Alignment` given to the cell `at` (Excel's numbers;
-    /// None: as it is): its readings are kept in the new characters. A cell without text keeps
+    /// None: as it is), and the font of its furigana changed (ふりがなの設定's フォント, a font of
+    /// the stylesheet): its readings are kept in the new characters. A cell without text keeps
     /// nothing.
     pub fn set_phonetic_shown(
         &mut self,
@@ -152,12 +265,17 @@ impl Book {
         at: CellRef,
         kind: Option<u8>,
         alignment: Option<u8>,
+        font: Option<&PhoneticFont>,
     ) -> Result<()> {
         self.check_sheet(si)?;
         self.flush();
         let Some((_, mut shown)) = self.phonetic_cell(si, at) else {
             return Ok(());
         };
+        if let Some(font) = font {
+            let id = self.phonetic_font_id(shown.font_id(), font);
+            shown.set_font_id(id);
+        }
         let kind = kind.and_then(type_of);
         if let Some(k) = kind {
             shown.set_phonetic_type(k);
@@ -277,19 +395,20 @@ impl Book {
             .is_some_and(|c| c.show_phonetic())
     }
 
-    /// Excel's "ふりがなの設定" of the cells of `r`: the characters of their furigana and how
-    /// they are aligned (Excel's numbers; None: as they are), for each cell with text.
+    /// Excel's "ふりがなの設定" of the cells of `r`: the characters of their furigana, how they
+    /// are aligned (Excel's numbers; None: as they are) and their font, for each cell with text.
     pub fn set_phonetic_shown_in(
         &mut self,
         si: usize,
         r: RangeRef,
         kind: Option<u8>,
         alignment: Option<u8>,
+        font: Option<&PhoneticFont>,
     ) -> Result<()> {
         self.check_sheet(si)?;
         self.flush();
         for at in self.file_cells_in(si, r) {
-            self.set_phonetic_shown(si, at, kind, alignment)?;
+            self.set_phonetic_shown(si, at, kind, alignment, font)?;
         }
         Ok(())
     }

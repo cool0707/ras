@@ -428,10 +428,19 @@
         return css;
     }
     // Furigana shown over the text of a cell (ふりがなの表示, ROADMAP 81): `cell.ph`, { on, r,
-    // k, al }, its readings `r` as [[start, end, reading]] in UTF-16 code units, `al` how they
-    // are aligned (XlPhoneticAlignment: 0 標準, 1 左寄せ, 2 中央揃え, 3 均等割り付け).
+    // k, al, f }, its readings `r` as [[start, end, reading]] in UTF-16 code units, `al` how they
+    // are aligned (XlPhoneticAlignment: 0 標準, 1 左寄せ, 2 中央揃え, 3 均等割り付け), `f` their
+    // font ({ name, size, b, i, u, color }, as a run's).
     const RUBY_ALIGN = ["start", "start", "center", "space-around"];
     const phoneticShown = (cell) => !!(cell && cell.ph && cell.ph.on);
+    // The CSS of the furigana in the font `f` (none: 6 points to the 11 of the text).
+    function phoneticCss(f) {
+        if (!f) return "font-size:55%;";
+        let css = `font-family:${fontFamily(f.name)};font-size:${f.size}pt;font-weight:${f.b ? "bold" : "normal"};font-style:${f.i ? "italic" : "normal"};`;
+        if (f.u) css += "text-decoration:underline;";
+        if (f.color) css += `color:${f.color};`;
+        return css;
+    }
     // The text of a cell into `node`: its runs as spans (`td`: the cell, whose underline and
     // strikethrough then go to the runs of its font), its furigana shown over it (<ruby>), else
     // as it is.
@@ -474,7 +483,7 @@
             const ruby = node.appendChild(el("ruby"));
             ruby.style.rubyAlign = RUBY_ALIGN[ph.al] || "start";
             part(ruby, s, e);
-            ruby.appendChild(el("rt", null, reading));
+            ruby.appendChild(el("rt", null, reading)).style.cssText = phoneticCss(ph.f);
             at = e;
         }
         part(node, at, text.length);
@@ -491,19 +500,22 @@
         for (const line of String(text).split(/\r\n|\r|\n/)) n += Math.max(1, Math.ceil(measurer.measureText(line).width / room));
         return n;
     }
-    // The height of the line of furigana over the text of a cell with `css` (px): their font is
-    // the workbook's furigana font, 6 points to the 11 of its text (an estimate of Excel's: the
-    // font of `phoneticPr`).
-    function phoneticHeight(sheet, css) {
+    // The height of the line of furigana over the text of a cell with `css` (px): in their font
+    // `f` (the font of `phoneticPr`), else 6 points to the 11 of its text.
+    function phoneticHeight(sheet, css, f) {
+        if (f) {
+            const [a, d] = metricsOf(fontFamily(f.name), Math.round((f.size * 96) / 72));
+            return Math.round(a + d);
+        }
         const { family, pt } = fontOfCss(sheet, css);
         const [a, d] = metricsOf(family, Math.round((pt * 6 * 96) / (11 * 72)));
         return Math.round(a + d);
     }
     // The height Excel fits a row to for a cell (`text` in its column `c`): its font's line (with
-    // the line of its furigana when they are shown: `ph`), as many times as the lines it takes
-    // when it wraps its text.
+    // the line of its furigana when they are shown: `ph`, true or the cell's `ph`), as many times
+    // as the lines it takes when it wraps its text.
     function fitOfCell(sheet, css, runs, text, c, ph) {
-        const px = fitOfRuns(sheet, css, runs) + (ph && text ? phoneticHeight(sheet, css) : 0);
+        const px = fitOfRuns(sheet, css, runs) + (ph && text ? phoneticHeight(sheet, css, ph.f) : 0);
         return text && /pre-wrap/.test(css || "") ? Math.min(545, px * wrappedLines(sheet, css, text, width(sheet, c))) : px;
     }
     // A row not given a height: as tall as the tallest font of its cells (merged cells left out,
@@ -519,7 +531,7 @@
             const fits = (sheet.fits = new Map());
             const merged = mergedCells(sheet);
             const take = (row, px) => fits.set(row, Math.max(fits.get(row) || 0, px));
-            for (const cell of sheet.cells) if (!merged.has(cell.r * KEY + cell.c)) take(cell.r, fitOfCell(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt, cell.t, cell.c, phoneticShown(cell)));
+            for (const cell of sheet.cells) if (!merged.has(cell.r * KEY + cell.c)) take(cell.r, fitOfCell(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt, cell.t, cell.c, phoneticShown(cell) && cell.ph));
             for (const [row, s] of Object.entries(sheet.rowStyles || {})) take(+row, fitOfRuns(sheet, sheet.styles[s]));
         }
         return sheet.fits.get(r) || sheet.defaultHeight;
@@ -541,7 +553,7 @@
             let fit = 0;
             for (let i = lo; i < cells.length && cells[i].r === r; i++) {
                 const cell = cells[i];
-                if (!merged || !merged.has(r * KEY + cell.c)) fit = Math.max(fit, fitOfCell(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt, cell.t, cell.c, phoneticShown(cell)));
+                if (!merged || !merged.has(r * KEY + cell.c)) fit = Math.max(fit, fitOfCell(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt, cell.t, cell.c, phoneticShown(cell) && cell.ph));
             }
             const s = (sheet.rowStyles || {})[r];
             if (s !== undefined) fit = Math.max(fit, fitOfRuns(sheet, sheet.styles[s]));
@@ -551,7 +563,8 @@
     }
     // The rows a change of the font of `areas` fits again: [[row, px]] of those it makes taller
     // or shorter. `font(css)` is the CSS of a cell after the change (`null`: as it is); `ph`
-    // whether the furigana of its cells are shown after it (undefined: as they are).
+    // whether the furigana of its cells are shown after it (undefined: as they are; `{ f }`: as
+    // they are, in the font `f`).
     function refit(sheet, areaList, font, ph) {
         if (!font) font = (css) => css;
         const custom = new Set(sheet.customRows || []);
@@ -576,7 +589,7 @@
                 had.add(cell.c);
                 if (merged.has(r * KEY + cell.c)) continue;
                 const css = cell.s ? sheet.styles[cell.s] : "";
-                px = Math.max(px, fitOfCell(sheet, inside(cell.c) ? font(css) : css, cell.rt, cell.t, cell.c, inside(cell.c) && ph !== undefined ? ph && cell.k === "string" : phoneticShown(cell)));
+                px = Math.max(px, fitOfCell(sheet, inside(cell.c) ? font(css) : css, cell.rt, cell.t, cell.c, !inside(cell.c) || ph === undefined ? phoneticShown(cell) && cell.ph : typeof ph === "object" ? phoneticShown(cell) && ph : ph && cell.k === "string" && (cell.ph || true)));
             }
             // The empty cells changed: formatted now, they count.
             const empty = areaList.some((a) => r >= a.r1 && r <= a.r2 && a.c2 - a.c1 + 1 > [...had].filter((c) => c >= a.c1 && c <= a.c2).length);

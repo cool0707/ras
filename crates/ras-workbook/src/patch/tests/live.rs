@@ -517,7 +517,7 @@ fn furigana_are_edited_shown_in_part_and_undone() {
     assert!(part);
     assert_eq!(
         furigana_shown(&page.data, "A2"),
-        json!({ "on": true, "r": [[0, 3, "リンゴ"]], "k": 1, "al": 1 })
+        json!({ "on": true, "r": [[0, 3, "リンゴ"]], "k": 1, "al": 1, "f": { "name": "游ゴシック", "size": 6.0 } })
     );
     assert_eq!(furigana_shown(&page.data, "A3")["on"], json!(true));
     let out = page.check();

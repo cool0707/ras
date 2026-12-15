@@ -1388,7 +1388,8 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "setPhoneticShown" => {
             let (i, at) = a.sheet_cell(b, 0)?;
             let n = |k: usize| a.at(k).as_u64().map(|v| v as u8);
-            b.set_phonetic_shown(i, at, n(3), n(4)).map(|()| Json::Null)
+            b.set_phonetic_shown(i, at, n(3), n(4), None)
+                .map(|()| Json::Null)
         }
         // `Phonetic.Visible` / `Phonetics.Visible` of a range (ふりがなの表示).
         "setPhoneticVisible" => {

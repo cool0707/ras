@@ -7468,10 +7468,11 @@ fn furigana_shown_edited_and_set() {
         "{strings}"
     );
     assert!(!part_text(&out, SHEET1).contains("ph=\"1\""));
-    // Not shown: the page has the readings, to edit them.
+    // Not shown: the page has the readings, to edit them, and their font (the workbook's second
+    // font is bold Calibri 11, not one of furigana: Calibri at 6/11 of the Normal style's 11).
     assert_eq!(
         view_cell(&out, 19, 5)["ph"],
-        json!({ "on": false, "r": [[0, 3, "トウキョウト"], [4, 5, "イ"]], "k": 1, "al": 1 })
+        json!({ "on": false, "r": [[0, 3, "トウキョウト"], [4, 5, "イ"]], "k": 1, "al": 1, "f": { "name": "Calibri", "size": 6.0 } })
     );
     // ふりがなの表示: the cells of the range take `ph` (the empty ones too, within the cells
     // used), and the page shows the furigana.
@@ -7494,7 +7495,7 @@ fn furigana_shown_edited_and_set() {
     .unwrap();
     assert_eq!(
         view_cell(&set, 19, 5)["ph"],
-        json!({ "on": true, "r": [[0, 3, "とうきょうと"], [4, 5, "い"]], "k": 2, "al": 2 })
+        json!({ "on": true, "r": [[0, 3, "とうきょうと"], [4, 5, "い"]], "k": 2, "al": 2, "f": { "name": "Calibri", "size": 6.0 } })
     );
     // One reading for the whole text; none (an empty one) takes them away.
     let whole = apply(
@@ -7555,4 +7556,96 @@ fn furigana_edits_refused() {
         .contains("2")
     );
     assert!(!refuse(r#"{"op":"phonetic","range":"F21","reading":"とうきょう"}"#).is_empty());
+}
+
+#[test]
+fn the_font_of_furigana_is_set() {
+    // ふりがなの設定's font: a font of the stylesheet, which the text's `phoneticPr` names, and
+    // the page draws them in.
+    let typed = edit(
+        r#"[{"op":"set","range":"F20","text":"東京"},{"op":"phonetic","range":"F20","reading":"とうきょう","visible":true}]"#,
+    );
+    let before = view_cell(&typed, 19, 5)["ph"]["f"].clone();
+    assert!(
+        before["name"].is_string() && before["size"].is_number(),
+        "{before}"
+    );
+    let out = apply(
+        &typed,
+        &ops(r##"{"op":"phonetic","range":"F20","font":{"name":"ＭＳ 明朝","size":8,"bold":true,"underline":true,"color":"#ff0000"}}"##),
+    )
+    .unwrap();
+    assert_eq!(
+        view_cell(&out, 19, 5)["ph"]["f"],
+        json!({ "name": "ＭＳ 明朝", "size": 8.0, "b": true, "u": "single", "color": "#FF0000" })
+    );
+    let styles = part_text(&out, "xl/styles.xml");
+    assert!(styles.contains("ＭＳ 明朝"), "{styles}");
+    // Only what is given changes; the same font again is the same font of the stylesheet.
+    let again = apply(
+        &out,
+        &ops(r#"{"op":"phonetic","range":"F20","font":{"size":9}}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        view_cell(&again, 19, 5)["ph"]["f"],
+        json!({ "name": "ＭＳ 明朝", "size": 9.0, "b": true, "u": "single", "color": "#FF0000" })
+    );
+    let back = apply(
+        &again,
+        &ops(r#"{"op":"phonetic","range":"F20","font":{"size":8}}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        part_text(&back, "xl/styles.xml")
+            .matches("ＭＳ 明朝")
+            .count(),
+        part_text(&again, "xl/styles.xml")
+            .matches("ＭＳ 明朝")
+            .count()
+    );
+    // 自動 again.
+    let auto = apply(
+        &back,
+        &ops(r#"{"op":"phonetic","range":"F20","font":{"color":null}}"#),
+    )
+    .unwrap();
+    assert!(view_cell(&auto, 19, 5)["ph"]["f"].get("color").is_none());
+    // A workbook with one font: the font of the other texts' furigana (the second, which
+    // `fontId="1"` names) is not the one set.
+    let one = Book::new_book().to_bytes().unwrap();
+    let out = apply(
+        &one,
+        &parse_ops(
+            &serde_json::from_str(r#"[{"op":"values","at":"A1","rows":[["東京"],["大阪"]]},{"op":"phonetic","range":"A1:A2","visible":true},{"op":"phonetic","range":"A2","font":{"bold":true}}]"#).unwrap(),
+            Some("Sheet1"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let f = |r: u32| {
+        view(&out)["sheets"][0]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["r"] == r && x["c"] == 0)
+            .unwrap()["ph"]["f"]
+            .clone()
+    };
+    assert_eq!(f(0), json!({ "name": "游ゴシック", "size": 6.0 }));
+    assert_eq!(
+        f(1),
+        json!({ "name": "游ゴシック", "size": 6.0, "b": true })
+    );
+    // Refused: nothing to change, a size out of range, a color that is not one.
+    for bad in [
+        r#"{"op":"phonetic","range":"F20","font":{}}"#,
+        r#"{"op":"phonetic","range":"F20","font":{"size":0}}"#,
+        r#"{"op":"phonetic","range":"F20","font":{"color":"red"}}"#,
+    ] {
+        assert!(
+            parse_ops(&serde_json::from_str(bad).unwrap(), Some("Data")).is_err(),
+            "{bad}"
+        );
+    }
 }

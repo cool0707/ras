@@ -125,6 +125,9 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .dlg.phoneticdlg fieldset { margin: 6px 0; padding: 4px 8px 6px; border: 1px solid var(--line); border-radius: 4px; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
 .dlg.phoneticdlg fieldset legend { padding: 0 4px; color: var(--muted-fg); }
 .dlg.phoneticdlg fieldset label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.dlg.phoneticdlg fieldset.phfont .pcombo { width: 180px; }
+.menu.overdlg { z-index: 31; }
+.dlg.phoneticdlg .phsample { flex-basis: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: #000; text-align: center; min-height: 1.5em; }
 .dlg.ttcdlg .ttcother { width: 2.2em; text-align: center; }
 .dlg.ttcdlg .ttcpreview { max-height: 180px; overflow: auto; border: 1px solid var(--line); background: var(--surface); }
 .dlg.ttcdlg .ttcpreview table { border-collapse: collapse; font: 12px/1.5 Consolas, "MS Gothic", monospace; }
@@ -1013,11 +1016,11 @@ body.panesizing { cursor: col-resize; user-select: none; }
 #pane .plistbox:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 #pane .plistbox option { padding: 2px 8px; border-radius: var(--r-sm); }
 #pane .plistbox option.red { color: var(--danger); }
-:is(#pane, .pfmt) .pcombo { flex: none; display: inline-flex; width: 136px; height: 28px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; }
-:is(#pane, .pfmt) .pcombo:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
-:is(#pane, .pfmt) .pcombo input { flex: 1; min-width: 0; padding: 0 8px; border: 0; outline: 0; background: none; color: var(--fg); box-shadow: none; font: inherit; }
-:is(#pane, .pfmt) .pcombo .pdrop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
-:is(#pane, .pfmt) .pcombo .pdrop:hover { background: var(--hover); }
+:is(#pane, .pfmt, .phoneticdlg) .pcombo { flex: none; display: inline-flex; width: 136px; height: 28px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; }
+:is(#pane, .pfmt, .phoneticdlg) .pcombo:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+:is(#pane, .pfmt, .phoneticdlg) .pcombo input { flex: 1; min-width: 0; padding: 0 8px; border: 0; outline: 0; background: none; color: var(--fg); box-shadow: none; font: inherit; }
+:is(#pane, .pfmt, .phoneticdlg) .pcombo .pdrop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+:is(#pane, .pfmt, .phoneticdlg) .pcombo .pdrop:hover { background: var(--hover); }
 :is(#pane, .pfmt) .ppreview { display: flex; align-items: center; justify-content: center; height: 64px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; color: #000; overflow: hidden; white-space: nowrap; }
 :is(#pane, .pfmt) .pbtns button:disabled, :is(#pane, .pfmt) .pside:disabled { opacity: .5; cursor: default; background: var(--surface); }
 :is(#pane, .pfmt) .pbtns button .bico { display: inline-flex; }

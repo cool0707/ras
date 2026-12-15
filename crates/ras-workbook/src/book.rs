@@ -2775,7 +2775,7 @@ mod fit;
 mod grid;
 pub use fit::text_box_size;
 pub(crate) use fit::wide;
-pub use phonetic::{ImeWord, readings_of};
+pub use phonetic::{ImeWord, PhoneticFont, readings_of};
 mod format;
 mod inspect;
 mod links;

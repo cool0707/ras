@@ -274,7 +274,7 @@ pub enum Op {
     },
     /// The furigana of the cells of `range` (ROADMAP 81): Excel's "ふりがなの表示" (`visible`),
     /// "ふりがなの設定" (`kind`, `alignment`: `XlPhoneticCharacterType` and
-    /// `XlPhoneticAlignment`'s numbers) and, of one cell, "ふりがなの編集" (`readings`: the
+    /// `XlPhoneticAlignment`'s numbers; `font`: its フォント) and, of one cell, "ふりがなの編集" (`readings`: the
     /// readings of its text, `(start, end, reading)` in UTF-16 code units from 0; none: no
     /// furigana).
     Phonetic {
@@ -284,6 +284,7 @@ pub enum Op {
         readings: Option<Vec<(u32, u32, String)>>,
         kind: Option<u8>,
         alignment: Option<u8>,
+        font: Option<crate::book::PhoneticFont>,
     },
     /// The note of the cell `at` (in place of the one it has): Excel's "新しいメモ" and
     /// "メモの編集"; None: taken away ("メモの削除").
@@ -755,6 +756,10 @@ fn phonetic_of(o: &Json, sheet: String) -> Result<Op> {
         &["halfwidthKatakana", "katakana", "hiragana", "noConversion"],
     )?;
     let alignment = named("alignment", &["noControl", "left", "center", "distributed"])?;
+    let font = match o.get("font") {
+        None | Some(Json::Null) => None,
+        Some(f) => Some(phonetic_font_of(f)?),
+    };
     let readings = match (o.get("reading"), o.get("readings")) {
         (None, None) => None,
         (Some(r), None) => {
@@ -813,10 +818,15 @@ fn phonetic_of(o: &Json, sheet: String) -> Result<Op> {
         )
         .into());
     }
-    if visible.is_none() && readings.is_none() && kind.is_none() && alignment.is_none() {
+    if visible.is_none()
+        && readings.is_none()
+        && kind.is_none()
+        && alignment.is_none()
+        && font.is_none()
+    {
         return Err(ras_i18n::tr!(
-            "`visible`（ふりがなの表示）、`reading`・`readings`（ふりがなの編集）、`kind`・`alignment`（ふりがなの設定）のどれかを指定してください",
-            "Give `visible` (show furigana), `reading` or `readings` (edit furigana), or `kind` or `alignment` (furigana settings)"
+            "`visible`（ふりがなの表示）、`reading`・`readings`（ふりがなの編集）、`kind`・`alignment`・`font`（ふりがなの設定）のどれかを指定してください",
+            "Give `visible` (show furigana), `reading` or `readings` (edit furigana), or `kind`, `alignment` or `font` (furigana settings)"
         )
         .into());
     }
@@ -827,7 +837,67 @@ fn phonetic_of(o: &Json, sheet: String) -> Result<Op> {
         readings,
         kind,
         alignment,
+        font,
     })
+}
+
+/// The font of furigana of a `phonetic` edit: `{ "name", "size" (points), "bold", "italic",
+/// "underline", "color": "#RRGGBB" | null (自動) }`, each to change.
+fn phonetic_font_of(f: &Json) -> Result<crate::book::PhoneticFont> {
+    let wrong = || {
+        ras_i18n::tr!(
+            "`font` は {\"name\": \"ＭＳ Ｐゴシック\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": false, \"color\": \"#FF0000\"} の形で指定してください",
+            "`font` is {\"name\": \"MS PGothic\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": false, \"color\": \"#FF0000\"}"
+        )
+    };
+    let o = f.as_object().ok_or_else(wrong)?;
+    let flag = |k: &str| -> Result<Option<bool>> {
+        match o.get(k) {
+            None => Ok(None),
+            Some(v) => Ok(Some(v.as_bool().ok_or_else(wrong)?)),
+        }
+    };
+    let font = crate::book::PhoneticFont {
+        name: match o.get("name") {
+            None => None,
+            Some(v) => Some(
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty() && n.chars().count() <= 31)
+                    .ok_or_else(wrong)?
+                    .to_string(),
+            ),
+        },
+        size: match o.get("size") {
+            None => None,
+            Some(v) => Some(
+                v.as_f64()
+                    .filter(|s| (1.0..=409.0).contains(s))
+                    .ok_or_else(wrong)?,
+            ),
+        },
+        bold: flag("bold")?,
+        italic: flag("italic")?,
+        underline: flag("underline")?,
+        color: match o.get("color") {
+            None => None,
+            Some(Json::Null) => Some(None),
+            Some(v) => {
+                let c = v
+                    .as_str()
+                    .map(|c| c.trim_start_matches('#'))
+                    .ok_or_else(wrong)?;
+                if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(wrong().into());
+                }
+                Some(Some(format!("#{}", c.to_uppercase())))
+            }
+        },
+    };
+    if font.is_empty() {
+        return Err(wrong().into());
+    }
+    Ok(font)
 }
 
 fn range_of(o: &Json, key: &str) -> Result<RangeRef> {

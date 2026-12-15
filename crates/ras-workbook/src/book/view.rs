@@ -1155,7 +1155,8 @@ impl Book {
                     // Furigana (ROADMAP 81): `on` whether they are shown (ふりがなの表示), the
                     // readings over the characters of the text (`[start, end, reading]` in UTF-16
                     // code units), their kind and how they are aligned (`XlPhoneticCharacterType`
-                    // and `XlPhoneticAlignment`'s numbers). Text cells shown so or with readings.
+                    // and `XlPhoneticAlignment`'s numbers) and their font (`f`, as the runs' fonts).
+                    // Text cells shown so or with readings.
                     if c.formula.is_none()
                         && let Some(x) = ws.cell((col + 1, row + 1))
                         && matches!(
@@ -1177,6 +1178,9 @@ impl Book {
                                 "k": super::phonetic::type_number(shown.phonetic_type()),
                                 "al": super::phonetic::alignment_number(shown.alignment()),
                             });
+                            if let Some(f) = self.phonetic_font_json(shown.font_id(), &theme) {
+                                cell["ph"]["f"] = f;
+                            }
                         }
                     }
                 }

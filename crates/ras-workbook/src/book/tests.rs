@@ -398,7 +398,7 @@ fn phonetic_follows_furigana_given() {
         b.phonetics_at(0, a4).unwrap(),
         serde_json::json!({ "text": true, "runs": [[1, 4, "カナ"]], "visible": false, "kind": 1, "alignment": 1 })
     );
-    b.set_phonetic_shown(0, a4, Some(2), Some(2)).unwrap();
+    b.set_phonetic_shown(0, a4, Some(2), Some(2), None).unwrap();
     assert_eq!(
         read(&mut b, "C1", Read::Value),
         text("かな"),
