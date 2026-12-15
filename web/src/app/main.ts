@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -743,19 +743,13 @@ async function enableMacros(remember: boolean) {
         return;
     }
     const web = book.web;
-    const texts = web.files!.filter((f): f is { path: string; text: string } => "text" in f);
-    // (The program finds its workbook by ras.toml's `workbook`, which the embedding leaves out.)
-    const toml = withWorkbook(tomlOf(book) ?? "", book.name);
     const of = book;
-    const out = (await busy(() => {
-        const input = {
-            files: texts.filter((f) => f.path.endsWith(".ras") || /^forms\/[^/]+\.form\.json$/i.test(f.path)),
-            toml,
-            sheets: codeNames(settle()),
-            sheetControls: JSON.parse(sheetControls(of.bytes)) ?? undefined,
-            js: true,
-        };
-        return JSON.parse(compile(JSON.stringify(input)));
+    const out = (await busy(async () => {
+        const bytes = settle();
+        // (Compiled ahead by the worker made ready for this file: `prepareMacros`.)
+        const ahead = spare && spare.of === of && spare.bytes === bytes ? await spare.compiled : null;
+        if (ahead !== null) return JSON.parse(ahead);
+        return JSON.parse(compile(JSON.stringify({ ...compileInput(of, bytes), sheetControls: JSON.parse(sheetControls(bytes)) ?? undefined, js: true })));
     }, t("マクロを準備しています…", "Preparing the macros…"))) as {
         diagnostics: { path: string | null; line: number; col: number; severity: string; code: string; message: string }[];
         js: { path: string; text: string }[] | null;
@@ -798,6 +792,20 @@ function tomlOf(b: OpenBook): string | undefined {
     return f && "text" in f ? f.text : undefined;
 }
 
+/**
+ * What compiling the embedded sources of `b` takes of them and of its file `bytes` (the controls
+ * of its sheets and `js` are added where they are compiled).
+ */
+function compileInput(b: OpenBook, bytes: Uint8Array): Record<string, unknown> {
+    const texts = (b.web.files ?? []).filter((f): f is { path: string; text: string } => "text" in f);
+    return {
+        files: texts.filter((f) => f.path.endsWith(".ras") || /^forms\/[^/]+\.form\.json$/i.test(f.path)),
+        // (The program finds its workbook by ras.toml's `workbook`, which the embedding leaves out.)
+        toml: withWorkbook(tomlOf(b) ?? "", b.name),
+        sheets: codeNames(bytes),
+    };
+}
+
 /** The files of the run: the embedded sources, and the workbook where ras.toml says. */
 function runFiles(b: OpenBook): { path: string; data: string | Uint8Array }[] {
     const files: { path: string; data: string | Uint8Array }[] = (b.web.files ?? []).map((f) => ("text" in f ? { path: f.path, data: f.path === "ras.toml" ? withWorkbook(f.text, b.name) : f.text } : { path: f.path, data: new Uint8Array(f.bytes) }));
@@ -807,19 +815,46 @@ function runFiles(b: OpenBook): { path: string; data: string | Uint8Array }[] {
 
 /**
  * The worker of the macros of the workbook shown (`of`) made ready before they are enabled: its
- * wasm module started and the workbook read (`prepare`), which the program then takes when it
- * opens the same file (a second for a large workbook). Others would take what the user does next.
+ * wasm module started and the workbook's file as it was then (`bytes`) read (`prepare`), which
+ * the program then takes when it opens the same file (a second for a large workbook); the
+ * embedded sources compiled (`compiled`: `compile`'s answer, null when they are to be compiled
+ * here); and the workbook drawn as its page shows it, with the widths of the fonts' digits the
+ * page told (`digits`), so that the page stays as it is when the program starts (`startSession`).
+ * Others would take what the user does next.
  */
-let spare: { worker: Worker; of: OpenBook } | null = null;
+let spare: { worker: Worker; of: OpenBook; bytes: Uint8Array; compiled: Promise<string | null>; digits: string | null } | null = null;
+
+/** The widths of the digits of the fonts the pages told (`fontDigits`), as JSON; null: none yet. */
+let digitsTold: string | null = null;
+const digitsOf: Record<string, unknown> = {};
 
 /** A workbook with macros shown, theirs not enabled: their worker made ready (`spare`). */
 function prepareMacros() {
     const b = book;
-    if (!b || session || spare?.of === b || !b.web.embedded || !b.web.files || !crossOriginIsolated) return;
+    if (!b || session || program || spare?.of === b || !b.web.embedded || !b.web.files || !crossOriginIsolated) return;
     dropSpare();
     const worker = new Worker(versioned("app/worker.js"), { type: "module" });
-    worker.postMessage({ type: "prepare", module: wasmModule, lang, bytes: b.bytes } satisfies ToWorker);
-    spare = { worker, of: b };
+    let done: (out: string | null) => void = () => {};
+    const compiled = new Promise<string | null>((resolve) => (done = resolve));
+    worker.onmessage = (e: MessageEvent<FromWorker>) => {
+        if (e.data.type === "compiled") done(e.data.out);
+    };
+    worker.onerror = () => done(null);
+    // (Typed into since it was read: the macros run on another file, which this one is only read for.)
+    let input: Record<string, unknown> | undefined;
+    try {
+        input = b.typed ? undefined : compileInput(b, b.bytes);
+    } catch {
+        input = undefined;
+    }
+    if (!input) done(null);
+    worker.postMessage({ type: "prepare", module: wasmModule, lang, bytes: b.bytes, compile: input, name: b.typed ? undefined : b.name, digits: digitsTold } satisfies ToWorker);
+    spare = { worker, of: b, bytes: b.bytes, compiled, digits: digitsTold };
+}
+
+/** `prepareMacros`, once the page drawn had the time to tell the widths of its fonts' digits (which the worker draws with). */
+function prepareMacrosSoon() {
+    setTimeout(prepareMacros, 150);
 }
 
 function dropSpare() {
@@ -831,7 +866,11 @@ function dropSpare() {
 function takeSpare(of: OpenBook): Worker | null {
     const s = spare;
     spare = null;
-    if (s && s.of === of) return s.worker;
+    if (s && s.of === of) {
+        s.worker.onmessage = null;
+        s.worker.onerror = null;
+        return s.worker;
+    }
     s?.worker.terminate();
     return null;
 }
@@ -850,6 +889,18 @@ async function startSession() {
     formPanels?.end();
     formPanels = new FormPanels((action) => answer(forms, action), () => tomlOf(opened));
     const panels = formPanels;
+    // The page as it is stays when the worker made ready drew the same workbook ahead
+    // (`prepareMacros`: the same file, the same widths of digits) and the program left it as it
+    // is drawn, or changed cells of it: the page is told what changed and that the program
+    // runs, instead of being made again of the whole workbook (most of what enabling the
+    // macros of a large workbook took). `kept`: the page, the print of what it drew, its sheet.
+    let kept: { frame: Window; print: string; sheet: string | null } | null = null;
+    const d = drawn;
+    if (spare && spare.of === opened && spare.bytes === opened.bytes && spare.digits === digitsTold && d && d.frame && pageShown(d) && !filling && !prepared) {
+        const print = viewPrint(opened.bytes);
+        const sheet = (viewState as { sheet?: unknown } | null)?.sheet;
+        if (print !== undefined) kept = { frame: d.frame, print, sheet: typeof sheet === "string" ? sheet : null };
+    }
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
     const worker = takeSpare(opened) ?? new Worker(versioned("app/worker.js"), { type: "module" });
     const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [] };
@@ -893,7 +944,7 @@ async function startSession() {
     });
     // (`view`: the worker gives what the page draws of the workbook as the program has it, and
     // its file only when it is asked for.)
-    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: program.js, files: runFiles(opened), target: "" }, shared, forms, lang, files: true, view: { name: opened.name, excel: true, run: true, drawings: opened.bytes } } satisfies ToWorker);
+    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: program.js, files: runFiles(opened), target: "" }, shared, forms, lang, files: true, view: { name: opened.name, excel: true, run: true, drawings: opened.bytes, shown: kept ? { print: kept.print, sheet: kept.sheet } : undefined } } satisfies ToWorker);
     let r: Extract<FromWorker, { type: "reply" }>;
     try {
         r = await started;
@@ -918,6 +969,16 @@ async function startSession() {
     if (Array.isArray(entries) && program) program.entries = entries.filter((x): x is string => typeof x === "string");
     session = s;
     running = true;
+    const view = r.snapshot?.view;
+    if (kept && view && !view.full && drawn && drawn.frame === kept.frame && pageShown(drawn, false)) {
+        // (The program's worker had the workbook as the page shows it: the page stays.)
+        drawn.key = pageKey();
+        s.sheet = r.reply.where?.sheet ?? null;
+        changed(s, r.reply, r.snapshot, kept.frame);
+        tellProgram(kept.frame);
+        renderTitle();
+        return;
+    }
     const redrawn = changed(s, r.reply, r.snapshot, null);
     renderTitle();
     // (Drawn once: with the workbook as the program left it, when it gave it.)
@@ -1095,19 +1156,29 @@ function postPatch(frame: Window, patch: Patch) {
     frame.postMessage({ type: "patch", patch }, "*", moved);
 }
 
+/** Whether the page drawn `d` is the one shown, ready to take what changes (`keyed`: drawn for what is shown now, `pageKey`). */
+function pageShown(d: NonNullable<typeof drawn>, keyed = true): boolean {
+    const shown = $<HTMLIFrameElement>("book");
+    return (!keyed || d.key === pageKey()) && d.ready && !!d.frame && !incoming && !!shown.offsetParent && shown.contentWindow === d.frame;
+}
+
+/** Tells the page `frame` of the program: whether it runs, its mode, the keys and the ribbon's state it has. */
+function tellProgram(frame: Window) {
+    frame.postMessage({ type: "events", on: true, run: !!session && running, session: session?.id, edits: !!session, keys: session?.keys ?? [], ribbon: session?.ribbon.values ?? null, ribbonLocal: session?.ribbon.local ?? {} }, "*");
+}
+
 /**
  * What changed of the program's workbook (`ServeSnapshot.view`, not `full`), posted to the page
  * drawn, which draws it again in place; the page made again when it is not there to take it.
  */
 function showPatch(s: Session, json: string) {
     const d = drawn;
-    const shown = $<HTMLIFrameElement>("book");
-    if (!d || d.key !== pageKey() || !d.ready || !d.frame || incoming || !shown.offsetParent || shown.contentWindow !== d.frame) return renderBook();
+    if (!d || !pageShown(d)) return renderBook();
     const patch = JSON.parse(json) as Patch;
     // (No longer the sheets posted: compared again when the workbook is.)
     for (const p of patch.sheets) d.sheets.delete(p.name);
-    postPatch(d.frame, patch);
-    if (s.report.length) d.frame.postMessage({ type: "error", message: s.report.splice(0).join("\n") }, "*");
+    postPatch(d.frame!, patch);
+    if (s.report.length) d.frame!.postMessage({ type: "error", message: s.report.splice(0).join("\n") }, "*");
 }
 
 /** The page of the program's workbook, made again of what its worker draws of it now. */
@@ -1783,6 +1854,13 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         } catch {
             return;
         }
+        // (The worker made ready draws the workbook with them too: made ready again when it was not told these.)
+        Object.assign(digitsOf, m.digits);
+        digitsTold = JSON.stringify(digitsOf);
+        if (spare && spare.digits !== digitsTold) {
+            dropSpare();
+            prepareMacrosSoon();
+        }
         const s = session;
         if (s) {
             if (!s.dead) s.worker.postMessage({ type: "fontDigits", digits } satisfies ToWorker);
@@ -1822,12 +1900,12 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (drawn && drawn.frame === frame) {
             drawn.ready = true;
             fillLater(true);
-            prepareMacros();
+            prepareMacrosSoon();
         }
         // With the macros enabled, the ribbon has the switch of the run mode.
         // (While the program runs, every edit is made on the workbook it runs on, in both modes.)
         if (program) {
-            frame.postMessage({ type: "events", on: true, run: !!session && running, session: session?.id, edits: !!session, keys: session?.keys ?? [], ribbon: session?.ribbon.values ?? null, ribbonLocal: session?.ribbon.local ?? {} }, "*");
+            tellProgram(frame);
             if (session && session.report.length) fail(session.report.splice(0).join("\n"));
         }
         flushPrints();

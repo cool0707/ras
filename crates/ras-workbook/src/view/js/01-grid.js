@@ -1203,8 +1203,30 @@
         // block, its first row drawn, made as tall as all of them, the others not laid out):
         // what the browser lays out of the table when a cell changes is then what is near the
         // window, however far the sheet was scrolled (a row each, typing into a cell 10,000
-        // rows down took four times as long as into one at the top).
+        // rows down took four times as long as into one at the top). Its other rows are not in the
+        // table at all (`tr.out`; put back when the block is drawn with its cells): a sheet
+        // scrolled 15,000 rows down has the few hundred rows near the window and one for each
+        // block before them to style and lay out, not 15,000.
         v.flat = new Map(); // block → { head: its first row drawn, r: that row's, tall }
+        // The block the last row was added to, and whether all its rows so far are without their
+        // cells: those after its first are then kept out of the table (`tr.out`) until the block
+        // is laid out as one row (`flatten`), or one of its rows is added with its cells (`bring`).
+        const adding = { b: -1, dry: false };
+        // The rows of the block b kept out of the table, back in it after its first row.
+        function bring(b) {
+            let head = null;
+            const back = [];
+            for (let r = b * DRY; r < (b + 1) * DRY && r < v.nrows; r++) {
+                const tr = v.trs.get(r);
+                if (!tr) continue;
+                if (!head) head = tr;
+                else if (tr.out) {
+                    tr.out = false;
+                    back.push(tr);
+                }
+            }
+            if (head && back.length) head.after(...back);
+        }
         function flatten(b) {
             if (v.flat.has(b) || keepWet.has(b)) return;
             const rows = [];
@@ -1218,7 +1240,10 @@
             const f = { head: rows[0][1], r: rows[0][0], tall: 0 };
             for (const [, tr] of rows) {
                 f.tall += tr.tall;
-                if (tr !== f.head) tr.style.display = "none";
+                if (tr !== f.head && !tr.out) {
+                    tr.out = true;
+                    tr.remove();
+                }
             }
             f.head.style.height = `${f.tall}px`;
             f.head.classList.add("flat");
@@ -1228,10 +1253,7 @@
             const f = v.flat.get(b);
             if (!f) return;
             v.flat.delete(b);
-            for (let r = b * DRY; r < (b + 1) * DRY && r < v.nrows; r++) {
-                const tr = v.trs.get(r);
-                if (tr) tr.style.display = "";
-            }
+            bring(b);
             f.head.style.height = `${f.head.tall}px`;
             f.head.classList.remove("flat");
         }
@@ -1239,6 +1261,7 @@
         // The rows r1..r2 drawn with their cells (those drawn without them).
         function wet(r1, r2) {
             for (let b = Math.floor(Math.max(0, r1) / DRY); b <= Math.floor(r2 / DRY); b++) unflatten(b);
+            if (adding.dry && !v.flat.has(adding.b)) v.rowsAdded();
             let lo = -1;
             for (let r = Math.max(0, r1); r <= r2 && r < v.nrows; r++) {
                 const tr = v.trs.get(r);
@@ -1286,6 +1309,12 @@
             }
             if (hi >= 0 && v.drawn) overflow(v, lo, hi);
         };
+        // The rows added (`addRow`, some without their cells) are all there: the last block's
+        // kept out of the table are in it, unless it is laid out as one row.
+        v.rowsAdded = () => {
+            if (adding.dry && !v.flat.has(adding.b)) bring(adding.b);
+            adding.dry = false;
+        };
         // The row r's block drawn with its cells.
         v.wetRow = (r) => wet(Math.floor(r / DRY) * DRY, Math.floor(r / DRY) * DRY + DRY - 1);
         v.wetRows = wet;
@@ -1322,7 +1351,8 @@
                 return;
             }
             v.tall += h;
-            const tr = body.appendChild(el("tr"));
+            const b = Math.floor(r / DRY);
+            const tr = el("tr");
             tr.style.height = `${h}px`;
             tr.tall = h;
             const th = tr.appendChild(el("th", null, String(r + 1)));
@@ -1331,10 +1361,20 @@
                 th.classList.add("fzr");
                 th.style.top = `${v.tops[r] || 0}px`;
             }
-            if (dry && !keepWet.has(Math.floor(r / DRY))) tr.dry = true;
-            else {
+            const first = adding.b !== b;
+            if (dry && !keepWet.has(b)) {
+                tr.dry = true;
+                if (first) Object.assign(adding, { b, dry: true });
+                // (After the first of a block whose rows are all without their cells: out of the table.)
+                if (!first && adding.dry && !v.flat.has(b)) tr.out = true;
+                else body.appendChild(tr);
+            } else {
+                if (!first && adding.dry) bring(b);
+                unflatten(b);
+                Object.assign(adding, { b, dry: false });
+                body.appendChild(tr);
                 v.cols.forEach((c, i) => makeCell(tr, r, c, i));
-                v.wets.add(Math.floor(r / DRY));
+                v.wets.add(b);
             }
             v.rows.push([r, tr]);
             v.trs.set(r, tr);

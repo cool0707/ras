@@ -755,6 +755,10 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "objectsEdited"
         | "markObjects" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
+        // (Where the workbook is, for its links to other files: nothing is read by it here.)
+        "setFolder" => Effect::None,
+        // (The mode it has already, as a program sets it at its start.)
+        "setManual" if a.b(0) == b.manual() => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "setIteration" | "calculatedSheets" | "udfResults" | "touchVolatile" | "setPhonetics"
         | "setPhoneticShown" | "setPhoneticVisible" => Effect::Cells,
@@ -1609,6 +1613,17 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a program does to its workbook when it starts changes nothing of what is drawn of
+    /// it: the page that shows it already stays as it is (RAS on web).
+    #[test]
+    fn the_start_of_a_program_draws_nothing_again() {
+        let b = Book::new_book();
+        assert_eq!(effect(&b, "setFolder", &[json!("/project")]), Effect::None);
+        assert_eq!(effect(&b, "setManual", &[json!(false)]), Effect::None);
+        // (Another mode: the formulas may be calculated, and what says the mode drawn again.)
+        assert_eq!(effect(&b, "setManual", &[json!(true)]), Effect::All);
+    }
 
     /// Every method of the Node addon (`crates/ras-book/src/node.rs`) is one [`call`] takes, so
     /// that the run time finds the same `Book` in the browser.

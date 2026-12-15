@@ -270,8 +270,12 @@
         const v = view;
         const before = [v.nrows, v.ncols, v.head];
         while (v.ncols <= c && v.ncols < v.sheet.maxCols) v.addCol(v.ncols);
-        // (The rows far before r without their cells: drawn with them as they are scrolled to.)
-        while (v.nrows <= r && v.nrows < v.sheet.maxRows) v.addRow(v.nrows, v.nrows < r - 2 * DRY);
+        // (The rows far before r without their cells: drawn with them as they are scrolled to.
+        // Those a window and what is drawn ahead of it hold before r are drawn with them now.)
+        let wet = r;
+        for (let room = $("grid").clientHeight / (v.zoom || 1) + AHEAD; wet > v.nrows && room > 0; wet--) room -= Math.max(0, height(v.sheet, wet));
+        while (v.nrows <= r && v.nrows < v.sheet.maxRows) v.addRow(v.nrows, v.nrows < wet);
+        v.rowsAdded();
         if (v.nrows === before[0] && v.ncols === before[1]) return;
         v.sizeHead();
         if (v.ncols !== before[1]) refreshOverflow(v, before[1]);

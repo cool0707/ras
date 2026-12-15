@@ -19,6 +19,8 @@ export interface WasmBook {
     viewData(name: string, drawings: Uint8Array, sheet?: string, controls?: string, run?: boolean, excel?: boolean): string;
     /** What changed of it since it was drawn, for the page to draw again in part; undefined when it has to be drawn again. */
     viewChanges(controls?: string, excel?: boolean): string | undefined;
+    /** The print of the sheets a page was given of the workbook, or drawn ahead of the program (`drawAhead`). */
+    viewPrint(): string | undefined;
     /** Undoes the edits `editCells` gave the number `undo` for (or makes them again): the number to make them again with (to undo them again). */
     restoreCells(undo: number): number;
     /** Makes the page's edits `ops` (JSON) on the workbook itself, as on the workbook the page keeps open without a program (`editLive`): cells, formats, rows and columns, objects, and the others too (cells inserted, sheets added, names...): the number to undo them with (`restoreCells`). Throws when one is refused (an input rule, one that cannot be made), having changed nothing. */
@@ -467,6 +469,14 @@ export interface ServeView {
     name: string;
     excel: boolean;
     run: boolean;
+    /**
+     * RAS on web, whose page shows the workbook already when the program starts: the print of
+     * the sheets it drew (`viewPrint`) and the sheet it shows. When the program's workbook was
+     * drawn ahead with the same print (`drawAhead`) and that sheet is the active one, the page
+     * is given only what the program changed of it at its start (`ServeSnapshot.view`, not
+     * `full`), and stays as it is.
+     */
+    shown?: { print: string; sheet: string | null };
 }
 
 /**
@@ -516,7 +526,7 @@ export class ServeSession {
 
     constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost, view?: ServeView & { drawings: Uint8Array }) {
         this.out = onOutput;
-        this.view = view ? { name: view.name, excel: view.excel, run: view.run } : null;
+        this.view = view ? { name: view.name, excel: view.excel, run: view.run, shown: view.shown } : null;
         if (view) this.drawings = view.drawings;
         // (The answers are not printed: they are taken from the lines written.)
         const print = (stream: "stdout" | "stderr", text: string) => (stream === "stdout" ? this.lines(text) : onOutput(stream, text));
@@ -752,6 +762,12 @@ export class ServeSession {
                 const own = this.own();
                 if (!own) return null;
                 const controls = this.controls();
+                // (The first time: the page that shows the workbook as it was drawn ahead here.)
+                const shown = this.viewed === null && this.rev < 0 ? this.view.shown : undefined;
+                if (shown && (sheet === null || sheet === shown.sheet) && own.viewPrint() === shown.print) {
+                    this.viewed = own;
+                    this.sheet = sheet;
+                }
                 const same = own === this.viewed && sheet === this.sheet;
                 this.rev = reply.rev;
                 this.controlsRev = controlsRev;

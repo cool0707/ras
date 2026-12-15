@@ -4,7 +4,7 @@
 // Dialogs: when the page is cross-origin isolated (see sw.js), the worker waits on a shared
 // buffer while the page shows the dialog; otherwise they get the answers `ras run` gives.
 
-import init, { Book, readAhead, recordBook, recordForm, setFontDigits, set_language as setLanguage } from "../pkg/ras_wasm.js";
+import init, { Book, compile, drawAhead, readAhead, recordBook, recordForm, setFontDigits, set_language as setLanguage, sheetControls } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
 import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
 
@@ -43,9 +43,13 @@ export type ToWorker =
     /**
      * Made ready ahead of `serve` (RAS on web, as the workbook is shown, before its macros are
      * enabled): the wasm module started, and the workbook `bytes` read (`readAhead`), which the
-     * program opening the same file then takes.
+     * program opening the same file then takes. `compile`: its embedded sources compiled too
+     * (what `compile` takes, but the controls of its sheets and `js`, added here), answered by
+     * `compiled`. `name`: the workbook drawn too, as the page drew it (`drawAhead`; `digits`:
+     * the widths of the fonts' digits the page told, as `fontDigits`), so that the program
+     * gives the page only what it changes of it at its start (`ServeView.shown`).
      */
-    | { type: "prepare"; module: WebAssembly.Module; lang: string; bytes: Uint8Array };
+    | { type: "prepare"; module: WebAssembly.Module; lang: string; bytes: Uint8Array; compile?: Record<string, unknown>; name?: string; digits?: string | null };
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
@@ -63,6 +67,8 @@ export type FromWorker =
     | { type: "formWait" }
     | { type: "formPoll" }
     | { type: "done"; result: ReturnType<typeof runJob>; ms: number }
+    /** The sources `prepare` was given, compiled (`compile`'s answer as JSON); null when they could not be. */
+    | { type: "compiled"; out: string | null }
     | { type: "failed"; message: string }
     /**
      * The answer of a request of the run mode (`id`: the request's; 0 for `start`). `file`: the
@@ -183,9 +189,27 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (m.type === "prepare") {
         try {
             await start(m);
-            readAhead(m.bytes);
         } catch {
-            // (Read when the program opens it.)
+            if (m.compile) post({ type: "compiled", out: null });
+            return;
+        }
+        if (m.compile) {
+            let out: string | null = null;
+            try {
+                out = compile(JSON.stringify({ ...m.compile, sheetControls: JSON.parse(sheetControls(m.bytes)) ?? undefined, js: true }));
+            } catch {
+                // (Compiled by the page.)
+            }
+            post({ type: "compiled", out });
+        }
+        try {
+            readAhead(m.bytes);
+            if (m.name !== undefined) {
+                if (m.digits) setFontDigits(m.digits);
+                drawAhead(m.name, true);
+            }
+        } catch {
+            // (Read when the program opens it; drawn when the page asks.)
         }
         return;
     }

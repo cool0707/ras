@@ -973,20 +973,26 @@ impl Book {
         // (Read ahead of this, the once: [`read_ahead`].)
         let ahead = AHEAD.with(|a| {
             let mut a = a.borrow_mut();
-            if a.as_ref().is_some_and(|(b, _)| b.as_slice() == data) {
-                a.take().map(|(_, book)| book)
+            if a.as_ref().is_some_and(|a| a.bytes.as_slice() == data) {
+                a.take()
             } else {
                 None
             }
         });
-        let inner = match ahead {
-            Some(b) => b,
-            None => book::Book::open_bytes(data).map_err(err)?,
+        let (mut inner, viewed) = match ahead {
+            Some(a) => (a.book, a.drawn),
+            None => (book::Book::open_bytes(data).map_err(err)?, None),
         };
+        if viewed.is_some() {
+            // (Drawn ahead as its page shows it, [`draw_ahead`]: what changes from now on is
+            // what [`Book::view_changes`] gives.)
+            inner.track_changes();
+            inner.take_changes();
+        }
         Ok(Book {
             inner,
             saved_path: String::new(),
-            viewed: None,
+            viewed,
             editing: None,
             held: None,
             calculated: Vec::new(),
@@ -1099,6 +1105,15 @@ impl Book {
         viewed.cache.keep_lent(&mut data);
         self.viewed = Some(viewed);
         Ok(out)
+    }
+
+    /// The print of the sheets a page was given of the workbook ([`Book::view_data`], or drawn
+    /// ahead of the program: [`draw_ahead`]), None when none was: the page that drew the
+    /// workbook's file itself with the same print ([`view_print`]) has the same sheets, and
+    /// takes what changes since ([`Book::view_changes`]) as it is.
+    #[wasm_bindgen(js_name = viewPrint)]
+    pub fn view_print(&self) -> Option<String> {
+        self.viewed.as_ref().map(drawn_print)
     }
 
     /// What changed of the workbook since the page was last given it ([`Book::view_data`], or
@@ -1746,7 +1761,15 @@ thread_local! {
 thread_local! {
     /// The workbook read ahead of the program that opens it ([`read_ahead`]), and its file:
     /// [`Book::from_bytes`] of the same file takes it.
-    static AHEAD: std::cell::RefCell<Option<(Vec<u8>, book::Book)>> = const { std::cell::RefCell::new(None) };
+    static AHEAD: std::cell::RefCell<Option<Ahead>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A workbook read ahead ([`read_ahead`]): its file, and its sheets as its page was given them
+/// when they were drawn ahead too ([`draw_ahead`]).
+struct Ahead {
+    bytes: Vec<u8>,
+    book: book::Book,
+    drawn: Option<Drawn>,
 }
 
 /// Reads the workbook of the file `bytes` ahead of the program that opens it: RAS on web's
@@ -1754,9 +1777,100 @@ thread_local! {
 /// large workbook). The next [`Book::from_bytes`] of the same file takes it.
 #[wasm_bindgen(js_name = readAhead)]
 pub fn read_ahead(bytes: &[u8]) -> Result<(), JsError> {
-    let b = book::Book::open_bytes(bytes).map_err(err)?;
-    AHEAD.with(|a| *a.borrow_mut() = Some((bytes.to_vec(), b)));
+    let book = book::Book::open_bytes(bytes).map_err(err)?;
+    AHEAD.with(|a| {
+        *a.borrow_mut() = Some(Ahead {
+            bytes: bytes.to_vec(),
+            book,
+            drawn: None,
+        });
+    });
     Ok(())
+}
+
+/// The sheets of [`view_page_first`]'s data still to be read (`pending`), in the order the
+/// page reads them: the visible ones first, in the order of their tabs.
+fn pending_order(data: &Json) -> Vec<String> {
+    let sheets = data["sheets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let pending = |visible: bool| {
+        sheets
+            .iter()
+            .filter(move |s| s["pending"] == true && (s["visible"] == "visible") == visible)
+            .filter_map(|s| s["name"].as_str().map(str::to_string))
+    };
+    pending(true).chain(pending(false)).collect()
+}
+
+/// Draws the workbook read ahead ([`read_ahead`]) as the page drew it of the same file
+/// ([`view_page_first`] of its first sheet, then [`view_page_sheets`] of the others in the
+/// page's order), for the program that opens it ([`Book::from_bytes`]) to give the page only
+/// what it changes of it ([`Book::view_changes`]) instead of the whole workbook again: the
+/// print of what was drawn ([`Book::view_print`]), which is that of the page's
+/// ([`view_print`]) when both drew the same. None when no workbook was read ahead.
+#[wasm_bindgen(js_name = drawAhead)]
+pub fn draw_ahead(name: &str, excel: Option<bool>) -> Result<Option<String>, JsError> {
+    let Some(mut ahead) = AHEAD.with(|a| a.borrow_mut().take()) else {
+        return Ok(None);
+    };
+    let limits = view_limits(excel);
+    let drawn = (|| -> Result<Drawn, String> {
+        let b = &mut ahead.book;
+        let count = b.sheet_count();
+        let named = |i: usize| b.sheet_name(i).unwrap_or_default().to_string();
+        let first = (0..count)
+            .find(|&i| b.visible(i) == -1)
+            .map(named)
+            .unwrap_or_else(|| named(0));
+        let mut drawn = Drawn::new(&ahead.bytes, limits, None);
+        drawn.cache = view::SheetCache::lending();
+        let parted = std::rc::Rc::new(view::Parted::default());
+        let mut data = view::data_first(
+            b,
+            name,
+            Some(limits),
+            None,
+            Some(&mut drawn.cache),
+            &first,
+            &parted,
+        )?;
+        let rest = pending_order(&data);
+        drawn.cache.keep_lent(&mut data);
+        drawn.cache.stop_lending();
+        for sheet in rest {
+            view::sheets_part(
+                b,
+                Some(limits),
+                None,
+                Some(&mut drawn.cache),
+                &[sheet],
+                &parted,
+            )?;
+        }
+        Ok(drawn)
+    })();
+    let print = drawn.as_ref().ok().map(|d| drawn_print(d));
+    ahead.drawn = drawn.ok();
+    AHEAD.with(|a| *a.borrow_mut() = Some(ahead));
+    Ok(print)
+}
+
+/// The print of the sheets `d` holds as a page was given them (what they were drawn with, and
+/// [`view::SheetCache::print`]).
+fn drawn_print(d: &Drawn) -> String {
+    format!("{}\n{}", d.key, d.cache.print())
+}
+
+/// The print of the sheets the page drew of the file `bytes` ([`view_page_first`],
+/// [`view_page_sheets`]), as it has them now; None when the sheets kept are of another file.
+/// The macros' worker that drew the same ahead ([`draw_ahead`]) has the same print.
+#[wasm_bindgen(js_name = viewPrint)]
+pub fn view_print(bytes: &[u8]) -> Option<String> {
+    DRAWN.with(|d| {
+        d.borrow()
+            .as_ref()
+            .filter(|d| d.bytes.as_slice() == bytes && d.controls.is_none())
+            .map(drawn_print)
+    })
 }
 
 thread_local! {
@@ -2927,6 +3041,65 @@ mod tests {
         );
         put(&mut page, &patch);
         assert_eq!(cells(&page), cells(&fresh(&mut own)));
+    }
+
+    #[test]
+    fn a_workbook_drawn_ahead_is_the_page_s_when_its_program_starts() {
+        use ras_workbook::RangeRef;
+        let mut b = book::Book::new_book();
+        b.add_sheet(1, Some("Other")).unwrap();
+        for si in 0..2 {
+            let rows: Vec<Vec<book::Val>> = (0..5)
+                .map(|r| vec![book::Val::Num(f64::from(r) + 1.0)])
+                .collect();
+            b.set_values(si, RangeRef::parse("A1:A5").unwrap(), &rows)
+                .unwrap();
+        }
+        b.set_formulas(
+            0,
+            RangeRef::parse("B1").unwrap(),
+            &[vec![book::Val::Text("=A1*2".into())]],
+            false,
+        )
+        .unwrap();
+        let file = b.to_bytes().unwrap();
+        // The page: the first sheet, then the other.
+        assert_eq!(view_print(&file), None);
+        view_page_first(&file, "b.xlsm", Some(true), None).unwrap_or_default();
+        let first = view_print(&file).unwrap();
+        view_page_sheets(&file, vec!["Other".to_string()], Some(true)).unwrap_or_default();
+        let page = view_print(&file).unwrap();
+        // (The print is of what the page was given.)
+        assert_ne!(first, page);
+        // The worker of its macros: read and drawn ahead, with the same print.
+        assert_eq!(draw_ahead("b.xlsm", Some(true)).unwrap_or_default(), None);
+        read_ahead(&file).unwrap_or_default();
+        let ahead = draw_ahead("b.xlsm", Some(true)).unwrap_or_default();
+        assert_eq!(ahead.as_deref(), Some(page.as_str()));
+        // Its program opens the workbook: the one drawn ahead, of which only what the program
+        // changes is drawn again (what it does at its start changes nothing drawn).
+        let mut own = Book::from_bytes(&file).unwrap_or_else(|_| panic!("opens"));
+        assert_eq!(own.view_print().as_deref(), Some(page.as_str()));
+        let call = |own: &mut Book, method: &str, args: Json| {
+            own.call(method, &args.to_string()).unwrap_or_default()
+        };
+        call(&mut own, "setFolder", json!(["/project"]));
+        call(&mut own, "setManual", json!([false]));
+        call(&mut own, "setIteration", json!([false, 100, 0.001]));
+        let patch = own.view_changes(None, Some(true)).unwrap_or_default();
+        assert_eq!(patch.as_deref(), Some(r#"{"sheets":[]}"#));
+        call(&mut own, "setValues", json!([0, 1, 1, 1, 1, 21]));
+        let patch: Json = serde_json::from_str(
+            &own.view_changes(None, Some(true))
+                .unwrap_or_default()
+                .unwrap_or_default(),
+        )
+        .unwrap();
+        let cells = patch["sheets"][0]["cells"].as_array().unwrap();
+        assert!(cells.iter().any(|c| c["r"] == 0 && c["c"] == 1), "{patch}");
+        // (Another file is not the one read ahead: it has nothing drawn.)
+        let other = Book::from_bytes(&file).unwrap_or_else(|_| panic!("opens"));
+        assert_eq!(other.view_print(), None);
     }
 
     #[test]

@@ -245,6 +245,36 @@ impl SheetCache {
         }
     }
 
+    /// A print of what the page was given of the sheets drawn (all of each but its cells: its
+    /// styles and formats by their numbers, its sizes, its objects; and how many pictures):
+    /// two drawings of the same file with the same print are the same to what is drawn again
+    /// in part of them ([`patch`]). RAS on web tells with it that the workbook its macros'
+    /// worker drew ahead is the one its page shows.
+    pub fn print(&self) -> String {
+        let mut names: Vec<&String> = self.shapes.keys().collect();
+        names.sort();
+        // (FNV-1a, 64 bits.)
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |bytes: &[u8]| {
+            for b in bytes {
+                hash = (hash ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for name in &names {
+            feed(name.as_bytes());
+            feed(&[0]);
+            feed(self.shapes[*name].printed().as_bytes());
+            feed(&[0]);
+        }
+        let images = self.parted.images.borrow().count();
+        format!(
+            "{}:{}:{}:{hash:016x}",
+            names.len(),
+            images,
+            self.parted.ids.get()
+        )
+    }
+
     /// The sheets given their first conditional formats by an edit (by name): what the formats
     /// give their cells is told from now on, the cells they give something drawn again.
     pub fn cond_taken(&mut self, names: &[String]) {
