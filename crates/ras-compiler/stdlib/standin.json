@@ -663,6 +663,7 @@
    "Alignment",
    "CharacterType",
    "Delete",
+   "Font",
    "Length",
    "Parent",
    "Start",
@@ -676,6 +677,7 @@
    "Add",
    "Count",
    "Delete",
+   "Font",
    "Item",
    "Parent",
    "Visible"

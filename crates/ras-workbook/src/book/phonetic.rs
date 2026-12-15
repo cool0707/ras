@@ -121,6 +121,16 @@ impl Book {
         Some(out)
     }
 
+    /// The font of the furigana as `Phonetic.Font` reads it: `phonetic_font_json`, with its
+    /// `colorIndex` (xlColorIndexAutomatic -4105 for 自動 or a colour not of the palette).
+    fn phonetic_font_info(&self, id: u32) -> Option<Json> {
+        let theme = self.file.theme().clone();
+        let mut out = self.phonetic_font_json(id, &theme)?;
+        let f = self.phonetic_font(id)?;
+        out["colorIndex"] = json!(self.colour_index(Some(f.color()), -4105.0));
+        Some(out)
+    }
+
     /// The number of the font (`fontId`) that is the font `id` changed as `change` says: one of
     /// the stylesheet like it, or a new one.
     fn phonetic_font_id(&mut self, id: u32, change: &PhoneticFont) -> u32 {
@@ -204,6 +214,7 @@ impl Book {
                 "visible": self.phonetic_visible(si, at),
                 "kind": type_number(sheet.phonetic_type()),
                 "alignment": alignment_number(sheet.alignment()),
+                "font": self.phonetic_font_info(sheet.font_id()),
             }));
         };
         let runs: Vec<Json> = self
@@ -222,6 +233,7 @@ impl Book {
             "visible": self.phonetic_visible(si, at),
             "kind": type_number(shown.phonetic_type()),
             "alignment": alignment_number(shown.alignment()),
+            "font": self.phonetic_font_info(shown.font_id()),
         }))
     }
 

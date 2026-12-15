@@ -2777,6 +2777,7 @@ pub use fit::text_box_size;
 pub(crate) use fit::wide;
 pub use phonetic::{ImeWord, PhoneticFont, readings_of};
 mod format;
+pub(crate) use format::palette_colour;
 mod inspect;
 mod links;
 pub mod live;

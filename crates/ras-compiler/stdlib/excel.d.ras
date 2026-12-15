@@ -2506,8 +2506,14 @@ declare namespace Excel {
          */
         Visible: boolean;
 
-        // その他のメンバー
+        /**
+         * ふりがなのフォント（ふりがなの設定のフォント）。
+         * @en The font of the furigana (the font of Phonetic Settings).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetic.font
+         */
         readonly Font: Font;
+
+        // その他のメンバー
         readonly Application: Application;
         readonly Parent: object;
     }
@@ -2560,13 +2566,19 @@ declare namespace Excel {
          */
         Visible: boolean;
 
+        /**
+         * セルのふりがなのフォント（ふりがなの設定のフォント）。
+         * @en The font of the furigana of the cells (the font of Phonetic Settings).
+         * @see https://learn.microsoft.com/office/vba/api/excel.phonetics.font
+         */
+        readonly Font: Font;
+
         // その他のメンバー
         CharacterType: int;
         Alignment: int;
         readonly Start: int;
         readonly Length: int;
         Text: string;
-        readonly Font: Font;
         readonly Application: Application;
         readonly Parent: object;
     }

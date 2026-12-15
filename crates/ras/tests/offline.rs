@@ -1716,9 +1716,8 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
             // `ws.copy()` makes a new workbook on RAS too; a filter and a sort by a color are
             // the stand-in's, a sort by a custom list is not.
             ("W0514".to_string(), 14),
-            // The objects of the stand-in made as it goes (`Characters`, `ListRows`; a
-            // `SortField` has `dataOption`).
-            ("W0510".to_string(), 17),
+            // The objects of the stand-in made as it goes (`ListRows`; a `SortField` has
+            // `dataOption`; `Phonetic.Font` is a format, as `Characters.Font`).
             ("W0510".to_string(), 19),
         ],
         "{out}"
@@ -3894,7 +3893,8 @@ export function go() {
 /// Furigana in the stand-in as Excel 2021 gives them (ROADMAP 81): `Phonetics.Add` / `Item` /
 /// `Delete`, `Phonetic.CharacterType` / `Text`, `Characters.PhoneticCharacters`, and
 /// `SetPhonetic` / `GetPhonetic`, which take the readings from MS-IME where there is one (else
-/// none, with a warning); `Phonetic.Visible` / `Phonetics.Visible`.
+/// none, with a warning); `Phonetic.Visible` / `Phonetics.Visible`, and `Phonetic.Font` (the
+/// font of the furigana; what it does not keep, remembered while the program runs).
 #[test]
 fn the_stand_in_gives_furigana_as_excel_does() {
     if !has_node() {
@@ -3937,6 +3937,23 @@ export function go() {
     debug.print(`visible: ${c.phonetic.visible} ${Sheet1.range("H2").phonetics.visible}`);
     c.phonetics.visible = false;
     debug.print(`visible: ${c.phonetic.visible} ${Sheet1.range("H2").phonetic.visible}`);
+    // ふりがなの設定's フォント.
+    const f = c.phonetic.font;
+    debug.print(`font: ${f.name} ${f.size} ${f.bold} ${f.underline} ${f.color} ${f.colorIndex}`);
+    f.name = "メイリオ";
+    f.size = 9;
+    f.bold = true;
+    f.underline = xlUnderlineStyleSingle;
+    f.color = rgb(255, 0, 0);
+    f.themeFont = 1;
+    debug.print(`font: ${f.name} ${f.size} ${f.bold} ${f.italic} ${f.underline} ${f.color} ${f.colorIndex} ${f.themeFont}`);
+    debug.print(`font of B2: ${Sheet1.range("B2").phonetic.font.name} ${Sheet1.range("B2").phonetic.font.bold}`);
+    f.colorIndex = 5;
+    debug.print(`font: ${f.color} ${f.colorIndex}`);
+    f.colorIndex = xlColorIndexAutomatic;
+    c.phonetics.font.underline = xlUnderlineStyleNone;
+    debug.print(`font: ${f.color} ${f.colorIndex} ${f.underline}`);
+    try { f.size = 500; debug.print("size ok"); } catch (e) { debug.print(`size ${e.code}`); }
 }
 "#,
     )
@@ -3962,7 +3979,13 @@ export function go() {
         [
             "visible: false",
             "visible: true true",
-            "visible: false true"
+            "visible: false true",
+            "font: 游ゴシック 6 false -4142 0 -4105",
+            "font: メイリオ 9 true false 2 255 3 1",
+            "font of B2: 游ゴシック false",
+            "font: 16711680 5",
+            "font: 0 -4105 -4142",
+            "size 1004",
         ],
         "{out}"
     );

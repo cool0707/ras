@@ -1384,11 +1384,29 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 .unwrap_or_default();
             b.set_phonetics(i, at, &runs).map(|()| Json::Null)
         }
-        // `Phonetic.CharacterType` / `Alignment` of a cell (null: as it is).
+        // `Phonetic.CharacterType` / `Alignment` of a cell (null: as it is), and `Phonetic.Font`
+        // (`{ name, size, bold, italic, underline, color }`, what is changed; null: as it is).
         "setPhoneticShown" => {
             let (i, at) = a.sheet_cell(b, 0)?;
             let n = |k: usize| a.at(k).as_u64().map(|v| v as u8);
-            b.set_phonetic_shown(i, at, n(3), n(4), None)
+            let font = match a.at(5) {
+                Json::Null => None,
+                f => {
+                    // `ColorIndex`: the colour of the palette (else 自動).
+                    let mut f = f.clone();
+                    if let Some(o) = f.as_object_mut()
+                        && let Some(i) = o.remove("colorIndex")
+                    {
+                        let c = i.as_f64().and_then(book::palette_colour);
+                        o.insert(
+                            "color".into(),
+                            c.map_or(Json::Null, |c| format!("#{c:06X}").into()),
+                        );
+                    }
+                    Some(crate::patch::phonetic_font_of(&f)?)
+                }
+            };
+            b.set_phonetic_shown(i, at, n(3), n(4), font.as_ref())
                 .map(|()| Json::Null)
         }
         // `Phonetic.Visible` / `Phonetics.Visible` of a range (ふりがなの表示).

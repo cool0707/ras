@@ -30,7 +30,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 置換 | ✓ Ctrl+H | ✗ | ✓ `Range.replace`（書式の置換は ✗） |
 | 重複の削除 | ✓ | ✓ `removeDuplicates` | ✓ `removeDuplicates` |
 | 区切り位置 | ✓ データ → 区切り位置（区切り文字・固定長、引用符、G/標準・文字列、表示先、プレビュー） | ✓ `textToColumns` | ✓ `Range.textToColumns`（`fieldInfo` の列ごとの形式・日付の並び・削除を含む） |
-| ふりがなの表示・編集・設定 | ✓ ホーム → ふりがなの表示/非表示（亜）とそのメニューのふりがなの編集（Alt+Shift+↑）・ふりがなの設定（種類・配置・フォント）。読みは入力する | ✓ `phonetic` | ✓ `Range.Phonetic`（`visible`・`characterType`・`alignment`）・`Phonetics`（`add`・`delete`）・`setPhonetic`（読みを MS-IME から作る。Windows だけ）。フォントは ✗ |
+| ふりがなの表示・編集・設定 | ✓ ホーム → ふりがなの表示/非表示（亜）とそのメニューのふりがなの編集（Alt+Shift+↑）・ふりがなの設定（種類・配置・フォント）。読みは入力する | ✓ `phonetic` | ✓ `Range.Phonetic`（`visible`・`characterType`・`alignment`・`font`）・`Phonetics`（`add`・`delete`）・`setPhonetic`（読みを MS-IME から作る。Windows だけ） |
 
 ### 書式
 

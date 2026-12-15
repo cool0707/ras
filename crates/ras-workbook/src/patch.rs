@@ -843,7 +843,7 @@ fn phonetic_of(o: &Json, sheet: String) -> Result<Op> {
 
 /// The font of furigana of a `phonetic` edit: `{ "name", "size" (points), "bold", "italic",
 /// "underline", "color": "#RRGGBB" | null (自動) }`, each to change.
-fn phonetic_font_of(f: &Json) -> Result<crate::book::PhoneticFont> {
+pub(crate) fn phonetic_font_of(f: &Json) -> Result<crate::book::PhoneticFont> {
     let wrong = || {
         ras_i18n::tr!(
             "`font` は {\"name\": \"ＭＳ Ｐゴシック\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": false, \"color\": \"#FF0000\"} の形で指定してください",

@@ -396,7 +396,7 @@ fn phonetic_follows_furigana_given() {
     );
     assert_eq!(
         b.phonetics_at(0, a4).unwrap(),
-        serde_json::json!({ "text": true, "runs": [[1, 4, "カナ"]], "visible": false, "kind": 1, "alignment": 1 })
+        serde_json::json!({ "text": true, "runs": [[1, 4, "カナ"]], "visible": false, "kind": 1, "alignment": 1, "font": { "name": "Calibri", "size": 6.0, "colorIndex": -4105.0 } })
     );
     b.set_phonetic_shown(0, a4, Some(2), Some(2), None).unwrap();
     assert_eq!(
@@ -406,7 +406,7 @@ fn phonetic_follows_furigana_given() {
     );
     assert_eq!(
         b.phonetics_at(0, a4).unwrap(),
-        serde_json::json!({ "text": true, "runs": [[1, 4, "かな"]], "visible": false, "kind": 2, "alignment": 2 })
+        serde_json::json!({ "text": true, "runs": [[1, 4, "かな"]], "visible": false, "kind": 2, "alignment": 2, "font": { "name": "Calibri", "size": 6.0, "colorIndex": -4105.0 } })
     );
     b.set_phonetics(0, CellRef::new(0, 0), &[]).unwrap();
     assert_eq!(read(&mut b, "C2", Read::Value), text("東京"), "taken away");

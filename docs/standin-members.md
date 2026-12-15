@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Graphic`・`Excel.HeaderFooter`・`Excel.Page`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-970 / 1550 個のメンバーを互換レイヤーで使えます。
+972 / 1550 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -1025,7 +1025,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Phonetic
 
-8 / 10 個
+9 / 10 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1033,7 +1033,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `application` | `Phonetic.Application` | ✗ |
 | `characterType` | `Phonetic.CharacterType` | ✓ |
 | `delete` | `Phonetic.Delete` | ✓ |
-| `font` | `Phonetic.Font` | ✗ |
+| `font` | `Phonetic.Font` | ✓ |
 | `length` | `Phonetic.Length` | ✓ |
 | `parent` | `Phonetic.Parent` | ✓ |
 | `start` | `Phonetic.Start` | ✓ |
@@ -1042,7 +1042,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Phonetics
 
-6 / 13 個
+7 / 13 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1052,7 +1052,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `characterType` | `Phonetics.CharacterType` | ✗ |
 | `count` | `Phonetics.Count` | ✓ |
 | `delete` | `Phonetics.Delete` | ✓ |
-| `font` | `Phonetics.Font` | ✗ |
+| `font` | `Phonetics.Font` | ✓ |
 | `item` | `Phonetics.Item` | ✓ |
 | `length` | `Phonetics.Length` | ✗ |
 | `parent` | `Phonetics.Parent` | ✓ |
