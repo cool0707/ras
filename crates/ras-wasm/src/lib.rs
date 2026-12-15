@@ -1848,7 +1848,7 @@ pub fn draw_ahead(name: &str, excel: Option<bool>) -> Result<Option<String>, JsE
         }
         Ok(drawn)
     })();
-    let print = drawn.as_ref().ok().map(|d| drawn_print(d));
+    let print = drawn.as_ref().ok().map(drawn_print);
     ahead.drawn = drawn.ok();
     AHEAD.with(|a| *a.borrow_mut() = Some(ahead));
     Ok(print)
