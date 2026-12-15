@@ -27,9 +27,17 @@
         setBusy(true);
         vscode.postMessage({ type });
     }
+    // (The page shows that it waits, `body.busy`, only once it has waited a while: the class
+    // gives every cell another cursor, and putting it and taking it off for an edit answered at
+    // once was a quarter of what typing into a cell of a large sheet took.)
+    const BUSY_SHOWN_AFTER = 200;
+    let busyShown = 0;
     function setBusy(on) {
         busy = on;
-        document.body.classList.toggle("busy", on);
+        clearTimeout(busyShown);
+        busyShown = 0;
+        if (on) busyShown = setTimeout(() => document.body.classList.add("busy"), BUSY_SHOWN_AFTER);
+        else if (document.body.classList.contains("busy")) document.body.classList.remove("busy");
     }
     function setClip(c) {
         clip = c;

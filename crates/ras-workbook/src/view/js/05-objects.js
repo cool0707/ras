@@ -117,7 +117,7 @@
     function anchorOf(x, y) {
         const v = view;
         const c = lineAt(v.cols, (i) => columnLeft(v, i), x);
-        const r = lineAt(v.rows.map((row) => row[0]), (i) => rowTop(v, i), y);
+        const r = lineAt(v.rowNumbers(), (i) => rowTop(v, i), y);
         const round = (n) => Math.round(n * 100) / 100;
         return { at: address(r, c), dx: round(Math.max(0, x - columnLeft(v, c)) / (formulas ? 2 : 1)), dy: round(Math.max(0, y - rowTop(v, r))) };
     }
@@ -1058,7 +1058,7 @@
     function nearestBorder(cols, p) {
         const v = view;
         const at = cols ? (i) => columnLeft(v, i) : (i) => rowTop(v, i);
-        const i = lineAt(cols ? v.cols : v.rows.map((row) => row[0]), at, p);
+        const i = lineAt(cols ? v.cols : v.rowNumbers(), at, p);
         const [a, b] = [at(i), at(i + 1)];
         return p - a <= b - p ? a : b;
     }

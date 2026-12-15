@@ -67,6 +67,22 @@ impl Shape {
         Shape { head, meta }
     }
 
+    /// What the page was given of the sheet besides its cells, as text (for
+    /// [`super::SheetCache::print`]).
+    pub(crate) fn printed(&self) -> String {
+        format!(
+            "{}\n{:?}\n{}\n{:?}",
+            serde_json::to_string(&self.head).unwrap_or_default(),
+            self.meta.reach.map(|c| (c.row, c.col)),
+            self.meta.objects,
+            self.meta
+                .reads
+                .iter()
+                .map(|(si, r)| (*si, r.start.row, r.start.col, r.end.row, r.end.col))
+                .collect::<Vec<_>>(),
+        )
+    }
+
     /// The pages of the sheet worked out again ([`super::pages_again`]): what its objects gave
     /// when it was drawn (the cell they reach to, it has some).
     pub(crate) fn objects_reach(&self) -> (Option<CellRef>, bool) {
@@ -234,6 +250,11 @@ fn shift_cache(book: &Book, cache: &mut SheetCache, moves: &[Moved]) -> Option<V
                     Some(((to.row, to.col), fx))
                 })
                 .collect();
+        }
+        // (Cells written as text as they were drawn: the sheet is drawn again when it is
+        // taken again, not read here, megabytes for a large sheet.)
+        if cache.sheets.get(name).is_some_and(super::is_written) {
+            cache.sheets.remove(name);
         }
         if let Some(Json::Array(cells)) = cache
             .sheets
@@ -449,7 +470,7 @@ fn cells_patch(
             ids: &parted.ids,
             images: &parted.images,
         });
-        let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again))?;
+        let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again), false)?;
         let meta = with_objects.then(|| Meta::of(&mut drawn, false));
         let Json::Object(mut sheet) = drawn.sheet else {
             return Ok(None);
@@ -529,6 +550,11 @@ fn cells_patch(
         shape.head.insert("styles".into(), Json::Array(styles));
         shape.head.insert("formats".into(), Json::Array(formats));
         shape.head.insert("icons".into(), Json::Object(icons_now));
+        // (Cells written as text as they were drawn: the sheet is drawn again when it is taken
+        // again, not read here, megabytes for a large sheet.)
+        if cache.sheets.get(&name).is_some_and(super::is_written) {
+            cache.sheets.remove(&name);
+        }
         if let Some(Json::Object(whole)) = cache.sheets.get_mut(&name) {
             for key in ["styles", "formats", "icons"] {
                 whole.insert(key.into(), shape.head[key].clone());

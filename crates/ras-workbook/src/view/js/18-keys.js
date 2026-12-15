@@ -561,7 +561,7 @@
             if (!view) return;
             const before = [view.nrows, view.ncols, view.head];
             view.fill();
-            view.hydrate();
+            view.hydrateNear();
             if (view.ncols !== before[1]) refreshOverflow(view, before[1]);
             // Wider row headers (more digits) move the columns: the objects follow.
             if (view.head !== before[2]) placeObjects(view);

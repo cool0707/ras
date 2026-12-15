@@ -137,7 +137,8 @@ impl Drawn {
             bytes: bytes.to_vec(),
             key: drawn_key(limits, controls),
             limits,
-            cache: Default::default(),
+            // (The cells written as text as they are drawn: the data is written with `text`.)
+            cache: view::SheetCache::written(),
             controls: None,
             left: None,
         }
