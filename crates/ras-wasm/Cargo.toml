@@ -27,3 +27,6 @@ wasm-bindgen = "=0.2.130"
 # umya-spreadsheet draws random numbers (rand → getrandom), from the browser's crypto on wasm32.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
+# The allocator: Rust's own on wasm32 (dlmalloc) took a quarter of the time a large workbook
+# took to open.
+talc = "5.2"

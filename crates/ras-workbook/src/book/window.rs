@@ -236,7 +236,8 @@ impl Book {
         let (rows, cols, frozen, pane_top) = panes(v);
         // A split that is not frozen is where its lines are (twips from the top left of the
         // window, the headings with them): the rows and columns above it and to its left.
-        let sizes = self.sizes(si);
+        // (Only for a split: the sizes of all the rows, a while for a large sheet.)
+        let sizes = v.pane().and_then(|_| self.sizes(si));
         let (split_rows, split_cols, split_v, split_h) = match (&sizes, v.pane()) {
             (Some(s), Some(p)) => {
                 let (head_h, head_w) = headings(zoom, s.default_h(), top.row);

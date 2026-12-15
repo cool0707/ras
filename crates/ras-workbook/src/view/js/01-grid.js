@@ -387,12 +387,23 @@
     // The height Excel fits a row to for a cell with `css` (px): the font's ascent and descent at
     // its size in whole pixels, and 2 px (Calibri 11: 20, Arial 11: 19, Arial 10: 17). The
     // workbook's font: the sheet's default height.
+    // (Kept by the CSS and the workbook's font: a sheet has few of them, hundreds of thousands
+    // of cells.)
+    const fitsOfCss = new Map();
     function fitOfCss(sheet, css) {
         const f = bookFont(sheet);
-        const { family, pt } = fontOfCss(sheet, css);
-        if (family === f.css && pt === f.size) return sheet.defaultHeight;
-        const [a, d] = metricsOf(family, Math.round((pt * 96) / 72));
-        return Math.min(545, a + d + 2);
+        const k = `${f.css}\u0001${f.size}\u0001${sheet.defaultHeight}\u0001${css || ""}`;
+        let px = fitsOfCss.get(k);
+        if (px === undefined) {
+            const { family, pt } = fontOfCss(sheet, css);
+            if (family === f.css && pt === f.size) px = sheet.defaultHeight;
+            else {
+                const [a, d] = metricsOf(family, Math.round((pt * 96) / 72));
+                px = Math.min(545, a + d + 2);
+            }
+            fitsOfCss.set(k, px);
+        }
+        return px;
     }
     // The height Excel fits a row to for a cell with `css` whose text is in `runs` (its
     // characters' fonts, the tallest counts).
@@ -402,7 +413,14 @@
         return px;
     }
     // The CSS of a cell with the font name and size of a run.
+    const runFonts = new Map();
     function withRunFont(css, f) {
+        const k = `${css || ""}\u0001${f.name || ""}\u0001${f.size || ""}`;
+        let out = runFonts.get(k);
+        if (out === undefined) runFonts.set(k, (out = runFontCss(css, f)));
+        return out;
+    }
+    function runFontCss(css, f) {
         let out = css || "";
         const put = (prop, value) => (out = new RegExp(`${prop}:[^;]*;?`).test(out) ? out.replace(new RegExp(`${prop}:[^;]*;?`), `${prop}:${value};`) : `${out}${prop}:${value};`);
         if (f.name) put("font-family", fontFamily(f.name));

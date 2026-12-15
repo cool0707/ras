@@ -866,6 +866,39 @@ test("RAS on web: the sheets printed, and the workbook's data drawn as far as it
     assert.match(html, /row 2000/);
 });
 
+test("RAS on web: a workbook drawn first, its page made around its data, its pages again, read ahead", async () => {
+    const { readAhead, setFontDigits, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPagesAgain } = await import("../pkg/ras_wasm.js");
+    // (Text that would end the page's script element, put in it as JSON.)
+    const rows = Array.from({ length: 300 }, (_, i) => [i + 1, i === 4 ? "</script><!-- x" : `row ${i + 1}`]);
+    const bytes = editBook(book(), JSON.stringify([{ op: "values", sheet: "Sheet1", at: "A1", rows }]));
+    // The data with the index of its sheets, which the host reads instead of the data.
+    const [data, index] = viewPageFirst(bytes, "First.xlsx", true);
+    const sheets = JSON.parse(data).sheets as { name: string; visible?: string; pending?: boolean }[];
+    assert.deepEqual(JSON.parse(index), sheets.map((x) => ({ name: x.name, visible: x.visible ?? null, pending: x.pending ?? null })));
+    assert.equal(sheets[0].name, "Sheet1");
+    // The page made of its parts around the data, as RAS on web puts it in: the same page.
+    const [head, tail] = viewPageParts("First.xlsx");
+    const embedded = data.replace(/<\/|<!--/g, (m) => (m === "</" ? "\\u003c/" : "\\u003c!--"));
+    assert.equal(head + embedded + tail, viewPageOf(data));
+    assert.doesNotMatch(embedded, /<\/script|<!--/);
+    // The pages worked out again once the fonts' digits are told: by the sheets drawn.
+    setFontDigits(JSON.stringify({ Calibri: 0.6 }));
+    const pages = JSON.parse(viewPagesAgain(bytes, true));
+    assert.deepEqual(Object.keys(pages), ["Sheet1"]);
+    // (As the workbook drawn whole again gives them.)
+    assert.deepEqual(pages.Sheet1, JSON.parse(viewPageData(bytes, "First.xlsx", undefined, "", true, true)).sheets[0].pages);
+    assert.throws(() => viewPagesAgain(book(), true), /drawn changed/);
+    setFontDigits(JSON.stringify({}));
+    // Read ahead: the program's workbook of the same file is the one read, of another its own.
+    readAhead(bytes);
+    const other = Book.fromBytes(book());
+    const cell = (b: Book, row: number, col: number) => (JSON.parse(b.call("get", JSON.stringify(["Sheet1", row, col, row, col, "Value2"]))) as unknown[][])[0][0];
+    assert.equal(cell(other, 5, 2) ?? null, null);
+    const same = Book.fromBytes(bytes);
+    assert.equal(cell(same, 5, 2), "</script><!-- x");
+    assert.equal(cell(Book.fromBytes(bytes), 5, 2), "</script><!-- x", "read again");
+});
+
 test("RAS on web: the embedded sources are read, run by name and kept when saved", async () => {
     const { keepParts, packBook, readWeb } = await import("../pkg/ras_wasm.js");
     const toml = '[project]\nname = "Web"\nworkbook = "C:/work/Web.xlsx"\n';

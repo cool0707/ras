@@ -95,10 +95,26 @@ impl Book {
                 }
             }
         }
-        self.cell_infos(si, at)
+        self.cell_infos(si, at, true)
     }
 
-    /// [`Book::cells`] of the cells `list` only (those of them with content), row by row.
+    /// [`Book::cells`] without the formulas in R1C1 (`r1c1` is None): for drawing the cells,
+    /// which shows them in A1 only.
+    pub(crate) fn cells_drawn(&mut self, si: usize, r: RangeRef) -> Result<Vec<CellInfo>> {
+        self.check_sheet(si)?;
+        self.flush();
+        let mut at: Vec<CellRef> = self.stored_at(si, r);
+        if let Some(sh) = self.spills(si) {
+            for (c, v) in sh.values().iter() {
+                if r.contains(*c) && !v.is_empty() {
+                    at.push(*c);
+                }
+            }
+        }
+        self.cell_infos(si, at, false)
+    }
+
+    /// [`Book::cells_drawn`] of the cells `list` only (those of them with content), row by row.
     pub(crate) fn cells_at(&mut self, si: usize, list: &[CellRef]) -> Result<Vec<CellInfo>> {
         self.check_sheet(si)?;
         self.flush();
@@ -111,7 +127,7 @@ impl Book {
                 }
             }
         }
-        self.cell_infos(si, at)
+        self.cell_infos(si, at, false)
     }
 
     /// [`Book::cells_at`] with the values of the cells only (what they are: numbers, texts,
@@ -143,8 +159,9 @@ impl Book {
             .collect())
     }
 
-    /// What the cells `at` (those with content) hold, row by row.
-    fn cell_infos(&mut self, si: usize, mut at: Vec<CellRef>) -> Result<Vec<CellInfo>> {
+    /// What the cells `at` (those with content) hold, row by row; their formulas in R1C1 too
+    /// when `r1c1`.
+    fn cell_infos(&mut self, si: usize, mut at: Vec<CellRef>, r1c1: bool) -> Result<Vec<CellInfo>> {
         at.sort_by_key(|c| (c.row, c.col));
         at.dedup();
         let mut out = Vec::with_capacity(at.len());
@@ -159,7 +176,7 @@ impl Book {
             let (formula, r1c1) = if has_formula {
                 (
                     Some(text_of(self.read(si, c, Read::Formula2))),
-                    Some(text_of(self.read(si, c, Read::FormulaR1C1))),
+                    r1c1.then(|| text_of(self.read(si, c, Read::FormulaR1C1))),
                 )
             } else {
                 (None, None)
