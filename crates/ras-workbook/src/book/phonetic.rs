@@ -3,7 +3,7 @@
 //! readings are kept in the characters the cell shows them in (its `CharacterType`), and the
 //! formulas that read the cell (`PHONETIC`) are calculated again.
 
-use gridcraft_core::CellRef;
+use gridcraft_core::{CellRef, RangeRef};
 use serde_json::{Value as Json, json};
 use umya_spreadsheet::{PhoneticAlignment, PhoneticProperties, PhoneticType};
 
@@ -11,7 +11,7 @@ use super::{Book, Result, coord};
 
 /// `XlPhoneticCharacterType` of a kind: xlKatakanaHalf 0, xlKatakana 1, xlHiragana 2,
 /// xlNoConversion 3.
-fn type_number(t: PhoneticType) -> u8 {
+pub(super) fn type_number(t: PhoneticType) -> u8 {
     match t {
         PhoneticType::HalfwidthKatakana => 0,
         PhoneticType::FullwidthKatakana => 1,
@@ -31,7 +31,7 @@ fn type_of(n: u8) -> Option<PhoneticType> {
 }
 
 /// `XlPhoneticAlignment`: xlPhoneticAlignNoControl 0, Left 1, Center 2, Distributed 3.
-fn alignment_number(a: PhoneticAlignment) -> u8 {
+pub(super) fn alignment_number(a: PhoneticAlignment) -> u8 {
     match a {
         PhoneticAlignment::NoControl => 0,
         PhoneticAlignment::Left => 1,
@@ -55,7 +55,132 @@ fn in_kind(reading: &str, kind: PhoneticType) -> String {
     gridcraft_functions::phonetic_form(reading, Some(kind.as_str()))
 }
 
+/// The font of furigana as ふりがなの設定 changes it (its フォント): None in a field keeps what
+/// it is. `size` in points, `underline` Excel's kind (`none`, `single`, `double`,
+/// `singleAccounting`, `doubleAccounting`), `color` `#RRGGBB` (None in it: 自動).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PhoneticFont {
+    pub name: Option<String>,
+    pub size: Option<f64>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<String>,
+    pub color: Option<Option<String>>,
+}
+
+impl PhoneticFont {
+    /// Changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == PhoneticFont::default()
+    }
+}
+
 impl Book {
+    /// The font of furigana by `fontId` `id`: the stylesheet's, when it is smaller than the
+    /// Normal style's font, as the furigana font of a workbook Excel made is (游ゴシック 6 to the
+    /// 11 of the text); else (a workbook made by another program, whose second font is another)
+    /// the Normal style's font at 6/11 of its size.
+    fn phonetic_font(&self, id: u32) -> Option<umya_spreadsheet::Font> {
+        let normal = self.file.font_by_id(0)?;
+        let size = |f: &umya_spreadsheet::Font| if f.size() > 0.0 { f.size() } else { 11.0 };
+        if let Some(f) = self.file.font_by_id(id)
+            && (id == 0 || size(&f) < size(&normal))
+        {
+            return Some(f);
+        }
+        let mut f = umya_spreadsheet::Font::default();
+        f.set_name_with_scheme(normal.name(), normal.scheme())
+            .set_size((size(&normal) * 6.0 / 11.0 * 2.0).round() / 2.0);
+        f.set_font_char_set(normal.font_char_set().clone())
+            .set_font_family_numbering(normal.font_family_numbering().clone());
+        Some(f)
+    }
+
+    /// The font furigana are drawn in by `fontId` `id` ([`Book::phonetic_font`]):
+    /// `{ name, size, b, i, u, color }` as the page draws a font.
+    pub(super) fn phonetic_font_json(
+        &self,
+        id: u32,
+        theme: &umya_spreadsheet::drawing::Theme,
+    ) -> Option<Json> {
+        let f = self.phonetic_font(id)?;
+        let mut out =
+            json!({ "name": f.name(), "size": if f.size() > 0.0 { f.size() } else { 11.0 } });
+        if f.bold() {
+            out["b"] = json!(true);
+        }
+        if f.italic() {
+            out["i"] = json!(true);
+        }
+        let u = umya_spreadsheet::EnumTrait::value_string(f.font_underline().val());
+        if u != "none" {
+            out["u"] = json!(u);
+        }
+        if let Some(c) = super::view::css_color(f.color(), theme) {
+            out["color"] = json!(c);
+        }
+        Some(out)
+    }
+
+    /// The font of the furigana as `Phonetic.Font` reads it: `phonetic_font_json`, with its
+    /// `colorIndex` (xlColorIndexAutomatic -4105 for 自動 or a colour not of the palette).
+    fn phonetic_font_info(&self, id: u32) -> Option<Json> {
+        let theme = self.file.theme().clone();
+        let mut out = self.phonetic_font_json(id, &theme)?;
+        let f = self.phonetic_font(id)?;
+        out["colorIndex"] = json!(self.colour_index(Some(f.color()), -4105.0));
+        Some(out)
+    }
+
+    /// The number of the font (`fontId`) that is the font `id` changed as `change` says: one of
+    /// the stylesheet like it, or a new one.
+    fn phonetic_font_id(&mut self, id: u32, change: &PhoneticFont) -> u32 {
+        if change.is_empty() {
+            return id;
+        }
+        let Some(mut f) = self.phonetic_font(id) else {
+            return id;
+        };
+        // The second font is the one the texts' furigana are in when they name none of their own
+        // (`fontId="1"`, as every workbook Excel writes has): a stylesheet without it gets it
+        // first, so that a new font is not taken for it.
+        if self.file.font_by_id(1).is_none()
+            && let Some(d) = self.phonetic_font(1)
+        {
+            self.file.font_id_of(&d);
+        }
+        if let Some(n) = &change.name {
+            // (Not the theme's font any more.)
+            f.set_name_with_scheme(n.as_str(), "none");
+        }
+        if let Some(s) = change.size {
+            f.set_size(s);
+        }
+        if let Some(b) = change.bold {
+            f.set_bold(b);
+        }
+        if let Some(i) = change.italic {
+            f.set_italic(i);
+        }
+        match change.underline.as_deref() {
+            None => {}
+            Some("none") => {
+                f.set_font_underline(umya_spreadsheet::Underline::default());
+            }
+            Some(u) => {
+                f.set_underline(u);
+            }
+        }
+        if let Some(c) = &change.color {
+            let mut color = umya_spreadsheet::Color::default();
+            if let Some(c) = c {
+                color.set_argb_str(format!("FF{}", c.trim_start_matches('#').to_uppercase()));
+            }
+            f.set_color(color);
+        }
+        self.file.font_id_of(&f)
+    }
+
     /// The text of the cell `at` (a constant text; None for a number, a formula or nothing) and
     /// how its furigana are shown.
     fn phonetic_cell(&self, si: usize, at: CellRef) -> Option<(String, PhoneticProperties)> {
@@ -74,8 +199,8 @@ impl Book {
     }
 
     /// The furigana of the cell `at`, as `Range.Phonetic` and `Phonetics` read them:
-    /// `{ text, runs: [[start (from 1), length, reading]], kind, alignment }` (in UTF-16 code
-    /// units; `kind` and `alignment` Excel's numbers). `text` false: the cell holds no text (a
+    /// `{ text, runs: [[start (from 1), length, reading]], visible, kind, alignment }` (in UTF-16
+    /// code units; `kind` and `alignment` Excel's numbers; `visible` whether they are shown). `text` false: the cell holds no text (a
     /// number, a formula, nothing), whose kind is the sheet's.
     pub fn phonetics_at(&self, si: usize, at: CellRef) -> Result<Json> {
         self.check_sheet(si)?;
@@ -89,8 +214,10 @@ impl Book {
             return Ok(json!({
                 "text": false,
                 "runs": [],
+                "visible": self.phonetic_visible(si, at),
                 "kind": type_number(sheet.phonetic_type()),
                 "alignment": alignment_number(sheet.alignment()),
+                "font": self.phonetic_font_info(sheet.font_id()),
             }));
         };
         let runs: Vec<Json> = self
@@ -106,8 +233,10 @@ impl Book {
         Ok(json!({
             "text": true,
             "runs": runs,
+            "visible": self.phonetic_visible(si, at),
             "kind": type_number(shown.phonetic_type()),
             "alignment": alignment_number(shown.alignment()),
+            "font": self.phonetic_font_info(shown.font_id()),
         }))
     }
 
@@ -142,7 +271,8 @@ impl Book {
     }
 
     /// `Range.Phonetic.CharacterType` and `Alignment` given to the cell `at` (Excel's numbers;
-    /// None: as it is): its readings are kept in the new characters. A cell without text keeps
+    /// None: as it is), and the font of its furigana changed (ふりがなの設定's フォント, a font of
+    /// the stylesheet): its readings are kept in the new characters. A cell without text keeps
     /// nothing.
     pub fn set_phonetic_shown(
         &mut self,
@@ -150,12 +280,17 @@ impl Book {
         at: CellRef,
         kind: Option<u8>,
         alignment: Option<u8>,
+        font: Option<&PhoneticFont>,
     ) -> Result<()> {
         self.check_sheet(si)?;
         self.flush();
         let Some((_, mut shown)) = self.phonetic_cell(si, at) else {
             return Ok(());
         };
+        if let Some(font) = font {
+            let id = self.phonetic_font_id(shown.font_id(), font);
+            shown.set_font_id(id);
+        }
         let kind = kind.and_then(type_of);
         if let Some(k) = kind {
             shown.set_phonetic_type(k);
@@ -180,6 +315,116 @@ impl Book {
             v.set_phonetic_properties(Some(&shown));
         }
         self.touch(si, at);
+        Ok(())
+    }
+}
+
+impl Book {
+    /// The cells of `r` an edit of how furigana are shown writes to: every cell of a range, and
+    /// of whole rows or columns those within the cells used.
+    fn phonetic_cells(&mut self, si: usize, r: RangeRef) -> Vec<CellRef> {
+        let r = if r.is_full_cols() || r.is_full_rows() {
+            match self.used_range(si).and_then(|u| u.intersection(&r)) {
+                Some(u) => u,
+                None => return Vec::new(),
+            }
+        } else {
+            r
+        };
+        r.iter().collect()
+    }
+
+    /// Excel's "ふりがなの表示" (`Range.Phonetic.Visible`): whether the furigana of the cells
+    /// of `r` are shown (the cell's `ph`). Shown: every cell of the range takes it (of whole rows
+    /// or columns, those within the cells used), so that text typed into it later shows its
+    /// furigana; not shown: the cells that are.
+    pub fn set_phonetic_visible(&mut self, si: usize, r: RangeRef, on: bool) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let cells = if on {
+            if r.count() > 1_000_000 && !(r.is_full_cols() || r.is_full_rows()) {
+                return Err(ras_i18n::tr!(
+                    "ふりがなを表示する範囲が大きすぎます",
+                    "The range to show the furigana of is too large"
+                )
+                .into());
+            }
+            self.phonetic_cells(si, r)
+        } else {
+            self.file_cells_in(si, r)
+        };
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            for at in cells {
+                if on {
+                    if !ws.cell(coord(at)).is_some_and(|c| c.show_phonetic()) {
+                        ws.cell_mut(coord(at)).set_show_phonetic(true);
+                    }
+                } else if let Some(c) = ws.existing_cell_mut(coord(at)) {
+                    c.set_show_phonetic(false);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Excel's "ふりがなの編集" of the cell `at`: its text given these readings (`(start, end,
+    /// reading)` in UTF-16 code units from 0, an end of `u32::MAX` the end of the text; none: no
+    /// furigana). A cell without text (a number, a formula, nothing) is refused, as Excel has
+    /// none to edit.
+    pub fn edit_readings(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        readings: &[(u32, u32, String)],
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let Some((text, _)) = self.phonetic_cell(si, at) else {
+            return Err(ras_i18n::tr!(
+                "ふりがなを付けられるのは文字列の定数のセルだけです",
+                "Only a cell holding a text constant takes furigana"
+            )
+            .into());
+        };
+        let len = text.encode_utf16().count() as u32;
+        let mut runs = Vec::with_capacity(readings.len());
+        for (s, e, r) in readings {
+            let e = if *e == u32::MAX { len } else { *e };
+            if *s >= e || e > len {
+                return Err(ras_i18n::trf!(
+                    "ふりがなの位置がセルの文字列（{len} 文字）の外です",
+                    "The furigana are placed outside the text of the cell ({len} characters)"
+                ));
+            }
+            runs.push((*s, e, r.clone()));
+        }
+        self.set_phonetics(si, at, &runs)
+    }
+
+    /// Whether the furigana of the cell `at` are shown (its `ph`).
+    pub fn phonetic_visible(&self, si: usize, at: CellRef) -> bool {
+        self.file
+            .sheet(si)
+            .ok()
+            .and_then(|ws| ws.cell(coord(at)))
+            .is_some_and(|c| c.show_phonetic())
+    }
+
+    /// Excel's "ふりがなの設定" of the cells of `r`: the characters of their furigana, how they
+    /// are aligned (Excel's numbers; None: as they are) and their font, for each cell with text.
+    pub fn set_phonetic_shown_in(
+        &mut self,
+        si: usize,
+        r: RangeRef,
+        kind: Option<u8>,
+        alignment: Option<u8>,
+        font: Option<&PhoneticFont>,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        for at in self.file_cells_in(si, r) {
+            self.set_phonetic_shown(si, at, kind, alignment, font)?;
+        }
         Ok(())
     }
 }

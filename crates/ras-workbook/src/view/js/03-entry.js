@@ -788,8 +788,8 @@
         // and to the lines of the text the cell wraps (not a merged cell's).
         if ((runs || (breaks && !merged)) && !(v.protection && !(v.protection.allow || {}).formatRows)) {
             const cells = (v.cells || []).filter((c) => c.r === ar && !(c.c === ac));
-            let px = merged ? fitOfRuns(v, myCss, runs) : fitOfCell(v, myCss, runs, text, ac);
-            for (const c of cells) px = Math.max(px, fitOfCell(v, css(c), c.rt, c.t, c.c));
+            let px = merged ? fitOfRuns(v, myCss, runs) : fitOfCell(v, myCss, runs, text, ac, phoneticShown(mine) && mine.ph);
+            for (const c of cells) px = Math.max(px, fitOfCell(v, css(c), c.rt, c.t, c.c, phoneticShown(c) && c.ph));
             if (!(v.customRows || []).includes(ar) && height(v, ar) > 0 && px > height(v, ar)) ops.push({ op: "fit", sheet, rows: [[ar, px]] });
         }
         postEdit(ops);

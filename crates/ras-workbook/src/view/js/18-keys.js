@@ -444,6 +444,12 @@
             manageNames();
             return;
         }
+        // Alt+Shift+↑: ふりがなの編集.
+        if (view && editable && e.altKey && e.shiftKey && !ctrl && key === "ArrowUp" && sel && !dialog) {
+            e.preventDefault();
+            askPhoneticEdit();
+            return;
+        }
         // (F5 only where cells are edited: elsewhere it reloads the page, or goes on debugging.)
         if (view && ((key === "F5" && editable && !e.altKey && !ctrl && !e.shiftKey) || (ctrl && !e.altKey && !e.shiftKey && (key === "g" || key === "G")))) {
             e.preventDefault();

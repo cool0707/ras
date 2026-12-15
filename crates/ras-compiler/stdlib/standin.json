@@ -663,10 +663,12 @@
    "Alignment",
    "CharacterType",
    "Delete",
+   "Font",
    "Length",
    "Parent",
    "Start",
-   "Text"
+   "Text",
+   "Visible"
   ],
   "excel": []
  },
@@ -675,8 +677,10 @@
    "Add",
    "Count",
    "Delete",
+   "Font",
    "Item",
-   "Parent"
+   "Parent",
+   "Visible"
   ],
   "excel": []
  },

@@ -21,6 +21,11 @@ const DEFAULT_FONT: &str = "游ゴシック";
 const NONE: f64 = -4142.0;
 const AUTOMATIC: f64 = -4105.0;
 
+/// The colour of `ColorIndex` `i` (1 to 56) of Excel's default palette, as RGB.
+pub(crate) fn palette_colour(i: f64) -> Option<u32> {
+    (1.0..=56.0).contains(&i).then(|| PALETTE[i as usize - 1])
+}
+
 /// Excel's default palette (`ColorIndex` 1 to 56), as RGB.
 const PALETTE: [u32; 56] = [
     0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x800000,
@@ -188,7 +193,7 @@ impl Book {
         u32::from_str_radix(hex, 16).unwrap_or(0)
     }
 
-    fn colour_index(&self, c: Option<&Color>, none: f64) -> f64 {
+    pub(super) fn colour_index(&self, c: Option<&Color>, none: f64) -> f64 {
         let Some(c) = c.filter(|c| c.has_value()) else {
             return none;
         };

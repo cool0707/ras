@@ -530,6 +530,7 @@ pub const METHODS: &[&str] = &[
     "phonetics",
     "setPhonetics",
     "setPhoneticShown",
+    "setPhoneticVisible",
     "setRich",
     "pageBreaks",
     "setPageBreak",
@@ -756,7 +757,7 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "setIteration" | "calculatedSheets" | "udfResults" | "touchVolatile" | "setPhonetics"
-        | "setPhoneticShown" => Effect::Cells,
+        | "setPhoneticShown" | "setPhoneticVisible" => Effect::Cells,
         "setFormat" | "setNumberFormat" | "clearFormats" | "clear" | "setRich" => {
             match a.sheet_range(b, 0) {
                 Ok((si, r)) => Effect::Range(si, crate::book::live::around(r)),
@@ -1383,11 +1384,36 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 .unwrap_or_default();
             b.set_phonetics(i, at, &runs).map(|()| Json::Null)
         }
-        // `Phonetic.CharacterType` / `Alignment` of a cell (null: as it is).
+        // `Phonetic.CharacterType` / `Alignment` of a cell (null: as it is), and `Phonetic.Font`
+        // (`{ name, size, bold, italic, underline, color }`, what is changed; null: as it is).
         "setPhoneticShown" => {
             let (i, at) = a.sheet_cell(b, 0)?;
             let n = |k: usize| a.at(k).as_u64().map(|v| v as u8);
-            b.set_phonetic_shown(i, at, n(3), n(4)).map(|()| Json::Null)
+            let font = match a.at(5) {
+                Json::Null => None,
+                f => {
+                    // `ColorIndex`: the colour of the palette (else 自動).
+                    let mut f = f.clone();
+                    if let Some(o) = f.as_object_mut()
+                        && let Some(i) = o.remove("colorIndex")
+                    {
+                        let c = i.as_f64().and_then(book::palette_colour);
+                        o.insert(
+                            "color".into(),
+                            c.map_or(Json::Null, |c| format!("#{c:06X}").into()),
+                        );
+                    }
+                    Some(crate::patch::phonetic_font_of(&f)?)
+                }
+            };
+            b.set_phonetic_shown(i, at, n(3), n(4), font.as_ref())
+                .map(|()| Json::Null)
+        }
+        // `Phonetic.Visible` / `Phonetics.Visible` of a range (ふりがなの表示).
+        "setPhoneticVisible" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.set_phonetic_visible(i, r, a.at(5).as_bool().unwrap_or(false))
+                .map(|()| Json::Null)
         }
         "setRich" => {
             let (i, r) = a.sheet_range(b, 0)?;

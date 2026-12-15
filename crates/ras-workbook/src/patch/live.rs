@@ -1045,6 +1045,13 @@ fn taken_and_made(
             book.mark_changed(si, RangeRef::new(*at, *at));
             Redraw::sheet(&mut redraw.objects, si);
         }
+        // Furigana: the cells, which hold them and whether they are shown.
+        Op::Phonetic { sheet, range, .. } => {
+            let si = sheet_index(book, sheet)?;
+            steps.push(Step::Cells(book.save_cells(si, *range)));
+            made(book)?;
+            book.mark_changed(si, *range);
+        }
         Op::Link { sheet, range, .. } => {
             let si = sheet_index(book, sheet)?;
             steps.push(Step::Cells(book.save_cells(si, *range)));

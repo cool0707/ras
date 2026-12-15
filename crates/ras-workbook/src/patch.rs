@@ -272,6 +272,20 @@ pub enum Op {
         link: Option<Link>,
         exact: bool,
     },
+    /// The furigana of the cells of `range` (ROADMAP 81): Excel's "ふりがなの表示" (`visible`),
+    /// "ふりがなの設定" (`kind`, `alignment`: `XlPhoneticCharacterType` and
+    /// `XlPhoneticAlignment`'s numbers; `font`: its フォント) and, of one cell, "ふりがなの編集" (`readings`: the
+    /// readings of its text, `(start, end, reading)` in UTF-16 code units from 0; none: no
+    /// furigana).
+    Phonetic {
+        sheet: String,
+        range: RangeRef,
+        visible: Option<bool>,
+        readings: Option<Vec<(u32, u32, String)>>,
+        kind: Option<u8>,
+        alignment: Option<u8>,
+        font: Option<crate::book::PhoneticFont>,
+    },
     /// The note of the cell `at` (in place of the one it has): Excel's "新しいメモ" and
     /// "メモの編集"; None: taken away ("メモの削除").
     Note {
@@ -707,6 +721,202 @@ pub struct Link {
     pub display: String,
     /// The tip shown over the cell ("ヒント設定").
     pub tip: String,
+}
+
+/// The edit of furigana `{ "op": "phonetic", "range", "visible", "kind", "alignment",
+/// "reading" | "readings" }`.
+fn phonetic_of(o: &Json, sheet: String) -> Result<Op> {
+    let range = range_of(o, "range")?;
+    let visible = match o.get("visible") {
+        None | Some(Json::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or(ras_i18n::tr!(
+            "`visible` は true か false です",
+            "`visible` is true or false"
+        ))?),
+    };
+    let named = |key: &str, names: &[&str]| -> Result<Option<u8>> {
+        match o.get(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(v) => v
+                .as_str()
+                .and_then(|t| names.iter().position(|n| n.eq_ignore_ascii_case(t)))
+                .map(|i| Some(i as u8))
+                .ok_or_else(|| {
+                    ras_i18n::trf!(
+                        "`{key}` は {} のどれかです",
+                        "`{key}` is one of {}",
+                        names.join("・")
+                    )
+                }),
+        }
+    };
+    // (In the order of Excel's numbers.)
+    let kind = named(
+        "kind",
+        &["halfwidthKatakana", "katakana", "hiragana", "noConversion"],
+    )?;
+    let alignment = named("alignment", &["noControl", "left", "center", "distributed"])?;
+    let font = match o.get("font") {
+        None | Some(Json::Null) => None,
+        Some(f) => Some(phonetic_font_of(f)?),
+    };
+    let readings = match (o.get("reading"), o.get("readings")) {
+        (None, None) => None,
+        (Some(r), None) => {
+            let r = r.as_str().ok_or(ras_i18n::tr!(
+                "`reading` は文字列です",
+                "`reading` is a text"
+            ))?;
+            // One reading of the whole text (its end worked out from the cell).
+            Some(if r.is_empty() {
+                Vec::new()
+            } else {
+                vec![(0, u32::MAX, r.to_string())]
+            })
+        }
+        (None, Some(list)) => {
+            let wrong = || {
+                ras_i18n::tr!(
+                    "`readings` は [{\"start\": 1, \"length\": 2, \"text\": \"とうきょう\"}] の形で、文字の位置の順に重ならないように指定してください",
+                    "`readings` is [{\"start\": 1, \"length\": 2, \"text\": \"とうきょう\"}], in the order of the characters, without overlapping"
+                )
+            };
+            let mut out: Vec<(u32, u32, String)> = Vec::new();
+            for r in list.as_array().ok_or_else(wrong)? {
+                let n = |k: &str| {
+                    r.get(k)
+                        .and_then(Json::as_u64)
+                        .filter(|n| *n >= 1 && *n <= 32_767)
+                };
+                let (Some(start), Some(len), Some(text)) = (
+                    n("start"),
+                    n("length"),
+                    r.get("text").and_then(Json::as_str),
+                ) else {
+                    return Err(wrong().into());
+                };
+                let (s, e) = (start as u32 - 1, (start + len) as u32 - 1);
+                if text.is_empty() || out.last().is_some_and(|l| l.1 > s) {
+                    return Err(wrong().into());
+                }
+                out.push((s, e, text.to_string()));
+            }
+            Some(out)
+        }
+        (Some(_), Some(_)) => {
+            return Err(ras_i18n::tr!(
+                "`reading` と `readings` はどちらか一方を指定してください",
+                "Give either `reading` or `readings`, not both"
+            )
+            .into());
+        }
+    };
+    if readings.is_some() && !range.is_single() {
+        return Err(ras_i18n::tr!(
+            "ふりがなの編集（`reading`・`readings`）はセル 1 つで指定してください",
+            "Editing furigana (`reading`, `readings`) takes a single cell"
+        )
+        .into());
+    }
+    if visible.is_none()
+        && readings.is_none()
+        && kind.is_none()
+        && alignment.is_none()
+        && font.is_none()
+    {
+        return Err(ras_i18n::tr!(
+            "`visible`（ふりがなの表示）、`reading`・`readings`（ふりがなの編集）、`kind`・`alignment`・`font`（ふりがなの設定）のどれかを指定してください",
+            "Give `visible` (show furigana), `reading` or `readings` (edit furigana), or `kind`, `alignment` or `font` (furigana settings)"
+        )
+        .into());
+    }
+    Ok(Op::Phonetic {
+        sheet,
+        range,
+        visible,
+        readings,
+        kind,
+        alignment,
+        font,
+    })
+}
+
+/// The font of furigana of a `phonetic` edit: `{ "name", "size" (points), "bold", "italic",
+/// "underline": true | false | "none" | "single" | "double" | "singleAccounting" |
+/// "doubleAccounting", "color": "#RRGGBB" | null (自動) }`, each to change.
+/// The underlines of the font of furigana (Excel's kinds).
+const PHONETIC_UNDERLINES: [&str; 5] = [
+    "none",
+    "single",
+    "double",
+    "singleAccounting",
+    "doubleAccounting",
+];
+
+pub(crate) fn phonetic_font_of(f: &Json) -> Result<crate::book::PhoneticFont> {
+    let wrong = || {
+        ras_i18n::tr!(
+            "`font` は {\"name\": \"ＭＳ Ｐゴシック\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": \"double\", \"color\": \"#FF0000\"} の形で指定してください（underline: true・false・none・single・double・singleAccounting・doubleAccounting）",
+            "`font` is {\"name\": \"MS PGothic\", \"size\": 6, \"bold\": true, \"italic\": false, \"underline\": \"double\", \"color\": \"#FF0000\"} (underline: true, false, none, single, double, singleAccounting, doubleAccounting)"
+        )
+    };
+    let o = f.as_object().ok_or_else(wrong)?;
+    let flag = |k: &str| -> Result<Option<bool>> {
+        match o.get(k) {
+            None => Ok(None),
+            Some(v) => Ok(Some(v.as_bool().ok_or_else(wrong)?)),
+        }
+    };
+    let font = crate::book::PhoneticFont {
+        name: match o.get("name") {
+            None => None,
+            Some(v) => Some(
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty() && n.chars().count() <= 31)
+                    .ok_or_else(wrong)?
+                    .to_string(),
+            ),
+        },
+        size: match o.get("size") {
+            None => None,
+            Some(v) => Some(
+                v.as_f64()
+                    .filter(|s| (1.0..=409.0).contains(s))
+                    .ok_or_else(wrong)?,
+            ),
+        },
+        bold: flag("bold")?,
+        italic: flag("italic")?,
+        underline: match o.get("underline") {
+            None => None,
+            Some(Json::Bool(b)) => Some(if *b { "single" } else { "none" }.to_string()),
+            Some(v) => Some(
+                v.as_str()
+                    .filter(|u| PHONETIC_UNDERLINES.contains(u))
+                    .ok_or_else(wrong)?
+                    .to_string(),
+            ),
+        },
+        color: match o.get("color") {
+            None => None,
+            Some(Json::Null) => Some(None),
+            Some(v) => {
+                let c = v
+                    .as_str()
+                    .map(|c| c.trim_start_matches('#'))
+                    .ok_or_else(wrong)?;
+                if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(wrong().into());
+                }
+                Some(Some(format!("#{}", c.to_uppercase())))
+            }
+        },
+    };
+    if font.is_empty() {
+        return Err(wrong().into());
+    }
+    Ok(font)
 }
 
 fn range_of(o: &Json, key: &str) -> Result<RangeRef> {
@@ -1426,6 +1636,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 },
                 exact: o.get("exact").and_then(Json::as_bool).unwrap_or(false),
             },
+            "phonetic" => phonetic_of(o, sheet)?,
             "note" => {
                 let at = range_of(o, "at")?;
                 if !at.is_single() {
@@ -2216,7 +2427,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 sheet,
                 range: range_of(o, "range")?,
             },
-            other => return Err(ras_i18n::trf!("編集 `{other}` はありません（set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / duplicate / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate）", "There is no edit `{other}` (set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / duplicate / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate)")),
+            other => return Err(ras_i18n::trf!("編集 `{other}` はありません（set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / phonetic / note / table / shape / picture / object / duplicate / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate）", "There is no edit `{other}` (set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / phonetic / note / table / shape / picture / object / duplicate / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate)")),
         });
         // The characters' formats of the text typed.
         if kind == "set"
@@ -3597,6 +3808,7 @@ fn run(
         | Op::Split { .. }
         | Op::ExternalLink { .. }
         | Op::Link { .. }
+        | Op::Phonetic { .. }
         | Op::Note { .. }
         | Op::Table { .. }
         | Op::TableResize { .. }

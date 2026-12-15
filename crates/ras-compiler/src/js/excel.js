@@ -3610,11 +3610,67 @@ module.exports = function createExcel(rt, addon, options) {
             const { a, row, col } = this.$cell();
             return book(() => a.$book.phonetics(a.$i, row, col));
         }
-        /** Set on its own cell, or on all those of the range. */
-        $set(kind, alignment) {
+        /** Set on its own cell, or on all those of the range (`font`: what of the font changes). */
+        $set(kind, alignment, font) {
             const cells = this.$item ? [this.$item] : phoneticCells(this.$range);
             this.$range.$sheet.$wb.$changed();
-            for (const { a, row, col } of cells) book(() => a.$book.setPhoneticShown(a.$i, row, col, kind, alignment));
+            for (const { a, row, col } of cells) book(() => a.$book.setPhoneticShown(a.$i, row, col, kind, alignment, font ?? null));
+        }
+        /**
+         * `Font`: the font of the furigana (ふりがなの設定's フォント; of the first cell, set on
+         * all): `Name`, `Size`, `Bold`, `Italic`, `Underline` (every kind), `Color` and
+         * `ColorIndex` (xlColorIndexAutomatic: 自動) are the workbook's; every other setting is
+         * accepted, and gives back what was set while the program runs.
+         */
+        get Font() {
+            const ph = this;
+            const { a, row, col } = this.$cell();
+            const memory = remembered(this.$range.$sheet.$formats, `${a.$at(row, col).$key}/phonetic.font`);
+            const font = () => ph.$read().font || {};
+            const set = (change) => ph.$set(null, null, change);
+            const known = {
+                name: [() => font().name ?? "", (v) => {
+                    const n = rt.cstr(v).trim();
+                    if (n === "" || n.length > 31) fail();
+                    set({ name: n });
+                }],
+                size: [() => font().size ?? 11, (v) => {
+                    const n = rt.cnum(v);
+                    if (!(n >= 1 && n <= 409)) fail();
+                    set({ size: n });
+                }],
+                bold: [() => font().b === true, (v) => set({ bold: rt.cbool(v) })],
+                italic: [() => font().i === true, (v) => set({ italic: rt.cbool(v) })],
+                underline: [() => UNDERLINES[font().u] ?? XL.none, (v) => {
+                    const n = typeof v === "boolean" ? (v ? UNDERLINES.single : XL.none) : rt.cnum(v);
+                    // (True, -1, as in Excel: single.)
+                    const kind = n === XL.none || n === 0 ? "none" : n === -1 ? "single" : keyOf(UNDERLINES, n);
+                    if (kind === undefined) fail();
+                    set({ underline: kind });
+                }],
+                color: [() => (font().color ? cssToColor(font().color) : 0), (v) => set({ color: colorToCss(v) })],
+                colorindex: [() => font().colorIndex ?? XL.automatic, (v) => {
+                    const n = rt.cnum(v);
+                    if (!(n >= 1 && n <= 56) && n !== XL.automatic && n !== XL.none) fail();
+                    set({ colorIndex: n });
+                }],
+            };
+            return new Proxy({ $typeName: "Font", Parent: this }, {
+                has: () => true,
+                get(t, prop) {
+                    if (typeof prop === "symbol" || prop in t) return t[prop];
+                    const k = String(prop).toLowerCase();
+                    if (k in known) return known[k][0]();
+                    if (memory.has(k)) return memory.get(k);
+                    return k in REMEMBERED ? REMEMBERED[k] : null;
+                },
+                set(t, prop, v) {
+                    const k = String(prop).toLowerCase();
+                    if (k in known) known[k][1](v);
+                    else memory.set(k, v);
+                    return true;
+                },
+            });
         }
         /** `CharacterType`: xlKatakanaHalf 0, xlKatakana 1, xlHiragana 2, xlNoConversion 3. */
         get CharacterType() {
@@ -3633,6 +3689,21 @@ module.exports = function createExcel(rt, addon, options) {
             const n = rt.cnum(v);
             if (![0, 1, 2, 3].includes(n)) fail();
             this.$set(null, n);
+        }
+        /**
+         * `Visible`: whether the furigana of the cell (the first of the range) are shown
+         * (ふりがなの表示). Set: of all the cells of the range (of an item, its cell).
+         */
+        get Visible() {
+            return !!this.$read().visible;
+        }
+        set Visible(v) {
+            const on = rt.cbool(v);
+            this.$range.$sheet.$wb.$changed();
+            if (this.$item) {
+                const { a, row, col } = this.$item;
+                book(() => a.$book.setPhoneticVisible(a.$i, row, col, row, col, on));
+            } else for (const a of this.$range.$list()) book(() => a.$book.setPhoneticVisible(a.$i, ...a.$bounds(), on));
         }
         /** `Text`: the reading (of an item), or the cell's text with its furigana (PHONETIC). */
         get Text() {
@@ -3694,6 +3765,17 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Count() {
             return this.$items().length;
+        }
+        /** `Visible`: whether the furigana of the range's cells are shown (its first cell's). */
+        get Visible() {
+            return new CellPhonetic(this.$range).Visible;
+        }
+        set Visible(v) {
+            new CellPhonetic(this.$range).Visible = v;
+        }
+        /** `Font`: the font of the furigana of the range's cells (`Phonetic.Font`). */
+        get Font() {
+            return new CellPhonetic(this.$range).Font;
         }
         Item(index) {
             return this.$items()[rt.cnum(index) - 1] || rt.raise(9);

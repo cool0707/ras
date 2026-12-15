@@ -738,6 +738,202 @@
     }
     const linksIn = () => selectedLinks().of.length > 0;
 
+    // ---- ホーム > ふりがなの表示/非表示 (ROADMAP 81): ふりがなの表示, ふりがなの編集 and
+    // ふりがなの設定, as Excel's, on the cells selected (the editing of one cell, the active one).
+    // The kinds and alignments are named as the edit names them, in the order of Excel's numbers.
+    const PHONETIC_KINDS = ["halfwidthKatakana", "katakana", "hiragana", "noConversion"];
+    const PHONETIC_ALIGNS = ["noControl", "left", "center", "distributed"];
+    // ふりがなの表示: shown on the cells selected when the active cell does not show them, else
+    // hidden; the rows Excel fits (not given a height) fit to them.
+    function togglePhonetic(on) {
+        if (!editable || busy || !sel || !view) return;
+        if (entry) commit(null);
+        const sheet = view.sheet.name;
+        if (on === undefined) on = !phoneticShown(cellOf(sel.ar, sel.ac));
+        const list = allAreas();
+        const ops = list.map((a) => ({ op: "phonetic", sheet, range: areaText(a), visible: on }));
+        const rows = refit(view.sheet, list, null, on);
+        if (rows.length) ops.push({ op: "fit", sheet, rows });
+        postEdit(ops);
+    }
+    // ふりがなの編集 (Alt+Shift+↑): the readings of the active cell's text, one for each part of it
+    // that has one, or one for the whole text. (Without the IME of Windows the page cannot read the
+    // text for them, as Excel does for a cell without any: they are typed.)
+    function askPhoneticEdit() {
+        if (!editable || busy || !sel || !view) return;
+        if (entry) commit(null);
+        const sheet = view.sheet.name;
+        const [r, c] = [sel.ar, sel.ac];
+        const cell = cellOf(r, c);
+        const at = address(r, c);
+        if (!cell || cell.k !== "string" || cell.f) {
+            showError(T("ふりがなを編集できるのは、文字列が入力されたセルだけです。", "Only a cell with text typed into it has furigana to edit."));
+            return;
+        }
+        const text = cell.t;
+        const now = (cell.ph && cell.ph.r) || [];
+        const form = openDialog(T("ふりがなの編集", "Edit Phonetic Field"), "phoneticdlg");
+        form.appendChild(el("p", "phtext", text));
+        const inputs = [];
+        for (const [s, e, reading] of now) {
+            const input = field(form, T(`「${text.slice(s, e)}」:`, `"${text.slice(s, e)}":`));
+            input.value = reading;
+            inputs.push([s, e, input]);
+        }
+        const whole = field(form, now.length ? T("文字列全体を 1 つのふりがなにする:", "One reading for the whole text:") : T("ふりがな:", "Reading:"));
+        whole.placeholder = now.length ? T("（空のときは上のふりがな）", "(empty: the readings above)") : "";
+        const shown = check(form, T("ふりがなを表示する", "Show the furigana"), true);
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+            const op = { op: "phonetic", sheet, range: at };
+            if (whole.value.trim() || !now.length) op.reading = whole.value.trim();
+            else op.readings = inputs.filter(([, , i]) => i.value.trim()).map(([s, e, i]) => ({ start: s + 1, length: e - s, text: i.value.trim() }));
+            const ops = [op];
+            if (shown.checked !== phoneticShown(cell)) {
+                ops.push({ op: "phonetic", sheet, range: at, visible: shown.checked });
+                const rows = refit(view.sheet, [{ r1: r, c1: c, r2: r, c2: c }], null, shown.checked);
+                if (rows.length) ops.push({ op: "fit", sheet, rows });
+            }
+            postEdit(ops);
+        });
+        (inputs.length ? inputs[0][2] : whole).focus();
+    }
+    // ふりがなの設定: the characters of the furigana of the cells selected (ひらがな, 全角カタカナ,
+    // 半角カタカナ), how they are aligned over their text, and their font (Excel's フォント tab,
+    // on the same page here): only what is changed is given.
+    function askPhoneticSettings() {
+        if (!editable || busy || !sel || !view) return;
+        if (entry) commit(null);
+        const sheet = view.sheet.name;
+        const cell = cellOf(sel.ar, sel.ac);
+        const ph = (cell && cell.ph) || { k: 1, al: 1 };
+        const f0 = ph.f || { name: bookFont(view.sheet).name, size: 6 };
+        const form = openDialog(T("ふりがなの設定", "Phonetic Properties"), "phoneticdlg");
+        const radios = (title, name, options, value) => {
+            const box = form.appendChild(el("fieldset"));
+            box.appendChild(el("legend", null, title));
+            const out = [];
+            for (const [n, label] of options) {
+                const line = box.appendChild(el("label"));
+                const radio = line.appendChild(el("input"));
+                radio.type = "radio";
+                radio.name = name;
+                radio.value = String(n);
+                radio.checked = n === value;
+                line.appendChild(document.createTextNode(label));
+                out.push(radio);
+            }
+            return out;
+        };
+        const kinds = radios(T("種類", "Type"), "kind", [[2, T("ひらがな", "Hiragana")], [1, T("全角カタカナ", "Full-width Katakana")], [0, T("半角カタカナ", "Half-width Katakana")]], ph.k);
+        const aligns = radios(T("配置", "Alignment"), "align", [[0, T("標準", "No Control")], [1, T("左寄せ", "Left")], [2, T("中央揃え", "Center")], [3, T("均等割り付け", "Distributed")]], ph.al);
+        // フォント: name, size, style, underline, color, and a sample of them.
+        const box = form.appendChild(el("fieldset", "phfont"));
+        box.appendChild(el("legend", null, T("フォント", "Font")));
+        const labeled = (label, node) => {
+            const line = box.appendChild(el("label"));
+            line.appendChild(el("span", "lbl", label));
+            return line.appendChild(node);
+        };
+        // The font: a box typed into and the list of every font under it, and the sizes, as the
+        // ribbon's.
+        const combo = labeled(T("フォント名:", "Font:"), el("span", "pcombo"));
+        const name = combo.appendChild(el("input"));
+        name.type = "text";
+        name.spellcheck = false;
+        name.autocomplete = "off";
+        name.value = f0.name;
+        const drop = combo.appendChild(el("button", "pdrop"));
+        drop.appendChild(el("span", "chev"));
+        drop.type = "button";
+        drop.title = T("フォントの一覧", "List of fonts");
+        const openNames = () => {
+            openFontList(
+                combo,
+                (n) => {
+                    name.value = n;
+                    closeMenu();
+                    showSample();
+                    name.focus();
+                },
+                name.value.trim(),
+            );
+            // (Over the dialog.)
+            if (menu) menu.classList.add("overdlg");
+        };
+        drop.addEventListener("click", openNames);
+        name.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowDown" && e.altKey) {
+                e.preventDefault();
+                openNames();
+            }
+        });
+        const size = labeled(T("サイズ:", "Size:"), el("select"));
+        for (const n of FONT_SIZES.includes(f0.size) ? FONT_SIZES : FONT_SIZES.concat([f0.size]).sort((a, b) => a - b)) size.appendChild(el("option", null, String(n))).value = String(n);
+        size.value = String(f0.size);
+        const flag = (label, on) => {
+            const line = box.appendChild(el("label"));
+            const b = line.appendChild(el("input"));
+            b.type = "checkbox";
+            b.checked = !!on;
+            line.appendChild(document.createTextNode(label));
+            return b;
+        };
+        const bold = flag(T("太字", "Bold"), f0.b);
+        const italic = flag(T("斜体", "Italic"), f0.i);
+        // 下線: of the kinds of セルの書式設定.
+        const under = labeled(T("下線:", "Underline:"), el("select"));
+        for (const [v, label] of UNDERLINES) under.appendChild(el("option", null, label)).value = v;
+        const u0 = f0.u || "none";
+        under.value = u0;
+        const auto = flag(T("色: 自動", "Color: Automatic"), !f0.color);
+        const color = box.appendChild(el("input"));
+        color.type = "color";
+        color.title = T("色", "Color");
+        color.value = f0.color || "#000000";
+        const sample = box.appendChild(el("div", "phsample", T("アア亜Ａａ", "アア亜Ａａ")));
+        const now = () => ({ name: name.value.trim() || f0.name, size: +size.value || f0.size, b: bold.checked, i: italic.checked, u: under.value, color: auto.checked ? null : color.value.toUpperCase() });
+        const showSample = () => {
+            const f = now();
+            sample.style.cssText = phoneticCss(f);
+            color.disabled = auto.checked;
+        };
+        for (const i of [name, size, bold, italic, under, auto, color]) i.addEventListener("input", showSample);
+        for (const s of [size, under]) s.addEventListener("change", showSample);
+        color.addEventListener("input", () => (auto.checked = false));
+        showSample();
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+            const kind = kinds.find((r) => r.checked);
+            const align = aligns.find((r) => r.checked);
+            const set = {};
+            if (kind && +kind.value !== ph.k) set.kind = PHONETIC_KINDS[+kind.value];
+            if (align && +align.value !== ph.al) set.alignment = PHONETIC_ALIGNS[+align.value];
+            const f = now();
+            const font = {};
+            if (f.name !== f0.name) font.name = f.name;
+            if (f.size !== f0.size) font.size = f.size;
+            if (f.b !== !!f0.b) font.bold = f.b;
+            if (f.i !== !!f0.i) font.italic = f.i;
+            if (f.u !== u0) font.underline = f.u;
+            if ((f.color || null) !== ((f0.color || "").toUpperCase() || null)) font.color = f.color;
+            if (Object.keys(font).length) set.font = font;
+            if (!Object.keys(set).length) return;
+            const list = allAreas();
+            const ops = list.map((a) => ({ op: "phonetic", sheet, range: areaText(a), ...set }));
+            // A font of another size fits the rows the furigana are shown in.
+            if (font.size !== undefined || font.name !== undefined) {
+                const rows = refit(view.sheet, list, null, { f });
+                if (rows.length) ops.push({ op: "fit", sheet, rows });
+            }
+            postEdit(ops);
+        });
+    }
+
     // ---- コメント（スレッド形式）, as Excel 365 shows them: the card of the active cell's thread
     // beside the cell while it is selected (not over the sheet: the cells are worked on with it
     // shown), and 校閲 > コメントの表示, the pane of all the comments of the sheet (where they are
