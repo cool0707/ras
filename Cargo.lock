@@ -1526,6 +1526,7 @@ dependencies = [
  "quick-xml",
  "ras-i18n",
  "ras-ovba",
+ "serde",
  "serde_json",
  "sha2",
  "spreadsheet-calc",

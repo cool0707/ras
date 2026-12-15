@@ -1200,32 +1200,71 @@
         v.tall = 0; // of the rows drawn
         v.wets = new Set(); // the blocks with rows drawn with their cells
         // A block whose rows are all without their cells is laid out as one row (`v.flat`: by
-        // block, its first row drawn, made as tall as all of them, the others not laid out):
-        // what the browser lays out of the table when a cell changes is then what is near the
-        // window, however far the sheet was scrolled (a row each, typing into a cell 10,000
-        // rows down took four times as long as into one at the top). Its other rows are not in the
-        // table at all (`tr.out`; put back when the block is drawn with its cells): a sheet
-        // scrolled 15,000 rows down has the few hundred rows near the window and one for each
-        // block before them to style and lay out, not 15,000.
+        // block, its first row drawn, made as tall as all of them): what the browser lays out of
+        // the table when a cell changes is then what is near the window, however far the sheet
+        // was scrolled (a row each, typing into a cell 10,000 rows down took four times as long
+        // as into one at the top). Its other rows are not made at all (`v.lazy`: their numbers;
+        // made when the block is drawn with its cells, `bring`; and no longer made when it is
+        // drawn without them again, `flatten`): a jump 15,000 rows down makes the rows near the
+        // window and one for each block before them, not 15,000, and the grid has no more rows
+        // than that however far it was scrolled. Where such a row is is worked out from its
+        // block's first row and the heights of the rows (`rowTop`).
         v.flat = new Map(); // block → { head: its first row drawn, r: that row's, tall }
+        v.lazy = new Map(); // block → the rows of it not made (shown rows, in order)
+        // The rows a hidden row follows, not made: marked (`gap`) once they are.
+        const gapAfter = new Set();
+        let lastShown = -1;
         // The block the last row was added to, and whether all its rows so far are without their
-        // cells: those after its first are then kept out of the table (`tr.out`) until the block
-        // is laid out as one row (`flatten`), or one of its rows is added with its cells (`bring`).
+        // cells: those after its first are then not made until the block is laid out as one row
+        // (`flatten`), or one of its rows is added with its cells (`bring`).
         const adding = { b: -1, dry: false };
-        // The rows of the block b kept out of the table, back in it after its first row.
-        function bring(b) {
-            let head = null;
-            const back = [];
-            for (let r = b * DRY; r < (b + 1) * DRY && r < v.nrows; r++) {
-                const tr = v.trs.get(r);
-                if (!tr) continue;
-                if (!head) head = tr;
-                else if (tr.out) {
-                    tr.out = false;
-                    back.push(tr);
-                }
+        // The row r (h px tall) as the grid draws it, without its cells.
+        function makeRow(r, h) {
+            const tr = el("tr");
+            tr.style.height = `${h}px`;
+            tr.tall = h;
+            const th = tr.appendChild(el("th", null, String(r + 1)));
+            th.r = r;
+            if (r < fr) {
+                th.classList.add("fzr");
+                th.style.top = `${v.tops[r] || 0}px`;
             }
-            if (head && back.length) head.after(...back);
+            if (gapAfter.has(r)) tr.classList.add("gap");
+            return tr;
+        }
+        // Where the row r is in `v.rows` (or would be).
+        function rowIndex(r) {
+            let [lo, hi] = [0, v.rows.length];
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (v.rows[mid][0] < r) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+        // The rows of the block b not made, made (without their cells) after the row before them.
+        function bring(b) {
+            const list = v.lazy.get(b);
+            if (!list) return;
+            v.lazy.delete(b);
+            const at = rowIndex(list[0]);
+            const made = list.map((r) => {
+                const tr = makeRow(r, height(sheet, r));
+                tr.dry = true;
+                v.trs.set(r, tr);
+                return [r, tr];
+            });
+            v.rows[at - 1][1].after(...made.map(([, tr]) => tr));
+            v.rows.splice(at, 0, ...made);
+            // (The headers of the selection: marked as those made before.)
+            if (sel && !selected && v.hl) {
+                const all = allAreas();
+                for (const [r, tr] of made)
+                    if (all.some((a) => r >= a.r1 && r <= a.r2)) {
+                        tr.firstChild.classList.add("hs");
+                        v.hl.push(tr.firstChild);
+                    }
+            }
         }
         function flatten(b) {
             if (v.flat.has(b) || keepWet.has(b)) return;
@@ -1236,19 +1275,37 @@
                 if (!tr.dry) return;
                 rows.push([r, tr]);
             }
-            if (rows.length < 2) return;
+            const lazy = v.lazy.get(b) || [];
+            if (!rows.length || rows.length + lazy.length < 2) return;
             const f = { head: rows[0][1], r: rows[0][0], tall: 0 };
-            for (const [, tr] of rows) {
-                f.tall += tr.tall;
-                if (tr !== f.head && !tr.out) {
-                    tr.out = true;
+            for (const [, tr] of rows) f.tall += tr.tall;
+            for (const r of lazy) f.tall += height(sheet, r);
+            // (Its other rows no longer made.)
+            if (rows.length > 1) {
+                const gone = rows.slice(1);
+                for (const [r, tr] of gone) {
                     tr.remove();
+                    v.trs.delete(r);
                 }
+                v.rows.splice(rowIndex(gone[0][0]), gone.length);
+                v.lazy.set(b, gone.map(([r]) => r).concat(lazy).sort((x, y) => x - y));
             }
             f.head.style.height = `${f.tall}px`;
             f.head.classList.add("flat");
             v.flat.set(b, f);
         }
+        // The rows shown as far as the grid goes (made or not), in order.
+        let shownRows = { n: -1, list: [] };
+        v.rowNumbers = () => {
+            if (shownRows.n !== v.nrows) {
+                const list = [];
+                for (let r = 0; r < v.nrows; r++) if (height(sheet, r) > 0) list.push(r);
+                shownRows = { n: v.nrows, list };
+            }
+            return shownRows.list;
+        };
+        // Whether the row r is shown as far as the grid goes (made or not).
+        v.hasRow = (r) => v.trs.has(r) || (r >= 0 && r < v.nrows && (v.lazy.get(Math.floor(r / DRY)) || []).includes(r));
         function unflatten(b) {
             const f = v.flat.get(b);
             if (!f) return;
@@ -1315,11 +1372,12 @@
             if (adding.dry && !v.flat.has(adding.b)) bring(adding.b);
             adding.dry = false;
         };
-        // The row r's block drawn with its cells.
-        v.wetRow = (r) => wet(Math.floor(r / DRY) * DRY, Math.floor(r / DRY) * DRY + DRY - 1);
+        // The row r drawn with its cells.
+        v.wetRow = (r) => wet(r, r);
         v.wetRows = wet;
-        // The blocks near the window drawn with their cells, those far from it without.
-        v.hydrate = function hydrate() {
+        // The blocks near the window drawn with their cells (`by`: those as far as that from it,
+        // in px; a window and AHEAD past it by default), those far from it without.
+        v.hydrate = function hydrate(by) {
             if (v.nrows <= DRY * 8) return;
             const z = v.zoom || 1;
             const [top, bottom] = [grid.scrollTop / z, (grid.scrollTop + grid.clientHeight) / z];
@@ -1328,13 +1386,36 @@
                 const e = (b + 1) * DRY;
                 return (e < v.nrows ? v.ys[e] : v.tall) >= top - by && v.ys[b * DRY] <= bottom + by;
             };
-            const n = Math.ceil(v.nrows / DRY);
-            for (let b = 0; b < n; b++) if (near(b, screen + AHEAD)) wet(b * DRY, b * DRY + DRY - 1);
+            // (The rows there, not whole blocks: a jump draws the cells of the rows it shows and
+            // of a few more, not of the blocks they are in.)
+            const reach = by === undefined ? screen + AHEAD : by;
+            const rowAt = (y) => {
+                let [lo, hi] = [0, v.nrows - 1];
+                while (lo < hi) {
+                    const mid = (lo + hi + 1) >> 1;
+                    if (v.ys[mid] <= y) lo = mid;
+                    else hi = mid - 1;
+                }
+                return lo;
+            };
+            wet(rowAt(top - reach), rowAt(bottom + reach));
             // (Not the active cell's, nor the one typed into.)
             const pinned = new Set();
             if (sel) pinned.add(Math.floor((sel.ar !== undefined ? sel.ar : sel.nr) / DRY));
             if (activeTd) pinned.add(Math.floor(activeTd.r / DRY));
             for (const b of [...v.wets]) if (!keepWet.has(b) && !pinned.has(b) && !near(b, 4 * screen + AHEAD)) dry(b);
+        };
+        // As the grid is scrolled (or a cell far from where it was is shown): the rows in the
+        // window (and a little past it) drawn with their cells now, those further ahead once the
+        // scrolling stopped. A jump draws the cells it shows, not three windows of them: what
+        // is drawn ahead of the window is drawn after the cells shown are on the screen.
+        let soon = 0;
+        v.hydrateNear = () => {
+            v.hydrate(AHEAD / 2);
+            clearTimeout(soon);
+            soon = setTimeout(() => {
+                if (view === v) requestAnimationFrame(() => view === v && v.hydrate());
+            }, 120);
         };
 
         // `dry`: without its cells (a row far from the window).
@@ -1345,33 +1426,35 @@
             v.ys[r] = v.tall;
             const h = height(sheet, r);
             if (!(h > 0)) {
-                // A hidden row: the row before it is marked.
-                const last = v.rows[v.rows.length - 1];
-                if (last) last[1].classList.add("gap");
+                // A hidden row: the row before it is marked (once made).
+                if (lastShown >= 0) {
+                    const last = v.trs.get(lastShown);
+                    if (last) last.classList.add("gap");
+                    gapAfter.add(lastShown);
+                }
                 return;
             }
             v.tall += h;
+            lastShown = r;
             const b = Math.floor(r / DRY);
-            const tr = el("tr");
-            tr.style.height = `${h}px`;
-            tr.tall = h;
-            const th = tr.appendChild(el("th", null, String(r + 1)));
-            th.r = r;
-            if (r < fr) {
-                th.classList.add("fzr");
-                th.style.top = `${v.tops[r] || 0}px`;
-            }
             const first = adding.b !== b;
+            let tr;
             if (dry && !keepWet.has(b)) {
-                tr.dry = true;
                 if (first) Object.assign(adding, { b, dry: true });
-                // (After the first of a block whose rows are all without their cells: out of the table.)
-                if (!first && adding.dry && !v.flat.has(b)) tr.out = true;
-                else body.appendChild(tr);
+                // (After the first of a block whose rows are all without their cells: not made.)
+                else if (adding.dry && !v.flat.has(b)) {
+                    if (!v.lazy.has(b)) v.lazy.set(b, []);
+                    v.lazy.get(b).push(r);
+                    return;
+                }
+                tr = makeRow(r, h);
+                tr.dry = true;
+                body.appendChild(tr);
             } else {
                 if (!first && adding.dry) bring(b);
                 unflatten(b);
                 Object.assign(adding, { b, dry: false });
+                tr = makeRow(r, h);
                 body.appendChild(tr);
                 v.cols.forEach((c, i) => makeCell(tr, r, c, i));
                 v.wets.add(b);
@@ -1437,13 +1520,17 @@
                 more = true;
             }
             const bottom = (grid.scrollTop + grid.clientHeight + AHEAD) / z;
+            // (Of a large sheet, those past the window and a little more: without their cells,
+            // drawn with them once the scrolling stopped, `hydrateNear`.)
+            const seen = (grid.scrollTop + grid.clientHeight + AHEAD / 2) / z;
             let tall = table.offsetHeight;
             while (v.nrows < sheet.maxRows && tall < bottom) {
-                const before = v.rows.length;
-                addRow(v.nrows);
-                if (v.rows.length > before) tall += height(sheet, v.nrows - 1);
+                const h = height(sheet, v.nrows);
+                addRow(v.nrows, v.nrows > DRY * 8 && tall > seen);
+                if (h > 0) tall += h;
                 more = true;
             }
+            v.rowsAdded();
             if (more) sizeHead();
             // (Text of the rows added runs over their empty cells; at the first drawing, after it.)
             if (v.nrows !== rowsBefore && v.drawn) overflow(v, rowsBefore);

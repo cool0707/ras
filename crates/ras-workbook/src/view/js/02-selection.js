@@ -271,9 +271,10 @@
         const before = [v.nrows, v.ncols, v.head];
         while (v.ncols <= c && v.ncols < v.sheet.maxCols) v.addCol(v.ncols);
         // (The rows far before r without their cells: drawn with them as they are scrolled to.
-        // Those a window and what is drawn ahead of it hold before r are drawn with them now.)
+        // Those a window holds before r are drawn with them now, the others near it once it is
+        // shown, `hydrateNear`.)
         let wet = r;
-        for (let room = $("grid").clientHeight / (v.zoom || 1) + AHEAD; wet > v.nrows && room > 0; wet--) room -= Math.max(0, height(v.sheet, wet));
+        for (let room = $("grid").clientHeight / (v.zoom || 1); wet > v.nrows && room > 0; wet--) room -= Math.max(0, height(v.sheet, wet));
         while (v.nrows <= r && v.nrows < v.sheet.maxRows) v.addRow(v.nrows, v.nrows < wet);
         v.rowsAdded();
         if (v.nrows === before[0] && v.ncols === before[1]) return;
@@ -286,6 +287,8 @@
     function tdAt(r, c) {
         const o = ownerOf(r, c);
         if (o) [r, c] = o;
+        // (A row of a block whose rows are not made: made with the block's cells.)
+        if (!view.trs.has(r) && view.hasRow(r)) view.wetRow(r);
         const tr = view.trs.get(r);
         if (!tr) return null;
         if (tr.dry) view.wetRow(r);
@@ -506,7 +509,7 @@
         g.scrollLeft = x;
         g.scrollTop = y;
         v.fill();
-        v.hydrate();
+        v.hydrateNear();
         if (v.ncols !== before[1]) refreshOverflow(v, before[1]);
         if (v.head !== before[2]) placeObjects(v);
         drawBoxes();

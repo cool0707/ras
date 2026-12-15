@@ -1207,7 +1207,7 @@
     function autofitSel(cols) {
         if (!sel || !view || !oneArea()) return;
         const v = view;
-        const indexes = cols ? v.cols.filter((c) => c >= sel.c1 && c <= sel.c2) : v.rows.map(([r]) => r).filter((r) => r >= sel.r1 && r <= sel.r2);
+        const indexes = cols ? v.cols.filter((c) => c >= sel.c1 && c <= sel.c2) : v.rowNumbers().filter((r) => r >= sel.r1 && r <= sel.r2);
         const ops = indexes.map((i) => ({ op: "size", sheet: v.sheet.name, range: cols ? `${colName(i)}:${colName(i)}` : `${i + 1}:${i + 1}`, px: Math.round(fitPx(cols, i)) }));
         if (ops.length) postEdit(ops);
     }

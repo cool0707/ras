@@ -30,6 +30,7 @@ gridcraft-xlsx-formulas = { git = "https://github.com/cool0707/spreadsheet-core"
 # workspace patches crates.io's with: one copy is built.
 spreadsheet-calc = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
 zip = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 # The bitmaps of EMF pictures, as PNG.
 flate2 = "1"

@@ -863,7 +863,8 @@ fn err(e: String) -> JsError {
 /// `v` as JSON text (written straight into the text: quicker than `to_string` for the
 /// megabytes of a large workbook's cells).
 fn text(v: &Json) -> String {
-    serde_json::to_string(v).unwrap_or_default()
+    // (The cells of the sheets drawn for a page are written as they were drawn.)
+    view::json_text(v)
 }
 
 /// The workbook of the stand-in for Excel: the `Book` of the `ras_book` addon, for the browser.

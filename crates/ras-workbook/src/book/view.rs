@@ -747,7 +747,9 @@ impl Book {
         cols: u32,
         drawing: Option<&Drawing>,
     ) -> Result<Json> {
-        Ok(self.sheet_drawn(si, rows, cols, drawing, None)?.sheet)
+        Ok(self
+            .sheet_drawn(si, rows, cols, drawing, None, false)?
+            .sheet)
     }
 
     /// What the conditional formats of the sheet give its cells (those of `shown`), as
@@ -818,7 +820,8 @@ impl Book {
     /// ([`SheetDrawn`]). `again`: only the cells it lists are drawn (the others are left out of
     /// `cells`; `objects` is empty), with the `styles`, `formats` and `icons` it gives and
     /// those the cells add to them, so that the numbers the cells drawn before refer to them by
-    /// stay what they were.
+    /// stay what they were. `written`: the cells written as JSON text as they are drawn
+    /// ([`crate::view::RAW_CELLS`]; not with `again`).
     pub(crate) fn sheet_drawn(
         &mut self,
         si: usize,
@@ -826,6 +829,7 @@ impl Book {
         cols: u32,
         drawing: Option<&Drawing>,
         again: Option<&Again>,
+        written: bool,
     ) -> Result<SheetDrawn> {
         let info = self.sheet_head(si)?;
         let mut used = drawn_used(&info);
@@ -975,7 +979,23 @@ impl Book {
         }
         // (Most cells share a few formats: each worked out once.)
         let mut style_cache = StyleCache::default();
+        // What dates are typed as (the formula bar), not as shown.
+        let mut dates: AtMap<String> = AtMap::default();
+        for c in &cells {
+            if let (Val::Date(d), None) = (&c.value, &c.formula) {
+                let era = super::era::shows_era(&self.shown_format_code(si, c.at));
+                dates.insert((c.at.row, c.at.col), self.date_input_text(*d, era));
+            }
+        }
         let mut out_cells: Vec<Json> = Vec::new();
+        // (Written as text as they are drawn: `written`.)
+        let written = written && again.is_none();
+        let mut text: Vec<u8> = Vec::new();
+        if written {
+            text.reserve(cells.len() * 48 + 64);
+            text.extend_from_slice(crate::view::RAW_CELLS.as_bytes());
+            text.push(b'[');
+        }
         let col_w: Vec<f64> = (0..=end.col).map(|c| sizes.w(c)).collect();
         let font = self.default_font();
         // (null: a row Excel fits to its fonts, which the page works out.)
@@ -1106,9 +1126,12 @@ impl Book {
                     out_cells.extend([row.into(), col.into(), s.into(), fm.into()]);
                     continue;
                 }
-                let mut cell = json!({ "r": row, "c": col });
+                let mut cell = match written {
+                    true => CellOut::text(&mut text, row, col),
+                    false => CellOut::Json(json!({ "r": row, "c": col })),
+                };
                 if fm != 0 {
-                    cell["fm"] = json!(fm);
+                    cell.put("fm", &fm);
                 }
                 if let Some(b) = fx.and_then(|fx| fx.bar.as_ref()) {
                     // A gradient fades to white at the bar's end, as Excel draws it.
@@ -1119,47 +1142,60 @@ impl Book {
                     } else {
                         b.fill.clone()
                     };
-                    cell["bar"] = json!({ "x": b.start, "w": b.len, "bg": bg, "axis": b.axis });
+                    let mut bar = json!({ "x": b.start, "w": b.len, "bg": bg, "axis": b.axis });
                     if let Some(bd) = &b.border {
-                        cell["bar"]["bd"] = json!(bd);
+                        bar["bd"] = json!(bd);
                     }
                     if let (Some(_), Some(ac)) = (b.axis, &b.axis_color) {
-                        cell["bar"]["ac"] = json!(ac);
+                        bar["ac"] = json!(ac);
                     }
+                    cell.put("bar", &bar);
                 }
                 if let Some((set, i)) = fx.and_then(|fx| fx.icon.as_ref())
                     && let Some(svg) = super::cond::icon_svg(set, *i)
                 {
                     let key = format!("{set}:{i}");
                     icons.entry(key.clone()).or_insert_with(|| json!(svg));
-                    cell["ic"] = json!(key);
+                    cell.put("ic", &key);
                 }
                 if fx.is_some_and(|fx| fx.hide_value) {
-                    cell["hv"] = json!(true);
+                    cell.put("hv", &true);
                 }
                 if s != 0 {
-                    cell["s"] = json!(s);
+                    cell.put("s", &s);
                 }
                 if let Some(c) = info {
-                    cell["t"] = json!(cond_texts.get(&(row, col)).unwrap_or(&c.text));
+                    cell.put("t", cond_texts.get(&(row, col)).unwrap_or(&c.text));
                     if let Some(f) = &c.formula {
-                        cell["f"] = json!(f);
+                        cell.put("f", f);
                     }
                     if c.number_format != "General" {
-                        cell["n"] = json!(c.number_format);
+                        cell.put("n", &c.number_format);
                         // The format Japanese Excel shows it by, when not the same (built-in
                         // formats: `yyyy/m/d` for `m/d/yyyy`), for the status bar.
                         let shown = self.shown_format_code(si, CellRef::new(row, col));
                         if shown != c.number_format {
-                            cell["sn"] = json!(shown);
+                            cell.put("sn", &shown);
                         }
                     }
                     // The number (a date's serial): for the page to fit a General number to its
                     // column, as Excel does, and to sum the cells selected (the status bar).
                     if let Val::Num(x) | Val::Date(x) = c.value {
-                        cell["x"] = json!(x);
+                        cell.put("x", &x);
                     }
-                    cell["k"] = json!(kind);
+                    cell.put("k", kind);
+                    // What is typed into the cell (the formula bar): dates and numbers as
+                    // values, not as shown.
+                    if c.formula.is_none() {
+                        let typed = match &c.value {
+                            Val::Date(_) => dates.remove(&(row, col)),
+                            Val::Num(x) if c.text != format!("{x}") => Some(format!("{x}")),
+                            _ => None,
+                        };
+                        if let Some(v) = typed {
+                            cell.put("v", &v);
+                        }
+                    }
                     // Text whose characters have formats of their own: its runs.
                     if c.formula.is_none()
                         && let Some(umya_spreadsheet::CellRawValue::RichText(rt)) =
@@ -1167,7 +1203,7 @@ impl Book {
                     {
                         let runs = super::rich::runs_of(rt, &theme);
                         if super::rich::is_rich(&runs) && super::rich::text_of(&runs) == c.text {
-                            cell["rt"] = super::rich::runs_json(&runs);
+                            cell.put("rt", &super::rich::runs_json(&runs));
                         }
                     }
                     // Furigana (ROADMAP 81): `on` whether they are shown (ふりがなの表示), the
@@ -1187,7 +1223,7 @@ impl Book {
                         let runs = v.phonetic_runs();
                         if x.show_phonetic() || !runs.is_empty() {
                             let shown = v.phonetic_shown(ws.phonetic_properties());
-                            cell["ph"] = json!({
+                            let mut ph = json!({
                                 "on": x.show_phonetic(),
                                 "r": runs
                                     .into_iter()
@@ -1197,12 +1233,16 @@ impl Book {
                                 "al": super::phonetic::alignment_number(shown.alignment()),
                             });
                             if let Some(f) = self.phonetic_font_json(shown.font_id(), &theme) {
-                                cell["ph"]["f"] = f;
+                                ph["f"] = f;
                             }
+                            cell.put("ph", &ph);
                         }
                     }
                 }
-                out_cells.push(cell);
+                match cell {
+                    CellOut::Json(cell) => out_cells.push(cell),
+                    CellOut::Text(text) => text.push(b'}'),
+                }
             }
         }
         // The formats of whole rows and columns: their empty cells have them (a row's before a
@@ -1257,24 +1297,6 @@ impl Book {
             let css = style_css(&st, &theme, "empty");
             (!css.is_empty()).then(|| intern(css))
         });
-        // What is typed into the cells (the formula bar): dates and numbers as values, not as shown.
-        for (cell, c) in out_cells
-            .iter_mut()
-            .filter(|c| c.get("t").is_some())
-            .zip(cells.iter())
-        {
-            let typed = match &c.value {
-                Val::Date(d) => {
-                    let era = super::era::shows_era(&self.shown_format_code(si, c.at));
-                    Some(self.date_input_text(*d, era))
-                }
-                Val::Num(x) if c.text != format!("{x}") => Some(format!("{x}")),
-                _ => None,
-            };
-            if let (Some(v), None) = (typed, &c.formula) {
-                cell["v"] = json!(v);
-            }
-        }
         // The sizes past the cells drawn, for the empty grid the page adds as it scrolls.
         // (`m` 0-based; `from` the first past the cells, 1-based.)
         let beyond = |m: &std::collections::BTreeMap<u32, f64>,
@@ -1489,7 +1511,13 @@ impl Book {
         out["objects"] = Json::Array(objects);
         out["formats"] = Json::Array(formats);
         out["icons"] = Json::Object(icons);
-        out["cells"] = Json::Array(out_cells);
+        out["cells"] = match written {
+            true => {
+                text.push(b']');
+                Json::String(String::from_utf8(text).unwrap_or_default())
+            }
+            false => Json::Array(out_cells),
+        };
         // Every table: its name, its range (`ref`), whether it has a row of headings and how
         // many rows of totals, its columns' names; with a filter, the filter's (`range`,
         // `columns`).
@@ -1841,6 +1869,38 @@ pub(crate) struct SheetDrawn {
     /// What the conditional formats give the cells (empty for a sheet drawn again in part with
     /// [`Again::cond`]).
     pub cond: HashMap<(u32, u32), super::cond::CondFx>,
+}
+
+/// A cell as [`Book::sheet_drawn`] draws it: a JSON value, or written as JSON text after those
+/// before it (`written`).
+enum CellOut<'a> {
+    Json(Json),
+    Text(&'a mut Vec<u8>),
+}
+
+impl<'a> CellOut<'a> {
+    /// The cell at `row`, `col` written after those in `text` (`[` and the cells, each closed).
+    fn text(text: &'a mut Vec<u8>, row: u32, col: u32) -> CellOut<'a> {
+        use std::io::Write;
+        if text.last() != Some(&b'[') {
+            text.push(b',');
+        }
+        let _ = write!(text, "{{\"r\":{row},\"c\":{col}");
+        CellOut::Text(text)
+    }
+
+    /// Gives the cell `value` by the name `key` (a name JSON writes as it is).
+    fn put<T: serde::Serialize + ?Sized>(&mut self, key: &str, value: &T) {
+        match self {
+            CellOut::Json(cell) => cell[key] = serde_json::to_value(value).unwrap_or(Json::Null),
+            CellOut::Text(text) => {
+                text.extend_from_slice(b",\"");
+                text.extend_from_slice(key.as_bytes());
+                text.extend_from_slice(b"\":");
+                let _ = serde_json::to_writer(&mut **text, value);
+            }
+        }
+    }
 }
 
 /// What a sheet drawn before is drawn again in part from ([`Book::sheet_drawn`]).

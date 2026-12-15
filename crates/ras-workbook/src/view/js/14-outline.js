@@ -94,7 +94,7 @@
             const moving = lane.appendChild(el("div", "olmoving"));
             const frozen = lane.appendChild(el("div", "olfrozen"));
             const nfrozen = columns ? v.fc : v.fr;
-            const drawn = (i) => (columns ? v.ths.has(i) : v.trs.has(i));
+            const drawn = (i) => (columns ? v.ths.has(i) : v.hasRow(i));
             // Where a line starts and how long it is, from the end of the headers (screen px).
             const start = (i) => (i < nfrozen ? (columns ? v.lefts[i] + v.head : v.tops[i]) : columns ? columnLeft(v, i) : rowTop(v, i)) * z - head[n];
             const size = (i) => (columns ? width(sheet, i) : height(sheet, i)) * z;

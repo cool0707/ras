@@ -251,6 +251,11 @@ fn shift_cache(book: &Book, cache: &mut SheetCache, moves: &[Moved]) -> Option<V
                 })
                 .collect();
         }
+        // (Cells written as text as they were drawn: the sheet is drawn again when it is
+        // taken again, not read here, megabytes for a large sheet.)
+        if cache.sheets.get(name).is_some_and(super::is_written) {
+            cache.sheets.remove(name);
+        }
         if let Some(Json::Array(cells)) = cache
             .sheets
             .get_mut(name)
@@ -465,7 +470,7 @@ fn cells_patch(
             ids: &parted.ids,
             images: &parted.images,
         });
-        let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again))?;
+        let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again), false)?;
         let meta = with_objects.then(|| Meta::of(&mut drawn, false));
         let Json::Object(mut sheet) = drawn.sheet else {
             return Ok(None);
@@ -545,6 +550,11 @@ fn cells_patch(
         shape.head.insert("styles".into(), Json::Array(styles));
         shape.head.insert("formats".into(), Json::Array(formats));
         shape.head.insert("icons".into(), Json::Object(icons_now));
+        // (Cells written as text as they were drawn: the sheet is drawn again when it is taken
+        // again, not read here, megabytes for a large sheet.)
+        if cache.sheets.get(&name).is_some_and(super::is_written) {
+            cache.sheets.remove(&name);
+        }
         if let Some(Json::Object(whole)) = cache.sheets.get_mut(&name) {
             for key in ["styles", "formats", "icons"] {
                 whole.insert(key.into(), shape.head[key].clone());

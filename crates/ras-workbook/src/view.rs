@@ -210,6 +210,9 @@ pub struct SheetCache {
     /// What the sheets drawn last share (the numbers of the pictures and of the SVG markers):
     /// the objects of a sheet drawn again in part ([`patch`]) go on from there.
     pub(crate) parted: std::rc::Rc<Parted>,
+    /// The cells of the sheets drawn are written as JSON text as they are drawn, not as values
+    /// ([`RAW_CELLS`]): the data is then written with [`json_text`].
+    pub written: bool,
 }
 
 impl SheetCache {
@@ -218,6 +221,16 @@ impl SheetCache {
     pub fn lending() -> SheetCache {
         SheetCache {
             lend: true,
+            written: true,
+            ..Default::default()
+        }
+    }
+
+    /// A cache of sheets whose cells are written as JSON text as they are drawn
+    /// ([`SheetCache::written`]).
+    pub fn written() -> SheetCache {
+        SheetCache {
+            written: true,
             ..Default::default()
         }
     }
@@ -404,7 +417,8 @@ pub fn sheets_part(
         if !names.contains(&name) {
             continue;
         }
-        let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
+        let written = cache.as_deref().is_some_and(|c| c.written);
+        let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None, written)?;
         metas.push(again::Meta::of(
             &mut drawn,
             book.has_conditional_formats(si),
@@ -475,7 +489,8 @@ fn data_parted(
                 sheet
             }
             None => {
-                let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
+                let written = cache.as_deref().is_some_and(|c| c.written);
+                let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None, written)?;
                 metas.push(Some(again::Meta::of(
                     &mut drawn,
                     book.has_conditional_formats(si),
@@ -819,10 +834,68 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// What the `cells` of a sheet are when they were written as JSON text as they were drawn (a
+/// sheet of a [`SheetCache::written`]): this, then the text. Drawing a large sheet so takes a
+/// fraction of what it takes to make each cell a JSON value and write them (megabytes of data
+/// for the page of a workbook of 20,000 rows), and keeping it a fraction of what keeping them
+/// takes. [`json_text`] writes the data with them; [`is_written`] tells such a sheet.
+pub const RAW_CELLS: &str = "\u{1}ras-cells\u{1}";
+
+/// The text of the cells of `sheet` written as they were drawn ([`RAW_CELLS`]).
+fn written_cells(cells: &Json) -> Option<&str> {
+    cells.as_str()?.strip_prefix(RAW_CELLS)
+}
+
+/// Whether the cells of `sheet` were written as JSON text as it was drawn ([`RAW_CELLS`]).
+pub fn is_written(sheet: &Json) -> bool {
+    sheet.get("cells").and_then(written_cells).is_some()
+}
+
+/// `data` as JSON text, the cells of its sheets written as they were drawn ([`RAW_CELLS`])
+/// put in as they are. (Anything else as `serde_json` writes it.)
+pub fn json_text(data: &Json) -> String {
+    let mut out = Vec::with_capacity(1 << 12);
+    write_json(&mut out, data);
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn write_json(out: &mut Vec<u8>, v: &Json) {
+    match v {
+        Json::Array(list) => {
+            out.push(b'[');
+            for (i, x) in list.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_json(out, x);
+            }
+            out.push(b']');
+        }
+        Json::Object(map) => {
+            out.push(b'{');
+            for (i, (k, x)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                let _ = serde_json::to_writer(&mut *out, k);
+                out.push(b':');
+                match (k.as_str(), written_cells(x)) {
+                    ("cells", Some(text)) => out.extend_from_slice(text.as_bytes()),
+                    _ => write_json(out, x),
+                }
+            }
+            out.push(b'}');
+        }
+        _ => {
+            let _ = serde_json::to_writer(&mut *out, v);
+        }
+    }
+}
+
 /// The page for `data`: everything in one file (no network, no other files).
 pub fn page(data: &Json) -> String {
     page_of_text(
-        &data.to_string(),
+        &json_text(data),
         data["file"].as_str().unwrap_or("workbook"),
     )
 }

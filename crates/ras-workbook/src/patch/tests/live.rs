@@ -780,6 +780,62 @@ fn ruled() -> Vec<u8> {
     .unwrap()
 }
 
+/// The cells of a page's sheets written as JSON text as they are drawn (RAS on web) are those
+/// drawn as JSON values: as they were drawn, as they are taken again of the cache, and once an
+/// edit drew some of them again in part.
+#[test]
+fn cells_written_as_they_are_drawn_are_the_cells_drawn() {
+    use crate::view::{is_written, json_text};
+    let dated = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"A6","rows":[["2024/5/1","3.5","12:30","1e21"]]},
+            {"op":"format","range":"B6","set":{"numberFormat":"0.0%"}},
+            {"op":"values","at":"A7","rows":[["\"quoted\" \\ back\nline","<b>x</b>","-0.1","TRUE"]]}]"##,
+        ),
+    )
+    .unwrap();
+    let read = |data: &Json| -> Json { serde_json::from_str(&json_text(data)).unwrap() };
+    let mut taken = 0;
+    for bytes in [plain(), ruled(), dated] {
+        let draw = |cache: &mut SheetCache| {
+            let mut b = Book::open_bytes_as(&bytes, false).unwrap();
+            data_cached(&mut b, "book.xlsx", None, None, None, Some(cache)).unwrap()
+        };
+        let values = draw(&mut SheetCache::default());
+        let mut cache = SheetCache::written();
+        let written = draw(&mut cache);
+        assert!(written["sheets"].as_array().unwrap().iter().any(is_written));
+        assert_eq!(read(&written), values);
+        // Taken again from the cache.
+        cache.reuse = cache.sheets.keys().cloned().collect();
+        taken += cache.reuse.len();
+        assert_eq!(read(&draw(&mut cache)), values);
+    }
+    assert!(taken > 0);
+    // An edit drawn in part: the page has what a page whose cells were values has.
+    let bytes = plain();
+    let edit = Page::ops(r#"[{"op":"set","range":"C2","text":"7"}]"#);
+    let mut pages = [SheetCache::default(), SheetCache::written()].map(|mut cache| {
+        let book = Book::open_bytes_as(&bytes, false).unwrap();
+        let mut live = Live::new(bytes.to_vec(), Kept::of(book));
+        let data =
+            data_cached(live.book(), "book.xlsx", None, None, None, Some(&mut cache)).unwrap();
+        let (_, changes) = live.edit(&edit).unwrap();
+        let patch = crate::view::patch(live.book(), None, &mut cache, &changes, None, &[])
+            .unwrap()
+            .unwrap();
+        // Then the workbook whole again (its sheets taken again where they can be).
+        cache.reuse = cache.sheets.keys().cloned().collect();
+        let again = live_data(live.book(), "book.xlsx", None, None, &mut cache, &changes).unwrap();
+        (read(&data), patch, read(&again))
+    });
+    let [(d1, p1, a1), (d2, p2, a2)] = &mut pages;
+    assert_eq!(d1, d2);
+    assert_eq!(p1, p2);
+    assert_eq!(a1, a2);
+}
+
 #[test]
 fn conditional_formats_and_charts_are_drawn_in_part() {
     let bytes = ruled();
