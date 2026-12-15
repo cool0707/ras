@@ -22,7 +22,7 @@ pub(crate) mod xml;
 
 #[cfg(test)]
 pub(crate) use again::shift_cells;
-pub use again::{live_data, patch, put_heads};
+pub use again::{MOST as PATCH_MOST, live_data, patch, put_heads};
 pub use drawing::Parts;
 
 /// The drawings of a workbook file (the objects drawn over its sheets, its controls, its

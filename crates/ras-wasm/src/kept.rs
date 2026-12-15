@@ -8,6 +8,7 @@ use ras_workbook::book::live::Changes;
 use ras_workbook::patch::Op;
 use ras_workbook::patch::live::{Editing, Live, Undo};
 use ras_workbook::view;
+use ras_workbook::{CellRef, RangeRef};
 use serde_json::Value as Json;
 use wasm_bindgen::JsError;
 
@@ -117,6 +118,91 @@ pub(crate) fn merge(held: &mut Changes, more: Changes) {
     }
 }
 
+/// The rows of a sheet the page shows with their cells (the others it draws when they are
+/// scrolled to): what an edit changed there is given first ([`Drawn::patch_near`]).
+pub(crate) struct Near {
+    pub sheet: String,
+    /// First and last rows (from 0), in their order, apart from one another.
+    pub rows: Vec<(u32, u32)>,
+}
+
+impl Near {
+    /// `{ "sheet": "Sheet1", "rows": [[0, 127], [14976, 15103]] }`, as the page tells it. None
+    /// when it is not that.
+    pub fn parse(json: &str) -> Option<Near> {
+        let v: Json = serde_json::from_str(json).ok()?;
+        let mut rows: Vec<(u32, u32)> = Vec::new();
+        for r in v.get("rows")?.as_array()? {
+            let from = u32::try_from(r.get(0)?.as_u64()?).ok()?;
+            let to = u32::try_from(r.get(1)?.as_u64()?).ok()?;
+            // (In their order and apart: what is not is left out.)
+            if from <= to && rows.last().is_none_or(|(_, end)| *end < from) {
+                rows.push((from, to));
+            }
+        }
+        Some(Near {
+            sheet: v.get("sheet")?.as_str()?.to_string(),
+            rows,
+        })
+    }
+}
+
+/// The cells an edit changed are given in two parts ([`Drawn::patch_near`]) when those far from
+/// the rows the page shows are at least as many: fewer are given at once.
+const DEFER_FROM: u64 = 4096;
+
+/// Takes out of `changes` the cells that changed far from the rows the page shows (`near`; the
+/// cells of the other sheets too), when they are many: those cells, to be given after the ones
+/// left in `changes` were drawn. None taken when the cells are not all that changed, or when
+/// they are too many to be given in part at all ([`view::PATCH_MOST`]).
+fn take_far(b: &book::Book, changes: &mut Changes, near: &Near) -> Vec<(usize, RangeRef)> {
+    if changes.all || changes.looks || !changes.moves.is_empty() {
+        return Vec::new();
+    }
+    let count: u64 = changes.cells.iter().map(|(_, r)| r.count()).sum();
+    if count < DEFER_FROM || count > view::PATCH_MOST as u64 {
+        return Vec::new();
+    }
+    let shown = (0..b.sheet_count()).find(|si| b.sheet_name(*si) == Some(near.sheet.as_str()));
+    let rows = |r: &RangeRef, from: u32, to: u32| {
+        RangeRef::new(CellRef::new(from, r.start.col), CellRef::new(to, r.end.col))
+    };
+    let (mut kept, mut far) = (Vec::new(), Vec::new());
+    for (si, r) in &changes.cells {
+        if Some(*si) != shown {
+            far.push((*si, *r));
+            continue;
+        }
+        // (The rows of the range from `next` on are still to be put on one side.)
+        let mut next = Some(r.start.row);
+        for &(from, to) in &near.rows {
+            let Some(row) = next else {
+                break;
+            };
+            if to < row {
+                continue;
+            }
+            if from > r.end.row {
+                break;
+            }
+            let (from, to) = (from.max(row), to.min(r.end.row));
+            if from > row {
+                far.push((*si, rows(r, row, from - 1)));
+            }
+            kept.push((*si, rows(r, from, to)));
+            next = (to < r.end.row).then(|| to + 1);
+        }
+        if let Some(row) = next {
+            far.push((*si, rows(r, row, r.end.row)));
+        }
+    }
+    if far.iter().map(|(_, r)| r.count()).sum::<u64>() < DEFER_FROM {
+        return Vec::new();
+    }
+    changes.cells = kept;
+    far
+}
+
 /// The sheets a page drew of a workbook, and what they were drawn with: the file of the
 /// workbook drawn, the rows and columns, the state of the controls (a program's); and what
 /// changed that was not given in part ([`Drawn::patch`]), to give when the workbook is given
@@ -129,6 +215,9 @@ pub(crate) struct Drawn {
     pub cache: view::SheetCache,
     pub controls: Option<Json>,
     pub left: Option<Changes>,
+    /// The cells that changed far from the rows the page shows, which it was not given yet
+    /// ([`Drawn::patch_near`]): given when it asks for them, or with what changes next.
+    pub owed: Vec<(usize, RangeRef)>,
 }
 
 impl Drawn {
@@ -141,7 +230,54 @@ impl Drawn {
             cache: view::SheetCache::written(),
             controls: None,
             left: None,
+            owed: Vec::new(),
         }
+    }
+
+    /// [`Drawn::patch`] of a workbook kept open, the cells that changed far from the rows the
+    /// page shows (`near`) left for later when they are many ([`Drawn::owed`]; the patch then
+    /// has `"more": true`, and the page asks for them once it has drawn these): what is seen
+    /// of an edit that changes tens of thousands of cells is drawn as soon as it is calculated,
+    /// as a spreadsheet draws its window. The cells left before are given with these.
+    pub fn patch_near(
+        &mut self,
+        b: &mut book::Book,
+        limits: (u32, u32),
+        mut changes: Changes,
+        near: Option<&Near>,
+    ) -> Result<Option<Json>, JsError> {
+        self.owe(&mut changes);
+        if let Some(near) = near {
+            self.owed = take_far(b, &mut changes, near);
+        }
+        match self.patch(b, limits, changes, None, &[]) {
+            Ok(Some(mut patch)) => {
+                if !self.owed.is_empty() {
+                    patch["more"] = true.into();
+                }
+                Ok(Some(patch))
+            }
+            // (Given whole: with the cells left.)
+            Ok(None) => Ok(None),
+            Err(e) => {
+                self.owed.clear();
+                Err(e)
+            }
+        }
+    }
+
+    /// Puts the cells the page was not given yet ([`Drawn::owed`]) before `changes`, which
+    /// changed after them.
+    fn owe(&mut self, changes: &mut Changes) {
+        if self.owed.is_empty() {
+            return;
+        }
+        let mut held = Changes {
+            cells: std::mem::take(&mut self.owed),
+            ..Default::default()
+        };
+        merge(&mut held, std::mem::take(changes));
+        *changes = held;
     }
 
     /// What `changes` changed of the sheets drawn of `b` (to be drawn with `limits`), with the objects of those whose
@@ -200,8 +336,9 @@ impl Drawn {
         b: &mut book::Book,
         name: &str,
         controls: Option<Json>,
-        more: Changes,
+        mut more: Changes,
     ) -> Result<Json, JsError> {
+        self.owe(&mut more);
         self.keep(more);
         let changes = self.left.take().unwrap_or_default();
         let data = view::live_data(

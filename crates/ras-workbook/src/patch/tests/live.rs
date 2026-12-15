@@ -828,7 +828,10 @@ fn cells_written_as_they_are_drawn_are_the_cells_drawn() {
         // Then the workbook whole again (its sheets taken again where they can be).
         cache.reuse = cache.sheets.keys().cloned().collect();
         let again = live_data(live.book(), "book.xlsx", None, None, &mut cache, &changes).unwrap();
-        (read(&data), patch, read(&again))
+        // (The cells that changed are written as text too.)
+        let texts = patch["sheets"].as_array().unwrap();
+        assert_eq!(texts.iter().all(is_written), cache.written);
+        (read(&data), read(&patch), read(&again))
     });
     let [(d1, p1, a1), (d2, p2, a2)] = &mut pages;
     assert_eq!(d1, d2);

@@ -108,9 +108,17 @@
     // hands over), which the cells the page has are given, the others being cells with nothing
     // else. Put into the sheets the page has. Of the one shown, only
     // the rows of those cells are drawn again when its rows and columns stay where they are,
-    // else all of it, where it was scrolled to. False when out of step.
+    // else all of it, where it was scrolled to. False when out of step. `cells` may come as the
+    // JSON text of the list (many cells: the host hands the text over unread), read here.
     //
     // `book` is what else of the workbook differs, by its key (`names`).
+    //
+    // `more`: these are the cells near the rows shown (`nearRows`, told with the edit), and the
+    // host has others that changed far from them (tens of thousands, when a formula they all
+    // read changed): asked for once these are on the screen (`{ type: "more" }`), they come as a
+    // patch with `rest`. Such a patch is no answer to an edit: it is put into the sheets without
+    // ending anything (what is typed, a menu, a drag stay), and waits while the page does
+    // something else (`restHeld`).
     //
     // `shift` tells cells inserted and deleted in the sheet, in their order (`{ rows, at, count,
     // insert, band }`: the cells move down or up, else right or left, from row or column `at`,
@@ -184,10 +192,56 @@
         }
         sheet.cells = cells;
     }
+    // The patches with `rest` that wait (in their order) while something is typed, a menu or a
+    // dialog is open, something is dragged or an edit is waited for: put into the sheets before
+    // the next patch, or once the page is at rest.
+    let restHeld = [];
+    let restTimer = 0;
+    const atRest = () => {
+        const a = document.activeElement;
+        // (Typed elsewhere than into the grid: the name box, a box of the ribbon.)
+        const typing = !!a && a !== document.body && a !== ed && a !== red && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+        return !entry && !menu && !undrag && !busy && !dialog && !typing;
+    };
+    function putRest() {
+        clearTimeout(restTimer);
+        restTimer = 0;
+        if (!restHeld.length) return;
+        if (!atRest()) {
+            restTimer = setTimeout(putRest, 150);
+            return;
+        }
+        const held = restHeld;
+        restHeld = [];
+        for (const p of held) {
+            if (patchNow(p)) continue;
+            vscode.postMessage({ type: "redraw" });
+            return;
+        }
+    }
     function patchSheets(patch) {
+        if (patch.rest) {
+            restHeld.push(patch);
+            putRest();
+            return true;
+        }
+        // (Those that wait are of before this one.)
+        const held = restHeld;
+        restHeld = [];
+        clearTimeout(restTimer);
+        restTimer = 0;
+        for (const p of held) if (!patchNow(p)) return false;
+        if (!patchNow(patch)) return false;
+        // (The cells far from the rows shown: once these were painted.)
+        if (patch.more) requestAnimationFrame(() => setTimeout(() => vscode.postMessage({ type: "more" }), 0));
+        return true;
+    }
+    function patchNow(patch) {
+        const rest = !!patch.rest;
         if (patch.images && patch.images.length && patch.imagesFrom !== (data.images || []).length) return false;
         const list = [];
         for (const p of patch.sheets || []) {
+            if (typeof p.cells === "string") p.cells = JSON.parse(p.cells);
             const sheet = data.sheets.find((s) => s.name === p.name);
             if (!sheet) return false;
             // (Not read yet: it is given whole later, as it is then.)
@@ -204,11 +258,13 @@
         for (const k of Object.keys(patch.book || {})) data[k] = patch.book[k];
         showCircular();
         // (As when the workbook is posted again: nothing waited for is answered now.)
-        runWait = null;
-        setBusy(false);
-        dragNotMade();
-        closeMenu();
-        if (entry) cancelEntry();
+        if (!rest) {
+            runWait = null;
+            setBusy(false);
+            dragNotMade();
+            closeMenu();
+            if (entry) cancelEntry();
+        }
         let again = false;
         let tabs = false;
         // The objects of the sheet shown were drawn again in place.
@@ -378,7 +434,7 @@
             // (The cells of the selection are others now: marked again, with what the active
             // cell holds. Not over an object drawn again that is selected: it stays so.)
             if (!(placed && selectedObj)) paint(false);
-            focusGrid();
+            if (!rest) focusGrid();
         }
         return true;
     }
@@ -409,6 +465,8 @@
             return;
         }
         if (!m || m.type !== "data" || !m.data || !Array.isArray(m.data.sheets)) return;
+        // (The workbook as it is now: what waited is in it.)
+        restHeld = [];
         // (Out of step: the host makes the page again.)
         if (!refresh(m.data)) vscode.postMessage({ type: "redraw" });
     });

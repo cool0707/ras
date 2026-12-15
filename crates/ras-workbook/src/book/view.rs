@@ -821,7 +821,8 @@ impl Book {
     /// `cells`; `objects` is empty), with the `styles`, `formats` and `icons` it gives and
     /// those the cells add to them, so that the numbers the cells drawn before refer to them by
     /// stay what they were. `written`: the cells written as JSON text as they are drawn
-    /// ([`crate::view::RAW_CELLS`]; not with `again`).
+    /// ([`crate::view::RAW_CELLS`]; not those of which only the looks are asked for,
+    /// [`Again::looks`]). With `again`, where they are is told apart ([`SheetDrawn::present`]).
     pub(crate) fn sheet_drawn(
         &mut self,
         si: usize,
@@ -989,7 +990,9 @@ impl Book {
         }
         let mut out_cells: Vec<Json> = Vec::new();
         // (Written as text as they are drawn: `written`.)
-        let written = written && again.is_none();
+        let written = written && !looks;
+        // (Where the cells drawn again are: the text is not read for it.)
+        let mut present: Vec<(u32, u32)> = Vec::new();
         let mut text: Vec<u8> = Vec::new();
         if written {
             text.reserve(cells.len() * 48 + 64);
@@ -1125,6 +1128,9 @@ impl Book {
                 if looks {
                     out_cells.extend([row.into(), col.into(), s.into(), fm.into()]);
                     continue;
+                }
+                if written && again.is_some() {
+                    present.push((row, col));
                 }
                 let mut cell = match written {
                     true => CellOut::text(&mut text, row, col),
@@ -1563,6 +1569,7 @@ impl Book {
             objects: !objects_none,
             reads,
             cond: cond_own,
+            present,
         })
     }
 
@@ -1869,6 +1876,9 @@ pub(crate) struct SheetDrawn {
     /// What the conditional formats give the cells (empty for a sheet drawn again in part with
     /// [`Again::cond`]).
     pub cond: HashMap<(u32, u32), super::cond::CondFx>,
+    /// Of a sheet drawn again in part with its cells written as text: where the cells drawn
+    /// are (row, column), by rows.
+    pub present: Vec<(u32, u32)>,
 }
 
 /// A cell as [`Book::sheet_drawn`] draws it: a JSON value, or written as JSON text after those
