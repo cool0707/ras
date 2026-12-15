@@ -22,6 +22,11 @@ napi = { version = "2", default-features = false, features = ["napi6", "serde-js
 napi-derive = "2"
 serde_json = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+# MS-IME's readings of Japanese text (`ime.rs`), as Excel's SetPhonetic and GetPhonetic take them.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com"] }
+windows-core = "0.61"
+
 [build-dependencies]
 napi-build = "2"
 

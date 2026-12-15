@@ -5,4 +5,5 @@
 //! object model itself (`Application`, `Worksheet`, `Range`, ...) is JavaScript, in the run time
 //! (`ras-excel.js`).
 
+mod ime;
 mod node;

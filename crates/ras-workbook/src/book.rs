@@ -2146,6 +2146,7 @@ impl Book {
             grid::Held {
                 value: Value::Empty,
                 formula: Some(Arc::new(formula)),
+                furigana: None,
             },
         );
         if !dynamic {
@@ -2774,6 +2775,7 @@ mod fit;
 mod grid;
 pub use fit::text_box_size;
 pub(crate) use fit::wide;
+pub use phonetic::{ImeWord, readings_of};
 mod format;
 mod inspect;
 mod links;
@@ -2781,6 +2783,7 @@ pub mod live;
 mod notes;
 mod outline;
 mod pages;
+mod phonetic;
 pub use pages::{BreakMove, font_digit, set_font_digits};
 mod paste;
 mod print;

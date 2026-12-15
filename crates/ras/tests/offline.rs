@@ -1684,7 +1684,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues, xlAscending, "a,b");
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
     ws.range("A1").characters(1, 2).font.bold = true;
-    ws.range("A1").characters(1, 2).phoneticCharacters = "a";
+    ws.range("A1").phonetic.visible = true;
     ws.sort.sortFields.item(1).dataOption = xlSortNormal;
     ws.listObjects.item(1).listRows.add();
     activeWindow.zoom = 80;
@@ -3888,6 +3888,79 @@ export function go() {
     );
     // A number deleted is not used again while the program runs.
     assert_eq!(printed[printed.len() - 1], "Oval 6", "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Furigana in the stand-in as Excel 2021 gives them (ROADMAP 81): `Phonetics.Add` / `Item` /
+/// `Delete`, `Phonetic.CharacterType` / `Text`, `Characters.PhoneticCharacters`, and
+/// `SetPhonetic` / `GetPhonetic`, which take the readings from MS-IME where there is one (else
+/// none, with a warning).
+#[test]
+fn the_stand_in_gives_furigana_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-phonetic", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function runs(r: Excel.Range): string {
+    let out = "";
+    for (const p of r.phonetics) out += `${p.start}+${p.length}:${p.text} `;
+    return out.trim();
+}
+
+export function go() {
+    const c = Sheet1.range("H1");
+    c.value = "東京都に行く";
+    const p = c.phonetics;
+    p.add(1, 3, "とうきょうと");
+    p.add(5, 1, "い");
+    debug.print(`${p.count} ${runs(c)} ${c.phonetic.text}`);
+    try { p.add(2, 2, "きょう"); debug.print("overlap ok"); } catch (e) { debug.print(`overlap ${e.code}`); }
+    debug.print(`${c.characters(1, 3).phoneticCharacters}|${c.characters(1, 2).phoneticCharacters}|`);
+    c.phonetic.characterType = 2;
+    debug.print(`${c.phonetic.characterType} ${runs(c)} ${c.phonetic.text}`);
+    c.characters(2, 1).phoneticCharacters = "キ";
+    debug.print(runs(c));
+    p.item(2).delete();
+    debug.print(runs(c));
+    c.value = "東京都に行く";
+    debug.print(`after a value: ${p.count} ${c.phonetic.characterType}`);
+    // From MS-IME, where there is one.
+    c.setPhonetic();
+    debug.print(`set: ${runs(c)}`);
+    debug.print(`get: ${Application.getPhonetic("東京ひらがな")}`);
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed[..6],
+        [
+            "2 1+3:トウキョウト 5+1:イ トウキョウトニイク",
+            "overlap 1004",
+            "トウキョウト||",
+            "2 1+3:とうきょうと 5+1:い とうきょうとにいく",
+            "2+1:き 5+1:い",
+            "2+1:き",
+        ],
+        "{out}"
+    );
+    assert_eq!(printed[6], "after a value: 0 2", "the kind stays: {out}");
+    if err.contains("MS-IME") {
+        assert_eq!(printed[7..], ["set: ", "get: 東京ヒラガナ"], "{out}");
+    } else {
+        // (Excel 2021 gives these, from MS-IME.)
+        assert_eq!(
+            printed[7..],
+            ["set: 1+3:とうきょうと 5+1:い", "get: トウキョウヒラガナ"],
+            "{out}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

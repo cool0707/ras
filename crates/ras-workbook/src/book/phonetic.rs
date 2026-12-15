@@ -1,0 +1,340 @@
+//! Furigana of the cells as the stand-in's `Range.Phonetic`, `Phonetics`, `SetPhonetic` and
+//! `Characters.PhoneticCharacters` read and give them (ROADMAP 81), as Excel 2021 does: the
+//! readings are kept in the characters the cell shows them in (its `CharacterType`), and the
+//! formulas that read the cell (`PHONETIC`) are calculated again.
+
+use gridcraft_core::CellRef;
+use serde_json::{Value as Json, json};
+use umya_spreadsheet::{PhoneticAlignment, PhoneticProperties, PhoneticType};
+
+use super::{Book, Result, coord};
+
+/// `XlPhoneticCharacterType` of a kind: xlKatakanaHalf 0, xlKatakana 1, xlHiragana 2,
+/// xlNoConversion 3.
+fn type_number(t: PhoneticType) -> u8 {
+    match t {
+        PhoneticType::HalfwidthKatakana => 0,
+        PhoneticType::FullwidthKatakana => 1,
+        PhoneticType::Hiragana => 2,
+        PhoneticType::NoConversion => 3,
+    }
+}
+
+fn type_of(n: u8) -> Option<PhoneticType> {
+    Some(match n {
+        0 => PhoneticType::HalfwidthKatakana,
+        1 => PhoneticType::FullwidthKatakana,
+        2 => PhoneticType::Hiragana,
+        3 => PhoneticType::NoConversion,
+        _ => return None,
+    })
+}
+
+/// `XlPhoneticAlignment`: xlPhoneticAlignNoControl 0, Left 1, Center 2, Distributed 3.
+fn alignment_number(a: PhoneticAlignment) -> u8 {
+    match a {
+        PhoneticAlignment::NoControl => 0,
+        PhoneticAlignment::Left => 1,
+        PhoneticAlignment::Center => 2,
+        PhoneticAlignment::Distributed => 3,
+    }
+}
+
+fn alignment_of(n: u8) -> Option<PhoneticAlignment> {
+    Some(match n {
+        0 => PhoneticAlignment::NoControl,
+        1 => PhoneticAlignment::Left,
+        2 => PhoneticAlignment::Center,
+        3 => PhoneticAlignment::Distributed,
+        _ => return None,
+    })
+}
+
+/// A reading in the characters of `kind`, as Excel keeps it (`PHONETIC`'s conversion).
+fn in_kind(reading: &str, kind: PhoneticType) -> String {
+    gridcraft_functions::phonetic_form(reading, Some(kind.as_str()))
+}
+
+impl Book {
+    /// The text of the cell `at` (a constant text; None for a number, a formula or nothing) and
+    /// how its furigana are shown.
+    fn phonetic_cell(&self, si: usize, at: CellRef) -> Option<(String, PhoneticProperties)> {
+        let ws = self.file.sheet(si).ok()?;
+        let c = ws.cell(coord(at))?;
+        let v = c.cell_value();
+        if v.is_formula() {
+            return None;
+        }
+        let text = match c.raw_value() {
+            umya_spreadsheet::CellRawValue::String(s) => s.to_string(),
+            umya_spreadsheet::CellRawValue::RichText(r) => r.text().to_string(),
+            _ => return None,
+        };
+        Some((text, v.phonetic_shown(ws.phonetic_properties())))
+    }
+
+    /// The furigana of the cell `at`, as `Range.Phonetic` and `Phonetics` read them:
+    /// `{ text, runs: [[start (from 1), length, reading]], kind, alignment }` (in UTF-16 code
+    /// units; `kind` and `alignment` Excel's numbers). `text` false: the cell holds no text (a
+    /// number, a formula, nothing), whose kind is the sheet's.
+    pub fn phonetics_at(&self, si: usize, at: CellRef) -> Result<Json> {
+        self.check_sheet(si)?;
+        let Some((_, shown)) = self.phonetic_cell(si, at) else {
+            let sheet = self
+                .file
+                .sheet(si)
+                .ok()
+                .and_then(|ws| ws.phonetic_properties().copied())
+                .unwrap_or_default();
+            return Ok(json!({
+                "text": false,
+                "runs": [],
+                "kind": type_number(sheet.phonetic_type()),
+                "alignment": alignment_number(sheet.alignment()),
+            }));
+        };
+        let runs: Vec<Json> = self
+            .file
+            .sheet(si)
+            .ok()
+            .and_then(|ws| ws.cell(coord(at)))
+            .map(|c| c.cell_value().phonetic_runs())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(start, end, reading)| json!([start + 1, end - start, reading]))
+            .collect();
+        Ok(json!({
+            "text": true,
+            "runs": runs,
+            "kind": type_number(shown.phonetic_type()),
+            "alignment": alignment_number(shown.alignment()),
+        }))
+    }
+
+    /// Gives the text of the cell `at` these readings (`runs` of start from 0, end, reading, in
+    /// UTF-16 code units; none: no furigana), kept in the characters the cell shows them in, with
+    /// the cell's settings written as its own (as Excel writes them). The formulas that read the
+    /// cell are calculated again. A cell without text takes none.
+    pub fn set_phonetics(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        runs: &[(u32, u32, String)],
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let Some((_, shown)) = self.phonetic_cell(si, at) else {
+            return Ok(());
+        };
+        let runs: Vec<(u32, u32, String)> = runs
+            .iter()
+            .map(|(s, e, r)| (*s, *e, in_kind(r, shown.phonetic_type())))
+            .collect();
+        if let Ok(ws) = self.file.sheet_mut(si)
+            && let Some(c) = ws.existing_cell_mut(coord(at))
+        {
+            let v = c.cell_value_mut();
+            v.set_phonetic_runs(&runs, Some(shown.phonetic_type().as_str()));
+            v.set_phonetic_properties(Some(&shown));
+        }
+        self.touch(si, at);
+        Ok(())
+    }
+
+    /// `Range.Phonetic.CharacterType` and `Alignment` given to the cell `at` (Excel's numbers;
+    /// None: as it is): its readings are kept in the new characters. A cell without text keeps
+    /// nothing.
+    pub fn set_phonetic_shown(
+        &mut self,
+        si: usize,
+        at: CellRef,
+        kind: Option<u8>,
+        alignment: Option<u8>,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let Some((_, mut shown)) = self.phonetic_cell(si, at) else {
+            return Ok(());
+        };
+        let kind = kind.and_then(type_of);
+        if let Some(k) = kind {
+            shown.set_phonetic_type(k);
+        }
+        if let Some(a) = alignment.and_then(alignment_of) {
+            shown.set_alignment(a);
+        }
+        if let Ok(ws) = self.file.sheet_mut(si)
+            && let Some(c) = ws.existing_cell_mut(coord(at))
+        {
+            let v = c.cell_value_mut();
+            if let Some(k) = kind {
+                let runs: Vec<(u32, u32, String)> = v
+                    .phonetic_runs()
+                    .into_iter()
+                    .map(|(s, e, r)| (s, e, in_kind(&r, k)))
+                    .collect();
+                if !runs.is_empty() {
+                    v.set_phonetic_runs(&runs, Some(k.as_str()));
+                }
+            }
+            v.set_phonetic_properties(Some(&shown));
+        }
+        self.touch(si, at);
+        Ok(())
+    }
+}
+
+/// A word of a text as an IME takes it apart (MS-IME's reverse conversion, `GetJMorphResult`):
+/// where it is in the text (`start`, `len` in UTF-16 code units), its reading in hiragana, and
+/// whether a phrase begins with it (a suffix such as 市, 区 does not).
+pub struct ImeWord {
+    pub start: u32,
+    pub len: u32,
+    pub reading: String,
+    pub phrase: bool,
+}
+
+/// Whether a character is one a reading is given to (kanji, 々, 〆, ヶ).
+fn kanji(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3FFFD)
+        || matches!(c, '々' | '〆' | 'ヶ' | 'ヵ')
+}
+
+/// A kana as hiragana (katakana and hiragana compared alike).
+fn hira(c: char) -> char {
+    match c as u32 {
+        0x30A1..=0x30F6 => char::from_u32(c as u32 - 0x60).unwrap_or(c),
+        _ => c,
+    }
+}
+
+/// The readings `Range.SetPhonetic` gives `text` from the words an IME took it apart into, as
+/// Excel 2021 gives them: one for each word with kanji, a word that does not begin a phrase
+/// (市 of 大阪市, 区 of 新宿区) joined to the word with kanji just before it, without the kana
+/// at its ends that its reading has too (晴れ: 晴 は). `(start, end, reading)` in UTF-16 code
+/// units, the reading in hiragana.
+pub fn readings_of(text: &str, words: &[ImeWord]) -> Vec<(u32, u32, String)> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let part = |s: u32, e: u32| {
+        String::from_utf16_lossy(
+            &units[(s as usize).min(units.len())..(e as usize).min(units.len())],
+        )
+    };
+    // (start, end, reading) of the words with kanji, joined.
+    let mut runs: Vec<(u32, u32, String)> = Vec::new();
+    let mut last_kanji = false;
+    for w in words {
+        let (s, e) = (w.start, w.start + w.len);
+        let has = part(s, e).chars().any(kanji);
+        match runs.last_mut() {
+            Some(r) if has && !w.phrase && last_kanji && r.1 == s => {
+                r.1 = e;
+                r.2.push_str(&w.reading);
+            }
+            _ if has => runs.push((s, e, w.reading.clone())),
+            _ => {}
+        }
+        last_kanji = has;
+    }
+    runs.into_iter()
+        .filter_map(|(mut s, mut e, reading)| {
+            let mut r: Vec<char> = reading.chars().collect();
+            let t: Vec<char> = part(s, e).chars().collect();
+            let (mut i, mut j) = (0, t.len());
+            // The kana at the ends that the reading has too (送りがな).
+            while j > i && !kanji(t[j - 1]) && r.last().is_some_and(|c| *c == hira(t[j - 1])) {
+                r.pop();
+                j -= 1;
+                e -= t[j].len_utf16() as u32;
+            }
+            while i < j && !kanji(t[i]) && r.first().is_some_and(|c| *c == hira(t[i])) {
+                r.remove(0);
+                s += t[i].len_utf16() as u32;
+                i += 1;
+            }
+            (i < j && !r.is_empty()).then(|| (s, e, r.into_iter().collect()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(start: u32, len: u32, reading: &str, phrase: bool) -> ImeWord {
+        ImeWord {
+            start,
+            len,
+            reading: reading.into(),
+            phrase,
+        }
+    }
+
+    /// MS-IME's words for texts and the readings Excel 2021's `SetPhonetic` gave them.
+    #[test]
+    fn readings_are_those_excel_gives() {
+        let r = |text: &str, words: &[ImeWord]| readings_of(text, words);
+        assert_eq!(
+            r(
+                "東京都に行く",
+                &[
+                    w(0, 3, "とうきょうと", true),
+                    w(3, 1, "に", false),
+                    w(4, 1, "い", true),
+                    w(5, 1, "く", false)
+                ]
+            ),
+            vec![(0, 3, "とうきょうと".into()), (4, 5, "い".into())]
+        );
+        assert_eq!(
+            r(
+                "大阪府大阪市",
+                &[
+                    w(0, 3, "おおさかふ", true),
+                    w(3, 2, "おおさか", true),
+                    w(5, 1, "し", false)
+                ]
+            ),
+            vec![(0, 3, "おおさかふ".into()), (3, 6, "おおさかし".into())]
+        );
+        assert_eq!(
+            r(
+                "今日は晴れ",
+                &[
+                    w(0, 2, "きょう", true),
+                    w(2, 1, "は", false),
+                    w(3, 2, "はれ", true)
+                ]
+            ),
+            vec![(0, 2, "きょう".into()), (3, 4, "は".into())]
+        );
+        assert_eq!(
+            r(
+                "新宿区西新宿２丁目",
+                &[
+                    w(0, 2, "しんじゅく", true),
+                    w(2, 1, "く", false),
+                    w(3, 3, "にししんじゅく", true),
+                    w(6, 1, "２", true),
+                    w(7, 2, "ちょうめ", false)
+                ]
+            ),
+            vec![
+                (0, 3, "しんじゅくく".into()),
+                (3, 6, "にししんじゅく".into()),
+                (7, 9, "ちょうめ".into())
+            ]
+        );
+        assert_eq!(
+            r(
+                "東京タワー",
+                &[w(0, 2, "とうきょう", true), w(2, 3, "たわー", true)]
+            ),
+            vec![(0, 2, "とうきょう".into())]
+        );
+        assert_eq!(
+            r("のマクロ", &[w(0, 1, "の", true), w(1, 3, "まくろ", true)]),
+            vec![]
+        );
+    }
+}

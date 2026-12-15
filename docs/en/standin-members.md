@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Page`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-951 of 1524 members work on the stand-in.
+968 of 1550 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -15,7 +15,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## Excel.Application
 
-71 of 128
+72 of 128
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -72,7 +72,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `executeExcel4Macro` | `Application.ExecuteExcel4Macro` | ✗ |
 | `fileDialog` | `Application.FileDialog` | ✓ |
 | `getOpenFilename` | `Application.GetOpenFilename` | Excel |
-| `getPhonetic` | `Application.GetPhonetic` | ✗ |
+| `getPhonetic` | `Application.GetPhonetic` | ✓ |
 | `getSaveAsFilename` | `Application.GetSaveAsFilename` | Excel |
 | `goto` | `Application.Goto` | ✓ |
 | `height` | `Application.Height` | ✗ |
@@ -221,7 +221,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## Excel.Characters
 
-7 of 9
+8 of 9
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -232,7 +232,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `font` | `Characters.Font` | ✓ |
 | `insert` | `Characters.Insert` | ✓ |
 | `parent` | `Characters.Parent` | ✓ |
-| `phoneticCharacters` | `Characters.PhoneticCharacters` | ✗ |
+| `phoneticCharacters` | `Characters.PhoneticCharacters` | ✓ |
 | `text` | `Characters.Text` | ✓ |
 
 ## Excel.Chart
@@ -1023,9 +1023,46 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `topMargin` | `PageSetup.TopMargin` | ✓ |
 | `zoom` | `PageSetup.Zoom` | ✓ |
 
+## Excel.Phonetic
+
+7 of 10
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `alignment` | `Phonetic.Alignment` | ✓ |
+| `application` | `Phonetic.Application` | ✗ |
+| `characterType` | `Phonetic.CharacterType` | ✓ |
+| `delete` | `Phonetic.Delete` | ✓ |
+| `font` | `Phonetic.Font` | ✗ |
+| `length` | `Phonetic.Length` | ✓ |
+| `parent` | `Phonetic.Parent` | ✓ |
+| `start` | `Phonetic.Start` | ✓ |
+| `text` | `Phonetic.Text` | ✓ |
+| `visible` | `Phonetic.Visible` | ✗ |
+
+## Excel.Phonetics
+
+5 of 13
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `add` | `Phonetics.Add` | ✓ |
+| `alignment` | `Phonetics.Alignment` | ✗ |
+| `application` | `Phonetics.Application` | ✗ |
+| `characterType` | `Phonetics.CharacterType` | ✗ |
+| `count` | `Phonetics.Count` | ✓ |
+| `delete` | `Phonetics.Delete` | ✓ |
+| `font` | `Phonetics.Font` | ✗ |
+| `item` | `Phonetics.Item` | ✓ |
+| `length` | `Phonetics.Length` | ✗ |
+| `parent` | `Phonetics.Parent` | ✓ |
+| `start` | `Phonetics.Start` | ✗ |
+| `text` | `Phonetics.Text` | ✗ |
+| `visible` | `Phonetics.Visible` | ✗ |
+
 ## Excel.Range
 
-101 of 133
+104 of 136
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1124,6 +1161,8 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `pageBreak` | `Range.PageBreak` | ✓ |
 | `parent` | `Range.Parent` | ✓ |
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
+| `phonetic` | `Range.Phonetic` | ✓ |
+| `phonetics` | `Range.Phonetics` | ✓ |
 | `pivotTable` | `Range.PivotTable` | ✗ |
 | `precedents` | `Range.Precedents` | ✗ |
 | `prefixCharacter` | `Range.PrefixCharacter` | ✗ |
@@ -1141,6 +1180,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `rowHeight` | `Range.RowHeight` | ✓ |
 | `rows` | `Range.Rows` | ✓ |
 | `select` | `Range.Select` | ✓ |
+| `setPhonetic` | `Range.SetPhonetic` | ✓ |
 | `show` | `Range.Show` | ✓ |
 | `showDetail` | `Range.ShowDetail` | ✓ |
 | `shrinkToFit` | `Range.ShrinkToFit` | ✓ |

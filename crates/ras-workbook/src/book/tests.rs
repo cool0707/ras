@@ -329,6 +329,97 @@ fn phonetic_gives_the_furigana_of_the_cells_of_a_file() {
     assert_eq!(read(&mut b, "C2", Read::Value), text("ひがしきょう"));
 }
 
+/// Furigana as Excel 2021 keeps them: a value written over a cell drops its readings (the same
+/// text too); a copy, a paste of all or of values, a sort and an autofill carry them with the
+/// text; a paste of formulas or of values and number formats does not.
+#[test]
+fn furigana_go_with_the_text_as_in_excel() {
+    use super::paste::{Paste, PasteWhat};
+    let mut b = Book::open_bytes(&with_furigana()).unwrap();
+    let ph = |b: &mut Book, cell: &str| b.evaluate(0, &format!("PHONETIC({cell})"));
+    // Written again, the same text: the readings go.
+    put(&mut b, "A2", text("東京"));
+    assert_eq!(ph(&mut b, "A2"), Value::text("東京"));
+    // A1 (トウキョウ) copied and pasted.
+    b.copy(0, rng("A1"), 0, CellRef::new(0, 4)).unwrap();
+    assert_eq!(ph(&mut b, "E1"), Value::text("トウキョウ"), "copied");
+    for (what, cell, shown) in [
+        (PasteWhat::Values, "F1", "トウキョウ"),
+        (PasteWhat::Formulas, "G1", "東京"),
+        (PasteWhat::ValuesAndNumberFormats, "H1", "東京"),
+    ] {
+        let at = CellRef::new(0, cell.as_bytes()[0] as u32 - b'A' as u32);
+        let p = Paste {
+            what,
+            ..Paste::all()
+        };
+        b.paste(0, rng("A1"), 0, at, &p).unwrap();
+        assert_eq!(ph(&mut b, cell), Value::text(shown), "{cell}");
+    }
+    // Sorted: the readings go with their cell (A3 東京都に行く before A4 ひらがな after sorting
+    // down by text).
+    b.sort(
+        0,
+        rng("A3:A4"),
+        &[SortKey {
+            index: 0,
+            descending: false,
+            on: SortOn::Values,
+        }],
+        false,
+        false,
+    )
+    .unwrap();
+    assert_eq!(read(&mut b, "A4", Read::Value), text("東京都に行く"));
+    assert_eq!(ph(&mut b, "A4"), Value::text("トウキョウトニイク"));
+    // Filled down.
+    b.auto_fill(0, rng("E1"), rng("E1:E2"), crate::patch::Fill::Copy)
+        .unwrap();
+    assert_eq!(ph(&mut b, "E2"), Value::text("トウキョウ"), "filled");
+}
+
+/// Furigana given to a cell as `Phonetics.Add`, `Phonetic.CharacterType` and `Alignment` give
+/// them: kept in the characters the cell shows them in, and the formulas that read the cell
+/// calculated again, though its value is the same.
+#[test]
+fn phonetic_follows_furigana_given() {
+    let mut b = Book::open_bytes(&with_furigana()).unwrap();
+    formula(&mut b, "C1", "=PHONETIC(A4)");
+    formula(&mut b, "C2", "=PHONETIC(A1)");
+    assert_eq!(read(&mut b, "C1", Read::Value), text("ヒラガナ"));
+    let a4 = CellRef::new(3, 0);
+    b.set_phonetics(0, a4, &[(0, 4, "かな".into())]).unwrap();
+    assert_eq!(
+        read(&mut b, "C1", Read::Value),
+        text("カナ"),
+        "kept as katakana"
+    );
+    assert_eq!(
+        b.phonetics_at(0, a4).unwrap(),
+        serde_json::json!({ "text": true, "runs": [[1, 4, "カナ"]], "kind": 1, "alignment": 1 })
+    );
+    b.set_phonetic_shown(0, a4, Some(2), Some(2)).unwrap();
+    assert_eq!(
+        read(&mut b, "C1", Read::Value),
+        text("かな"),
+        "the readings in hiragana"
+    );
+    assert_eq!(
+        b.phonetics_at(0, a4).unwrap(),
+        serde_json::json!({ "text": true, "runs": [[1, 4, "かな"]], "kind": 2, "alignment": 2 })
+    );
+    b.set_phonetics(0, CellRef::new(0, 0), &[]).unwrap();
+    assert_eq!(read(&mut b, "C2", Read::Value), text("東京"), "taken away");
+    // A number takes none.
+    put(&mut b, "B1", num(5.0));
+    b.set_phonetics(0, CellRef::new(0, 1), &[(0, 1, "ご".into())])
+        .unwrap();
+    assert_eq!(
+        b.phonetics_at(0, CellRef::new(0, 1)).unwrap()["text"],
+        false
+    );
+}
+
 #[test]
 fn saved_workbooks_read_back() {
     let mut b = Book::new_book();
