@@ -1,5 +1,21 @@
     // ---- edits: posted to the editor, which writes the workbook and draws the page again
 
+    // The rows of the sheet shown that are drawn with their cells (`{ sheet, rows: [[first,
+    // last], ...] }`, in their order), told with an edit: RAS on web gives what the edit changed
+    // there first, and the cells far from them after they were drawn (`patchSheets`). (The rows
+    // of a sheet that has few drawn all have their cells; those not drawn yet have none.)
+    function nearRows() {
+        const v = view;
+        if (!v || !v.wets || !v.nrows) return null;
+        if (v.nrows <= DRY * 8) return { sheet: v.sheet.name, rows: [[0, v.nrows - 1]] };
+        const rows = [];
+        for (const b of [...v.wets].sort((a, b) => a - b)) {
+            const last = rows[rows.length - 1];
+            if (last && last[1] + 1 === b * DRY) last[1] = (b + 1) * DRY - 1;
+            else rows.push([b * DRY, (b + 1) * DRY - 1]);
+        }
+        return { sheet: v.sheet.name, rows };
+    }
     function postEdit(ops, keepClip) {
         if (!editable || busy) return false;
         // (ブックの保護: the sheets stay as they are.)
@@ -14,7 +30,7 @@
         if (runLocked()) return runEdit(ops);
         if (!keepClip) setClip(null);
         setBusy(true);
-        vscode.postMessage({ type: "edit", ops });
+        vscode.postMessage({ type: "edit", ops, near: nearRows() });
         return true;
     }
     function postHistory(type) {
@@ -25,7 +41,7 @@
         }
         setClip(null);
         setBusy(true);
-        vscode.postMessage({ type });
+        vscode.postMessage({ type, near: nearRows() });
     }
     // (The page shows that it waits, `body.busy`, only once it has waited a while: the class
     // gives every cell another cursor, and putting it and taking it off for an edit answered at

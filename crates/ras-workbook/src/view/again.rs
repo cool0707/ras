@@ -14,7 +14,7 @@ use crate::book::view::{Again, SheetDrawn};
 use crate::{CellRef, RangeRef};
 
 /// The most cells drawn again in part: an edit that changes more has the sheets drawn again.
-pub(crate) const MOST: usize = 100_000;
+pub const MOST: usize = 100_000;
 /// (Of cells that only look otherwise, [`Changes::looks`]: little is worked out of each.)
 const LOOKS_MOST: usize = 2_000_000;
 
@@ -470,8 +470,15 @@ fn cells_patch(
             ids: &parted.ids,
             images: &parted.images,
         });
-        let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again), false)?;
+        // (The cells written as text as they are drawn, as those of the sheet were: thousands
+        // of cells when a formula many others read changes. Not when the sheet is kept as
+        // values, into which the cells are put.)
+        let written =
+            cache.written && !looks && cache.sheets.get(&name).is_none_or(super::is_written);
+        let mut drawn =
+            book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again), written)?;
         let meta = with_objects.then(|| Meta::of(&mut drawn, false));
+        let present_written = std::mem::take(&mut drawn.present);
         let Json::Object(mut sheet) = drawn.sheet else {
             return Ok(None);
         };
@@ -484,7 +491,11 @@ fn cells_patch(
             Some(Json::Array(list)) => list,
             _ => Vec::new(),
         };
-        let now = take(&mut sheet, "cells");
+        let (now, now_text) = match sheet.remove("cells") {
+            Some(Json::Array(list)) => (list, None),
+            Some(Json::String(text)) if written => (Vec::new(), Some(text)),
+            _ => (Vec::new(), None),
+        };
         let styles = take(&mut sheet, "styles");
         let formats = take(&mut sheet, "formats");
         let icons_now = match sheet.remove("icons") {
@@ -499,7 +510,9 @@ fn cells_patch(
         };
         let number = |v: &Json| v.as_u64().unwrap_or(0) as u32;
         // (Both by rows: the cells asked for that are not among those drawn.)
-        let present: Vec<(u32, u32)> = if looks {
+        let present: Vec<(u32, u32)> = if now_text.is_some() {
+            present_written
+        } else if looks {
             now.chunks_exact(4)
                 .map(|c| (number(&c[0]), number(&c[1])))
                 .collect()
@@ -575,7 +588,13 @@ fn cells_patch(
         let mut sheet = Map::new();
         sheet.insert("name".into(), Json::String(name));
         let cells = if looks { "restyled" } else { "cells" };
-        sheet.insert(cells.into(), Json::Array(now));
+        sheet.insert(
+            cells.into(),
+            match now_text {
+                Some(text) => Json::String(text),
+                None => Json::Array(now),
+            },
+        );
         sheet.insert("gone".into(), json!(gone));
         sheet.insert("stylesFrom".into(), styles_from.into());
         sheet.insert("styles".into(), Json::Array(new_styles));

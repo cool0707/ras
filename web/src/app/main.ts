@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -1137,7 +1137,34 @@ async function current(): Promise<Uint8Array> {
 }
 
 /** What changed of the sheets drawn, as the page takes it (`{ type: "patch" }`). */
-type Patch = { sheets: { name: string; restyled?: number[] | Uint32Array }[] };
+type Patch = { sheets: { name: string; restyled?: number[] | Uint32Array; cells?: unknown[] | string; cellsText?: number }[] };
+
+/**
+ * The rows the page showed with their cells when it posted its last edit or step to undo (its
+ * `near`, as JSON): what the edit changes there is drawn first (`editLive`), the cells far from
+ * them when the page asks for them (`{ type: "more" }`, `moreLive`).
+ */
+let shownNear: string | undefined;
+
+/**
+ * What the wasm answered of an edit (`editLive`, `undoLive`: `patch` under that key) or of what
+ * a program changed (`viewChanges`: the patch itself), read: JSON on the first line; the lines
+ * after it are the JSON text of the cells of the sheets that have many (`cellsText`: which
+ * line), given to the page as text (`cells`), which reads it itself. Read here, tens of thousands
+ * of cells took longer to reach the page (read, then copied to it one by one) than to calculate.
+ */
+function readPatch<T>(text: string, patchOf: (v: T) => Patch | undefined): T {
+    const end = text.indexOf("\n");
+    if (end < 0) return JSON.parse(text) as T;
+    const v = JSON.parse(text.slice(0, end)) as T;
+    const parts = text.slice(end + 1).split("\n");
+    for (const p of patchOf(v)?.sheets ?? []) {
+        if (typeof p.cellsText !== "number") continue;
+        p.cells = parts[p.cellsText];
+        delete p.cellsText;
+    }
+    return v;
+}
 
 /**
  * Posts `patch` to the page. The numbers of the cells that only look otherwise (`restyled`:
@@ -1174,7 +1201,7 @@ function tellProgram(frame: Window) {
 function showPatch(s: Session, json: string) {
     const d = drawn;
     if (!d || !pageShown(d)) return renderBook();
-    const patch = JSON.parse(json) as Patch;
+    const patch = readPatch<Patch>(json, (p) => p);
     // (No longer the sheets posted: compared again when the workbook is.)
     for (const p of patch.sheets) d.sheets.delete(p.name);
     postPatch(d.frame!, patch);
@@ -1658,7 +1685,7 @@ async function editFile(s: Session, list: EditOp[], shownOnly: boolean, frame: W
 async function inPlace(s: Session | null, list: EditOp[], frame: Window | null, shownOnly = false): Promise<boolean> {
     if (!book) return false;
     if (!s) {
-        const out = JSON.parse(editLive(book.bytes, JSON.stringify(list), book.name, true)) as { undo: number; patch?: Patch; data?: boolean };
+        const out = readPatch<{ undo: number; patch?: Patch; data?: boolean }>(editLive(book.bytes, JSON.stringify(list), book.name, true, shownNear), (o) => o.patch);
         book.typed = true;
         if (shownOnly) forgetLive(new Uint32Array([out.undo]));
         else remember({ kept: out.undo });
@@ -1693,7 +1720,7 @@ async function undoInPlace(kept: number, frame: Window): Promise<number | null> 
     if (!book) return null;
     const s = session;
     if (!s) {
-        const out = JSON.parse(undoLive(book.bytes, kept, book.name, true)) as { undo: number; patch?: Patch; data?: boolean };
+        const out = readPatch<{ undo: number; patch?: Patch; data?: boolean }>(undoLive(book.bytes, kept, book.name, true, shownNear), (o) => o.patch);
         book.typed = true;
         setDirty(true);
         showLive(out);
@@ -1883,6 +1910,14 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         renderBook();
         return;
     }
+    if (m.type === "more") {
+        // (The cells the last edit changed far from the rows shown, now that those near them
+        // are drawn. Nothing when they were given with what changed since.)
+        if (!book || session) return;
+        const rest = moreLive(book.bytes, book.name, true);
+        if (rest !== undefined) showLive(readPatch<{ patch?: Patch; data?: boolean }>(rest, (o) => o.patch));
+        return;
+    }
     if (m.type === "redraw") {
         // (The page drawn in place was out of step: made again.)
         drawn = null;
@@ -1949,6 +1984,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
                 : t("このブックのマクロは有効になっていません。", "The macros of this workbook are not enabled."),
         );
     }
+    if (m.type === "edit" || m.type === "undo" || m.type === "redo") shownNear = m.near ? JSON.stringify(m.near) : undefined;
     if (m.type === "undo" || m.type === "redo") {
         try {
             await undo(m.type === "redo", frame);

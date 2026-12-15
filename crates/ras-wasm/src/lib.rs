@@ -867,6 +867,50 @@ fn text(v: &Json) -> String {
     view::json_text(v)
 }
 
+/// The cells of a sheet of a patch are written apart from this many bytes of their text
+/// ([`patch_text`]).
+const APART_FROM: usize = 1 << 15;
+
+/// What changed of the sheets drawn (`patch`: `{ "sheets": [...] }`, [`view::patch`]) as the
+/// text the host reads: the JSON of `v`, which holds `patch` (`at`: under that key, else `v`
+/// is the patch), on one line; then, when a sheet has many cells that changed, the JSON text of
+/// its `cells` on a line of its own (JSON text has no line break), the sheet having the number
+/// of that line (from 0, after the first) as `cellsText` in place of `cells`. The host hands
+/// such text to the page as it is, which alone reads it: tens of thousands of cells (a formula
+/// they all read changed) took longer to be read by the host and copied to the page than to be
+/// calculated and drawn.
+fn patch_text(mut v: Json, at: Option<&str>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let patch = match at {
+        Some(key) => v.get_mut(key),
+        None => Some(&mut v),
+    };
+    let sheets = patch
+        .and_then(|p| p.get_mut("sheets"))
+        .and_then(Json::as_array_mut);
+    for sheet in sheets.into_iter().flatten() {
+        let Some(sheet) = sheet.as_object_mut() else {
+            continue;
+        };
+        let apart = sheet
+            .get("cells")
+            .and_then(Json::as_str)
+            .and_then(|t| t.strip_prefix(view::RAW_CELLS))
+            .is_some_and(|t| t.len() >= APART_FROM);
+        if apart && let Some(Json::String(cells)) = sheet.remove("cells") {
+            sheet.insert("cellsText".into(), parts.len().into());
+            parts.push(cells);
+        }
+    }
+    let mut out = text(&v);
+    out.reserve(parts.iter().map(|p| p.len() + 1).sum());
+    for p in &parts {
+        out.push('\n');
+        out.push_str(p.strip_prefix(view::RAW_CELLS).unwrap_or(p));
+    }
+    out
+}
+
 /// The workbook of the stand-in for Excel: the `Book` of the `ras_book` addon, for the browser.
 /// Files are bytes here (`fromBytes`, `toBytes`, `saveBytes`); the playground keeps them.
 #[wasm_bindgen]
@@ -1122,7 +1166,8 @@ impl Book {
     /// (`{ type: "patch", patch }`; [`ras_workbook::view::patch`]), with the objects of the
     /// sheets whose controls are in another state (`controls`) drawn again. None when it has to
     /// be given all of it again ([`Book::view_data`]): something else than cells changed, too
-    /// many cells.
+    /// many cells. (With many cells of a sheet, their text comes on a line of its own after
+    /// the JSON: [`patch_text`].)
     #[wasm_bindgen(js_name = viewChanges)]
     pub fn view_changes(
         &mut self,
@@ -1136,7 +1181,7 @@ impl Book {
         let changes = self.take_changes();
         let patch = viewed.patch(&mut self.inner, view_limits(excel), changes, controls, &[]);
         self.viewed = Some(viewed);
-        Ok(patch?.map(|p| text(&p)))
+        Ok(patch?.map(|p| patch_text(p, None)))
     }
 
     /// Makes the edits `ops` (the page's, as [`edit_book`] takes them) on the workbook itself,
@@ -1979,14 +2024,16 @@ fn live_of(bytes: &[u8]) -> Result<Live, JsError> {
 /// What the page draws of an edit made on `live` that changed `changes`: `{ patch }` (the
 /// cells that changed, [`Drawn::patch`]) when the sheets drawn can be drawn again in part, else
 /// `{ data: true }`, the workbook (as [`view_page_data`] gives it) being kept for
-/// [`take_live_data`].
+/// [`take_live_data`]. `near`: the rows the page shows with their cells, what changed far from
+/// them being left for [`more_live`] when it is much ([`Drawn::patch_near`]).
 fn live_drawn(
     live: &mut Live,
     name: &str,
     excel: Option<bool>,
     changes: ras_workbook::book::live::Changes,
+    near: Option<&kept::Near>,
 ) -> Result<Json, JsError> {
-    live_drawn_as(live, name, excel, changes, false)
+    live_drawn_as(live, name, excel, changes, false, near)
 }
 
 /// [`live_drawn`]; `whole`: never in part (the sheets drawn that are no longer kept are drawn
@@ -1997,6 +2044,7 @@ fn live_drawn_as(
     excel: Option<bool>,
     changes: ras_workbook::book::live::Changes,
     whole: bool,
+    near: Option<&kept::Near>,
 ) -> Result<Json, JsError> {
     let limits = view_limits(excel);
     let key = drawn_key(limits, None);
@@ -2011,7 +2059,7 @@ fn live_drawn_as(
             drawn
         }
         Some(mut drawn) => {
-            match drawn.patch(live.book(), limits, changes, None, &[])? {
+            match drawn.patch_near(live.book(), limits, changes, near)? {
                 Some(patch) => out["patch"] = patch,
                 None => out["data"] = drawn.data(live.book(), name, None, Default::default())?,
             }
@@ -2059,7 +2107,13 @@ fn live_drawn_as(
 /// ([`undo_live`]); `patch` what changed of the sheets drawn, which the page draws again in
 /// part (`{ type: "patch", patch }`); with `data`, that cannot be, and [`take_live_data`]
 /// gives the workbook to draw again (as [`view_page_data`] gives it). An edit refused (an
-/// input rule, one that cannot be read) throws, having changed nothing.
+/// input rule, one that cannot be read) throws, having changed nothing. (With many cells of a
+/// sheet in `patch`, their text comes on a line of its own after the JSON: [`patch_text`].)
+///
+/// `near` tells the rows the page shows with their cells (`{ "sheet": "Sheet1", "rows": [[0,
+/// 127]] }`, first and last, in their order): when the edit changed many cells far from them
+/// (a formula thousands of others read), `patch` has those near them alone and `"more": true`,
+/// and [`more_live`] gives the others, which the page asks for once it has drawn these.
 ///
 /// The file is `bytes` until [`live_bytes`] writes what was edited: every other function given
 /// the file is to be given that one.
@@ -2069,7 +2123,9 @@ pub fn edit_live(
     ops: &str,
     name: &str,
     excel: Option<bool>,
+    near: Option<String>,
 ) -> Result<String, JsError> {
+    let near = near.as_deref().and_then(kept::Near::parse);
     ras_workbook::patch::release_garbage();
     let mut live = live_of(bytes)?;
     // (The sheet of the edits that name none: the first one, as the workbook has it now.)
@@ -2077,13 +2133,13 @@ pub fn edit_live(
     let made = kept::parse(ops, first.as_deref())
         .and_then(|ops| kept::edit(&mut live, &ops))
         .and_then(|(undo, changes)| {
-            let mut out = live_drawn(&mut live, name, excel, changes)?;
+            let mut out = live_drawn(&mut live, name, excel, changes, near.as_ref())?;
             out["live"] = true.into();
             out["undo"] = undo.into();
             Ok(out)
         });
     LIVE.with(|l| *l.borrow_mut() = Some(live));
-    Ok(text(&made?))
+    Ok(patch_text(made?, Some("patch")))
 }
 
 /// Undoes the edit [`edit_live`] gave the number `undo` for (or makes again the one
@@ -2096,16 +2152,45 @@ pub fn undo_live(
     undo: u32,
     name: &str,
     excel: Option<bool>,
+    near: Option<String>,
 ) -> Result<String, JsError> {
+    let near = near.as_deref().and_then(kept::Near::parse);
     let mut live = live_of(bytes)?;
     let out = kept::undo(&mut live, undo).and_then(|(again, changes)| {
-        let mut out = live_drawn(&mut live, name, excel, changes)?;
+        let mut out = live_drawn(&mut live, name, excel, changes, near.as_ref())?;
         out["live"] = true.into();
         out["undo"] = again.into();
         Ok(out)
     });
     LIVE.with(|l| *l.borrow_mut() = Some(live));
-    Ok(text(&out?))
+    Ok(patch_text(out?, Some("patch")))
+}
+
+/// The cells an edit or a step undone changed that the page was not given yet (a patch with
+/// `"more": true`, [`edit_live`]): as [`edit_live`] answers without `undo`, the patch having
+/// `"rest": true` (nothing was edited: the page takes the cells as it is, whatever it is
+/// doing). None when it was given them all (with what changed after them).
+#[wasm_bindgen(js_name = moreLive)]
+pub fn more_live(bytes: &[u8], name: &str, excel: Option<bool>) -> Result<Option<String>, JsError> {
+    let owed = DRAWN.with(|d| {
+        d.borrow()
+            .as_ref()
+            .is_some_and(|d| d.bytes == bytes && !d.owed.is_empty())
+    });
+    if !owed || !LIVE.with(|l| l.borrow().as_ref().is_some_and(|l| l.base() == bytes)) {
+        return Ok(None);
+    }
+    let Some(mut live) = LIVE.with(|l| l.borrow_mut().take()) else {
+        return Ok(None);
+    };
+    let out = live_drawn(&mut live, name, excel, Default::default(), None);
+    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    let mut out = out?;
+    out["live"] = true.into();
+    if let Some(patch) = out.get_mut("patch") {
+        patch["rest"] = true.into();
+    }
+    Ok(Some(patch_text(out, Some("patch"))))
 }
 
 /// Forgets the steps to undo `undos` (the page no longer keeps them).
@@ -2366,6 +2451,7 @@ mod tests {
             r#"[{"op":"sheet","action":"add","name":"More"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(added["live"], true, "{added}");
         assert_eq!(added["data"], true, "{added}");
@@ -2376,6 +2462,7 @@ mod tests {
             added["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(gone["data"], true, "{gone}");
         let data: Json = serde_json::from_str(&take_live_data().unwrap()).unwrap();
@@ -2387,6 +2474,7 @@ mod tests {
             r#"[{"op":"format","range":"A:A","set":{"bold":true}}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(bold["live"], true, "{bold}");
         let looks = &bold["patch"]["sheets"][0];
@@ -2401,6 +2489,7 @@ mod tests {
             bold["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(plain["live"], true, "{plain}");
         // Typed: only the cell is given back, and the file is as it was.
@@ -2409,6 +2498,7 @@ mod tests {
             r#"[{"op":"set","range":"B2","text":"typed"},{"op":"set","range":"C1","text":"=A2+10"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(typed["live"], true, "{typed}");
         let cells = typed["patch"]["sheets"][0]["cells"].as_array().unwrap();
@@ -2429,6 +2519,7 @@ mod tests {
             typed["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         let back = &undone["patch"]["sheets"][0];
         assert!(
@@ -2445,6 +2536,7 @@ mod tests {
             undone["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(again["live"], true);
         // The file with what was typed: the workbook's from then on, drawn as typed.
@@ -2470,6 +2562,7 @@ mod tests {
             r#"[{"op":"clear","range":"B2"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(
             more["patch"]["sheets"][0]["gone"],
@@ -2537,7 +2630,7 @@ mod tests {
             r#"[{"op":"chart","source":"A1:C3","at":"G2"}]"#,
             r#"[{"op":"control","control":"button","at":"C8"}]"#,
         ] {
-            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true)));
+            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true), None));
             assert_eq!(made["live"], true, "{ops}: {made}");
             assert!(made.get("file").is_none(), "{ops}: {made}");
             assert!(made.get("patch").is_some(), "{ops}: {made}");
@@ -2558,6 +2651,7 @@ mod tests {
                 made["undo"].as_u64().unwrap() as u32,
                 "b.xlsx",
                 Some(true),
+                None,
             ));
             assert!(undone.get("patch").is_some(), "{ops}: {undone}");
             let again = ok(undo_live(
@@ -2565,6 +2659,7 @@ mod tests {
                 undone["undo"].as_u64().unwrap() as u32,
                 "b.xlsx",
                 Some(true),
+                None,
             ));
             assert!(again.get("patch").is_some(), "{ops}: {again}");
             bytes = live_bytes(&bytes).ok().unwrap();
@@ -2575,7 +2670,7 @@ mod tests {
             r#"[{"op":"table","range":"A1:D3"}]"#,
             r#"[{"op":"control","control":"checkBox","at":"C10","link":"$F$10","checked":true}]"#,
         ] {
-            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true)));
+            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true), None));
             assert_eq!(made["live"], true, "{ops}: {made}");
             assert!(made.get("undo").is_some(), "{ops}: {made}");
             if made["data"] == true {
@@ -2615,6 +2710,7 @@ mod tests {
             r#"[{"op":"set","range":"B2","text":"typed"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(typed["live"], true);
         let made = ok(edit_live(
@@ -2622,6 +2718,7 @@ mod tests {
             r#"[{"op":"insert","range":"2:3"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(made["live"], true, "{made}");
         let sheet = &made["patch"]["sheets"][0];
@@ -2638,6 +2735,7 @@ mod tests {
             made["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(
             undone["patch"]["sheets"][0]["shift"][0]["insert"], false,
@@ -2652,6 +2750,7 @@ mod tests {
             r#"[{"op":"sort","range":"A2:D3","by":"B","header":false}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(sorted["live"], true, "{sorted}");
         assert!(sorted.get("patch").is_some(), "{sorted}");
@@ -2660,6 +2759,7 @@ mod tests {
             r#"[{"op":"filter","range":"A1:D5"},{"op":"filterBy","column":"A","values":["みかん"]}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(filtered["live"], true, "{filtered}");
         let head = &filtered["patch"]["sheets"][0]["head"];
@@ -2669,6 +2769,7 @@ mod tests {
             filtered["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(
             all["patch"]["sheets"][0]["head"]["filter"],
@@ -2697,10 +2798,11 @@ mod tests {
             r#"[{"op":"set","range":"B2","text":"typed"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(typed["live"], true);
         let edit = |op: &str| -> Json {
-            let made = ok(edit_live(&bytes, op, "b.xlsx", Some(true)));
+            let made = ok(edit_live(&bytes, op, "b.xlsx", Some(true), None));
             assert_eq!(made["live"], true, "{op}: {made}");
             made
         };
@@ -2739,6 +2841,7 @@ mod tests {
             colored["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(head(&back)["tabColor"], Json::Null, "{back}");
         let back = ok(undo_live(
@@ -2746,6 +2849,7 @@ mod tests {
             frozen["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(head(&back)["frozen"], Json::Null, "{back}");
         let file = live_bytes(&written).ok().unwrap();
@@ -2771,10 +2875,17 @@ mod tests {
             r#"[{"op":"set","range":"B2","text":"typed"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(typed["live"], true);
         let op = json!([{ "op": "object", "sheet": "Sheet1", "name": name, "at": "C4", "dx": 3, "dy": 2, "width": 120, "height": 60 }]);
-        let moved = ok(edit_live(&bytes, &op.to_string(), "b.xlsx", Some(true)));
+        let moved = ok(edit_live(
+            &bytes,
+            &op.to_string(),
+            "b.xlsx",
+            Some(true),
+            None,
+        ));
         assert_eq!(moved["live"], true, "{moved}");
         // Only the objects of its sheet are given again: no cell, no other sheet.
         let sheets = moved["patch"]["sheets"].as_array().unwrap();
@@ -2796,18 +2907,21 @@ mod tests {
             r#"[{"op":"set","range":"A1","text":"7"}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         ok(undo_live(
             &file,
             more["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         let back = ok(undo_live(
             &file,
             moved["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(
             back["patch"]["sheets"][0]["head"]["objects"][0]["from"][0], 1,
@@ -2820,6 +2934,7 @@ mod tests {
             back["undo"].as_u64().unwrap() as u32,
             "b.xlsx",
             Some(true),
+            None,
         ));
         let file = live_bytes(&undone).ok().unwrap();
         assert_eq!(shapes_of(&file, "Sheet1"), shapes_of(&wanted, "Sheet1"));
@@ -2829,6 +2944,7 @@ mod tests {
             r#"[{"op":"shape","sheet":"Other","shape":"rect","at":"B2","width":50,"height":50}]"#,
             "b.xlsx",
             Some(true),
+            None,
         ));
         assert_eq!(put["patch"]["sheets"][0]["name"], "Other", "{put}");
         assert_eq!(
@@ -3509,5 +3625,156 @@ mod tests {
         );
         // The workbook still opens.
         book::Book::open_bytes(&kept).unwrap();
+    }
+
+    #[test]
+    fn many_cells_that_changed_are_given_as_text_and_those_far_from_the_rows_shown_later() {
+        use ras_workbook::RangeRef;
+        const ROWS: u32 = 6000;
+        let mut b = book::Book::new_book();
+        let nums: Vec<Vec<book::Val>> = (0..ROWS)
+            .map(|r| vec![book::Val::Num(f64::from(r))])
+            .collect();
+        let all = |col: &str| RangeRef::parse(&format!("{col}1:{col}{ROWS}")).unwrap();
+        b.set_values(0, all("A"), &nums).unwrap();
+        let formulas: Vec<Vec<book::Val>> = (1..=ROWS)
+            .map(|r| vec![book::Val::Text(format!("=A{r}*$D$1"))])
+            .collect();
+        b.set_formulas(0, all("B"), &formulas, false).unwrap();
+        b.set_values(
+            0,
+            RangeRef::parse("D1").unwrap(),
+            &[vec![book::Val::Num(2.0)]],
+        )
+        .unwrap();
+        let bytes = b.to_bytes().unwrap();
+        view_page_first(&bytes, "b.xlsx", Some(true), None)
+            .ok()
+            .unwrap();
+        // The answer and the cells of the one sheet of its patch: read from the line after the
+        // JSON when they are there (`cellsText`).
+        let read = |text: &str| -> (Json, Vec<Json>, bool) {
+            let mut lines = text.split('\n');
+            let out: Json = serde_json::from_str(lines.next().unwrap()).unwrap();
+            let sheet = &out["patch"]["sheets"][0];
+            let apart = sheet["cellsText"].as_u64();
+            let cells = match apart {
+                Some(at) => serde_json::from_str(lines.nth(at as usize).unwrap()).unwrap(),
+                None => sheet["cells"].as_array().cloned().unwrap_or_default(),
+            };
+            (out, cells, apart.is_some())
+        };
+        let shown = |cells: &[Json], row: u64| -> Json {
+            cells
+                .iter()
+                .find(|x| x["r"] == row && x["c"] == 1)
+                .map_or(Json::Null, |x| x["t"].clone())
+        };
+        let set = |n: u32, near: Option<&str>| {
+            edit_live(
+                &bytes,
+                &format!(r#"[{{"op":"set","range":"D1","text":"{n}"}}]"#),
+                "b.xlsx",
+                Some(true),
+                near.map(str::to_string),
+            )
+            .ok()
+            .unwrap()
+        };
+        // No rows told: every cell at once, their text on a line of its own.
+        let (out, cells, apart) = read(&set(3, None));
+        assert!(apart, "{out}");
+        assert_eq!(out["patch"]["more"], Json::Null);
+        // (B1 is 0 as it was.)
+        assert_eq!(cells.len() as u32, ROWS);
+        assert_eq!(shown(&cells, 5999), "17997");
+        assert!(
+            more_live(&bytes, "b.xlsx", Some(true))
+                .ok()
+                .unwrap()
+                .is_none()
+        );
+        // The page shows the first rows and some further down: their cells first.
+        let near = r#"{"sheet":"Sheet1","rows":[[0,127],[3008,3071]]}"#;
+        let (out, cells, _) = read(&set(4, Some(near)));
+        assert_eq!(out["patch"]["more"], true, "{out}");
+        assert_eq!(cells.len(), 128 + 64);
+        assert_eq!(shown(&cells, 100), "400");
+        assert_eq!(shown(&cells, 3010), "12040");
+        assert_eq!(shown(&cells, 128), Json::Null);
+        // Then the others, when asked for: once.
+        let rest = more_live(&bytes, "b.xlsx", Some(true))
+            .ok()
+            .unwrap()
+            .unwrap();
+        let (out, cells, apart) = read(&rest);
+        assert!(apart, "{out}");
+        assert_eq!(out["live"], true);
+        assert_eq!(out["patch"]["rest"], true);
+        assert_eq!(out["undo"], Json::Null);
+        assert_eq!(cells.len() as u32, ROWS - 128 - 64);
+        assert_eq!(shown(&cells, 128), "512");
+        assert_eq!(shown(&cells, 5999), "23996");
+        assert_eq!(shown(&cells, 100), Json::Null);
+        assert!(
+            more_live(&bytes, "b.xlsx", Some(true))
+                .ok()
+                .unwrap()
+                .is_none()
+        );
+        // Cells left that are not asked for come with what changes next.
+        let (out, _, _) = read(&set(5, Some(near)));
+        assert_eq!(out["patch"]["more"], true, "{out}");
+        let typed = edit_live(
+            &bytes,
+            r#"[{"op":"set","range":"F1","text":"x"}]"#,
+            "b.xlsx",
+            Some(true),
+            None,
+        )
+        .ok()
+        .unwrap();
+        let (out, cells, _) = read(&typed);
+        assert_eq!(out["patch"]["more"], Json::Null, "{out}");
+        assert_eq!(cells.len() as u32, ROWS - 128 - 64 + 1);
+        assert_eq!(shown(&cells, 5999), "29995");
+        assert!(
+            more_live(&bytes, "b.xlsx", Some(true))
+                .ok()
+                .unwrap()
+                .is_none()
+        );
+        // A step taken back is given in two parts as well.
+        let back: Json = serde_json::from_str(typed.split('\n').next().unwrap()).unwrap();
+        undo_live(
+            &bytes,
+            back["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+            None,
+        )
+        .ok()
+        .unwrap();
+        let (out, _, _) = read(&set(6, Some(near)));
+        assert_eq!(out["patch"]["more"], true, "{out}");
+        let undone = undo_live(
+            &bytes,
+            out["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+            Some(near.to_string()),
+        )
+        .ok()
+        .unwrap();
+        let (out, cells, _) = read(&undone);
+        assert_eq!(out["patch"]["more"], true, "{out}");
+        assert_eq!(shown(&cells, 100), "500");
+        let (_, cells, _) = read(
+            &more_live(&bytes, "b.xlsx", Some(true))
+                .ok()
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(shown(&cells, 5999), "29995");
     }
 }
