@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, recordBook, recordForm, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -158,22 +158,61 @@ const recording: {
     /** The macros changed the workbook since the last `{ book }`. */
     pending: boolean;
     capturing: Promise<void> | null;
+    /** The steps `{ book }` still being worked out (`recordStep`), one after the other. */
+    working: Promise<void>;
     timer: number;
-} = { lines: [], macros: false, base: null, last: null, pending: false, capturing: null, timer: 0 };
+} = { lines: [], macros: false, base: null, last: null, pending: false, capturing: null, working: Promise.resolve(), timer: 0 };
 
 /** The recording started again, on the workbook as it is now opened (`base`). */
 function startRecording(base: Uint8Array) {
     clearTimeout(recording.timer);
-    Object.assign(recording, { lines: [], macros: false, base, last: null, pending: false, capturing: null, timer: 0 });
+    Object.assign(recording, { lines: [], macros: false, base, last: null, pending: false, capturing: null, working: Promise.resolve(), timer: 0 });
 }
 
-/** The macros changed the workbook: the workbook they left is taken into the recording once it is left alone for a while (or before the next edit). */
-function macrosChanged() {
+/** The worker the steps `{ book }` of the recording are worked out in (`recordStep`): a second or more for a large workbook, which the page does not wait for. */
+let recorder: { worker: Worker; asked: Map<number, (m: Extract<FromWorker, { type: "recorded" }>) => void>; next: number } | null = null;
+
+function recordStep(base: Uint8Array, last: Uint8Array | null, bytes: Uint8Array): Promise<Extract<FromWorker, { type: "recorded" }>> {
+    if (!recorder) {
+        const worker = new Worker(versioned("app/worker.js"), { type: "module" });
+        const r = (recorder = { worker, asked: new Map(), next: 1 });
+        worker.onmessage = (e: MessageEvent<FromWorker>) => {
+            const m = e.data;
+            if (m.type !== "recorded") return;
+            const done = r.asked.get(m.id);
+            r.asked.delete(m.id);
+            done?.(m);
+        };
+        worker.onerror = () => {
+            for (const done of r.asked.values()) done({ type: "recorded", id: 0, line: null, form: null, error: "the worker stopped" });
+            r.asked.clear();
+            if (recorder === r) recorder = null;
+        };
+    }
+    const r = recorder;
+    const id = r.next++;
+    return new Promise((resolve) => {
+        r.asked.set(id, resolve);
+        r.worker.postMessage({ type: "record", id, module: wasmModule, lang, base, last, bytes } satisfies ToWorker);
+    });
+}
+
+/**
+ * The macros changed the workbook: the workbook they left is taken into the recording once it is
+ * left alone for a while (or before the next edit). `soon`: they did as something done on the page
+ * raised their events (an edit, a click), taken soon, while the next is typed: before the next
+ * edit, the page waits for the worker to write the workbook's file (a second for a large
+ * workbook). Else (`Application.OnTime`, which may change it every second) once it is left alone.
+ */
+function macrosChanged(soon = false) {
     if (!book) return;
     recording.pending = true;
     clearTimeout(recording.timer);
-    recording.timer = window.setTimeout(() => void captureBook(), IDLE_MS);
+    recording.timer = window.setTimeout(() => void captureBook(), soon ? SOON_MS : IDLE_MS);
 }
+
+/** How long the workbook the macros changed as something done on the page raised their events is left alone before it is taken into the recording. */
+const SOON_MS = 300;
 
 /** The workbook as the macros left it, as a step of the recording (`{ book }`), when they changed it since the last. */
 async function captureBook(): Promise<void> {
@@ -191,11 +230,24 @@ async function captureBook(): Promise<void> {
         const same = () => book === of && recording.base === base;
         recording.capturing = (async () => {
             try {
-                const now = recordForm(await current());
+                const bytes = await current();
                 if (!same()) return;
-                const line = recordBook(base, recording.last ?? undefined, now);
-                if (line) recording.lines.push(line);
-                recording.last = now;
+                // (Its place among the steps kept now, what it is worked out after: the page goes
+                // on meanwhile.)
+                const lines = recording.lines;
+                const at = lines.push("") - 1;
+                recording.working = recording.working.then(async () => {
+                    if (!same()) return;
+                    const m = await recordStep(base, recording.last, bytes);
+                    if (!same()) return;
+                    if (m.error || !m.form) {
+                        // (Not taken: the steps after it may not be played again as they were made.)
+                        recording.macros = true;
+                        return;
+                    }
+                    if (m.line) lines[at] = m.line;
+                    recording.last = m.form;
+                });
             } catch {
                 // (Not taken: the steps after it may not be played again as they were made.)
                 if (same()) recording.macros = true;
@@ -215,11 +267,13 @@ function record(step: { edit: unknown } | { undo: true } | { redo: true }) {
 async function saveRecording() {
     if (!book) return;
     await captureBook();
-    if (!book || !recording.lines.length) return;
+    await recording.working;
+    const lines = recording.lines.filter(Boolean);
+    if (!book || !lines.length) return;
     const header: Record<string, unknown> = { ras: "edits", version: 2, workbook: book.name };
     if (recording.macros) header.macros = true;
     const stem = book.name.replace(/\.[^.]+$/, "");
-    download(`${stem}.edits.jsonl`, [JSON.stringify(header), ...recording.lines].join("\n") + "\n", "application/jsonl");
+    download(`${stem}.edits.jsonl`, [JSON.stringify(header), ...lines].join("\n") + "\n", "application/jsonl");
 }
 
 /**
@@ -400,7 +454,7 @@ function openFileMenu(frame: Window, x: number, y: number) {
         item(t("保存", "Save"), "Ctrl+S", () => void saveBook(), !book),
         item(t("名前を付けて保存…", "Save As…"), "Ctrl+Shift+S", () => void saveBook(true), !book),
         item(t("印刷…", "Print…"), "Ctrl+P", () => frame.postMessage({ type: "print", sheet: null, how: "preview", pages: null }, "*"), !book),
-        item(t(`編集の記録を保存（${recording.lines.length} 手順）`, `Save the Edits Recorded (${recording.lines.length} steps)`), "", () => void saveRecording(), !book || (!recording.lines.length && !recording.pending)),
+        item(t(`編集の記録を保存（${recording.lines.filter(Boolean).length} 手順）`, `Save the Edits Recorded (${recording.lines.filter(Boolean).length} steps)`), "", () => void saveRecording(), !book || (!recording.lines.length && !recording.pending)),
         sep(),
         item(t("マクロ…", "Macros…"), "Alt+F8", () => void runMacro(), !program),
     ];
@@ -501,9 +555,10 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     // (Read as the page draws it: a file that cannot be read is refused before the workbook open
     // is left, and the page drawn first is drawn of what was read.)
     let data: string;
+    let index: string;
     try {
         // (The sheet shown first with its cells, the others read once it is drawn: `filling`.)
-        data = viewPageFirst(bytes, file.name, true);
+        [data, index] = viewPageFirst(bytes, file.name, true);
     } catch (e) {
         toast(t(`ブックを読み込めません: ${(e as Error).message}`, `Cannot read the workbook: ${(e as Error).message}`));
         return;
@@ -525,8 +580,9 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     const page = pageFor(web);
     if (page && (await handOver(page, file.name, bytes, handle))) return;
     book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web };
+    dropSpare();
     startRecording(bytes);
-    prepared = { bytes, data };
+    prepared = { bytes, data, index: JSON.parse(index) as SheetIndex };
     dirty = false;
     $("output").textContent = "";
     $("welcome").hidden = true;
@@ -749,6 +805,37 @@ function runFiles(b: OpenBook): { path: string; data: string | Uint8Array }[] {
     return files;
 }
 
+/**
+ * The worker of the macros of the workbook shown (`of`) made ready before they are enabled: its
+ * wasm module started and the workbook read (`prepare`), which the program then takes when it
+ * opens the same file (a second for a large workbook). Others would take what the user does next.
+ */
+let spare: { worker: Worker; of: OpenBook } | null = null;
+
+/** A workbook with macros shown, theirs not enabled: their worker made ready (`spare`). */
+function prepareMacros() {
+    const b = book;
+    if (!b || session || spare?.of === b || !b.web.embedded || !b.web.files || !crossOriginIsolated) return;
+    dropSpare();
+    const worker = new Worker(versioned("app/worker.js"), { type: "module" });
+    worker.postMessage({ type: "prepare", module: wasmModule, lang, bytes: b.bytes } satisfies ToWorker);
+    spare = { worker, of: b };
+}
+
+function dropSpare() {
+    spare?.worker.terminate();
+    spare = null;
+}
+
+/** The worker made ready for the workbook `of` (`prepareMacros`), taken. */
+function takeSpare(of: OpenBook): Worker | null {
+    const s = spare;
+    spare = null;
+    if (s && s.of === of) return s.worker;
+    s?.worker.terminate();
+    return null;
+}
+
 /** The program started on the workbook as it is now (`ras-main.js --serve`). */
 async function startSession() {
     if (ending) await ending;
@@ -764,7 +851,7 @@ async function startSession() {
     formPanels = new FormPanels((action) => answer(forms, action), () => tomlOf(opened));
     const panels = formPanels;
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
-    const worker = new Worker(versioned("app/worker.js"), { type: "module" });
+    const worker = takeSpare(opened) ?? new Worker(versioned("app/worker.js"), { type: "module" });
     const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [] };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         s.waiting.set(0, resolve);
@@ -783,7 +870,7 @@ async function startSession() {
             } else if (m.type === "formPoll") {
                 panels.poll();
             } else if (m.type === "onTime") {
-                if (session === s) changed(s, m.reply, m.snapshot, null);
+                if (session === s) changed(s, m.reply, m.snapshot, null, false, true);
             } else if (m.type === "reply") {
                 const done = s.waiting.get(m.id);
                 s.waiting.delete(m.id);
@@ -857,7 +944,7 @@ function runReport(reply: ServeReply): string[] {
  * otherwise). `edited`: the reply of an edit made on the page (it does not clear the steps to
  * undo, as what the macros did does).
  */
-function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, frame: Window | null, edited = false): boolean {
+function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, frame: Window | null, edited = false, background = false): boolean {
     if (reply.files) for (const f of reply.files) wrote(f);
     const sheetPage = () => (session === s ? $<HTMLIFrameElement>("book").contentWindow : null);
     const keys = reply.keys;
@@ -884,7 +971,7 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
     if (snapshot) {
         if (!edited) {
             clearHistory();
-            macrosChanged();
+            macrosChanged(!background);
         }
         if (edited || !s.first) setDirty(true);
         s.first = false;
@@ -1125,7 +1212,42 @@ let incoming: HTMLIFrameElement | null = null;
  * instead of being made again (`{ type: "data", data }`; the sheets that did not change only by
  * their names), and draws again in place what changed.
  */
-let drawn: { key: string; frame: Window | null; ready: boolean; sheets: Map<string, string> } | null = null;
+let drawn: { key: string; frame: Window | null; ready: boolean; sheets: SheetTexts } | null = null;
+
+/**
+ * The sheets of the page drawn as the JSON text each was posted as, to post again only those
+ * that changed. Of a workbook just read (`viewPageFirst`), its data is only read for them when
+ * they are first needed: megabytes for a large sheet, a second or so to read and write again.
+ */
+class SheetTexts {
+    private map = new Map<string, string>();
+    /** (The sheets given before, read again since, then changed: not taken of `raw`.) */
+    private gone = new Set<string>();
+    constructor(private raw: string | null = null) {}
+    static of(map: Map<string, string>): SheetTexts {
+        const t = new SheetTexts();
+        t.map = map;
+        return t;
+    }
+    get(name: string): string | undefined {
+        this.load();
+        return this.map.get(name);
+    }
+    set(name: string, text: string) {
+        this.map.set(name, text);
+    }
+    delete(name: string) {
+        this.map.delete(name);
+        if (this.raw !== null) this.gone.add(name);
+    }
+    private load() {
+        if (this.raw === null) return;
+        const data = JSON.parse(this.raw) as { sheets: { name: string }[] };
+        this.raw = null;
+        for (const x of data.sheets) if (!this.map.has(x.name) && !this.gone.has(x.name)) this.map.set(x.name, JSON.stringify(x));
+        this.gone.clear();
+    }
+}
 
 /** What the last edit no longer needs, dropped once the page is drawn (it takes a while for a large workbook). */
 let releasing = false;
@@ -1141,7 +1263,10 @@ function releaseLater() {
 }
 
 /** The data of the page of a workbook just read (`viewPageFirst`), drawn first. */
-let prepared: { bytes: Uint8Array; data: string } | null = null;
+let prepared: { bytes: Uint8Array; data: string; index: SheetIndex } | null = null;
+
+/** The sheets of the data of a page: their names, whether they are visible and still to be read. */
+type SheetIndex = { name: string; pending?: boolean; visible?: string }[];
 
 /**
  * The sheets of the workbook drawn first (`viewPageFirst`) still to be read (`pending` on the
@@ -1188,6 +1313,12 @@ function fillStep() {
     else filling = null;
 }
 
+/** The sheets of `index` still to be read (`pending`), read once the page is drawn: the visible ones first, in the order of their tabs. */
+function startFilling(index: SheetIndex) {
+    const pending = index.filter((x) => x.pending);
+    if (book && pending.length) filling = { bytes: book.bytes, names: [...pending.filter((x) => x.visible === "visible"), ...pending.filter((x) => x.visible !== "visible")].map((x) => x.name), timer: 0 };
+}
+
 /** `given`: the data to draw, when an edit made on the workbook kept open gave it (`takeLiveData`). */
 function renderBook(given: string | null = null) {
     if (!book) return;
@@ -1197,7 +1328,8 @@ function renderBook(given: string | null = null) {
     const key = pageKey();
     let json: string | null = null;
     let html: string;
-    const ready = given ?? (prepared && !session && prepared.bytes === book.bytes ? prepared.data : null);
+    const first = given === null && prepared && !session && prepared.bytes === book.bytes ? prepared : null;
+    const ready = given ?? first?.data ?? null;
     prepared = null;
     if (filling) clearTimeout(filling.timer);
     filling = null;
@@ -1208,21 +1340,28 @@ function renderBook(given: string | null = null) {
         html = `<p style="font-family:sans-serif">${t("ブックを表示できません", "Cannot show the workbook")}: ${String((e as Error).message).replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</p>`;
     }
     const shown = $<HTMLIFrameElement>("book");
-    let sheets = new Map<string, string>();
-    if (json !== null) {
-        const data = JSON.parse(json) as { sheets: { name: string; pending?: boolean; visible?: string }[] };
-        sheets = new Map(data.sheets.map((x) => [x.name, JSON.stringify(x)]));
-        // (Drawn first: the visible sheets read first, in the order of their tabs.)
-        const pending = data.sheets.filter((x) => x.pending);
-        if (ready && pending.length) filling = { bytes: book.bytes, names: [...pending.filter((x) => x.visible === "visible"), ...pending.filter((x) => x.visible !== "visible")].map((x) => x.name), timer: 0 };
-        const was = drawn;
-        if (was && was.key === key && was.ready && was.frame && !incoming && shown.offsetParent && shown.contentWindow === was.frame) {
+    let sheets = new SheetTexts();
+    const was = drawn;
+    const inPlace = !!was && was.key === key && was.ready && !!was.frame && !incoming && !!shown.offsetParent && shown.contentWindow === was.frame;
+    if (json !== null && !inPlace) {
+        // (A new page: its data, megabytes for a large sheet, put in it as it is, not read here.
+        // Only that of a workbook just read has sheets still to be read.)
+        sheets = new SheetTexts(json);
+        if (first) startFilling(first.index);
+        const [head, tail] = viewPageParts(book.name);
+        html = head + json.replace(/<\/|<!--/g, (m) => (m === "</" ? "\\u003c/" : "\\u003c!--")) + tail;
+    } else if (json !== null) {
+        const data = JSON.parse(json) as { sheets: SheetIndex };
+        const texts = new Map(data.sheets.map((x) => [x.name, JSON.stringify(x)]));
+        sheets = SheetTexts.of(texts);
+        if (ready) startFilling(data.sheets);
+        if (was && inPlace) {
             const before = was.sheets;
             // (A sheet that changed as its JSON: text is posted sooner than the cells it holds.)
-            const out = { ...data, sheets: data.sheets.map((x) => (before.get(x.name) === sheets.get(x.name) ? { name: x.name, same: true } : { name: x.name, text: sheets.get(x.name) })) };
+            const out = { ...data, sheets: data.sheets.map((x) => (before.get(x.name) === texts.get(x.name) ? { name: x.name, same: true } : { name: x.name, text: texts.get(x.name) })) };
             was.sheets = sheets;
-            was.frame.postMessage({ type: "data", data: out }, "*");
-            if (session && session.report.length) was.frame.postMessage({ type: "error", message: session.report.splice(0).join("\n") }, "*");
+            was.frame!.postMessage({ type: "data", data: out }, "*");
+            if (session && session.report.length) was.frame!.postMessage({ type: "error", message: session.report.splice(0).join("\n") }, "*");
             return;
         }
         html = viewPageOf(json);
@@ -1468,7 +1607,7 @@ async function inPlace(s: Session | null, list: EditOp[], frame: Window | null, 
     // (The program wrote to other cells too: no step takes that back, as a macro clears Excel's.)
     else if (r.snapshot) {
         clearHistory();
-        macrosChanged();
+        macrosChanged(true);
     }
     if (!redrawn) frame?.postMessage({ type: "idle" }, "*");
     return true;
@@ -1650,6 +1789,18 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
             void redrawSession(s);
             return;
         }
+        // (The pages of the sheets drawn are worked out again and given to the page, which keeps
+        // its cells; the sheets it reads later are drawn with them. Drawn again whole when the
+        // sheets kept are not those it drew.)
+        const d = drawn;
+        if (book && d && d.frame === frame && d.ready) {
+            try {
+                frame.postMessage({ type: "pages", pages: JSON.parse(viewPagesAgain(book.bytes, true)) }, "*");
+                return;
+            } catch {
+                // Drawn again whole.
+            }
+        }
         drawn = null;
         renderBook();
         return;
@@ -1671,6 +1822,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (drawn && drawn.frame === frame) {
             drawn.ready = true;
             fillLater(true);
+            prepareMacros();
         }
         // With the macros enabled, the ribbon has the switch of the run mode.
         // (While the program runs, every edit is made on the workbook it runs on, in both modes.)

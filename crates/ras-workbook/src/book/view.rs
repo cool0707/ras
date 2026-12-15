@@ -790,6 +790,30 @@ impl Book {
         )
     }
 
+    /// The pages of the sheet `si` ([`Book::sheet_drawn`]'s `pages`) worked out again for the
+    /// sheet as it was drawn (`reach`, `objects`: what its objects gave, [`SheetDrawn`]): after
+    /// the widths of the fonts' digits were given ([`super::set_font_digits`]), without drawing
+    /// its cells again.
+    pub(crate) fn sheet_pages(
+        &mut self,
+        si: usize,
+        reach: Option<CellRef>,
+        objects: bool,
+    ) -> Result<Option<Json>> {
+        let info = self.sheet_head(si)?;
+        let mut used = drawn_used(&info);
+        if let Some(p) = reach {
+            used = used.union(&RangeRef::cell(p));
+        }
+        let printed = info.used_range.is_some() || objects;
+        let fonts = self.file.shown_fonts();
+        let Ok(ws) = self.file.sheet(si) else {
+            return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
+        };
+        let sizes = Sizes::of(ws, &fonts);
+        Ok(self.pages(si, printed.then_some(used), &sizes))
+    }
+
     /// [`Book::sheet_view`], with what drawing the sheet again in part needs of it
     /// ([`SheetDrawn`]). `again`: only the cells it lists are drawn (the others are left out of
     /// `cells`; `objects` is empty), with the `styles`, `formats` and `icons` it gives and
@@ -804,13 +828,7 @@ impl Book {
         again: Option<&Again>,
     ) -> Result<SheetDrawn> {
         let info = self.sheet_head(si)?;
-        let mut used = info
-            .used_range
-            .unwrap_or(RangeRef::cell(CellRef::new(0, 0)));
-        // Merged cells are drawn even when they are empty.
-        for m in info.merged.iter().filter_map(|m| RangeRef::parse(m)) {
-            used = used.union(&m);
-        }
+        let mut used = drawn_used(&info);
         // (Something to print: the cells used, the objects.)
         let mut printed = info.used_range.is_some();
         let fonts = self.file.shown_fonts();
@@ -862,7 +880,7 @@ impl Book {
         let cells = match &only {
             Some(list) if looks => self.cells_held_at(si, list)?,
             Some(list) => self.cells_at(si, list)?,
-            None => self.cells(si, shown)?,
+            None => self.cells_drawn(si, shown)?,
         };
         let mut by_at: AtMap<&CellInfo> = cells.iter().map(|c| ((c.at.row, c.at.col), c)).collect();
 
@@ -1918,4 +1936,16 @@ impl StyleCache {
         bucket.push((style.clone(), i));
         i
     }
+}
+
+/// The cells a sheet is drawn over before its objects: those it uses (A1 when none), with its
+/// merged cells, drawn even when they are empty ([`Book::sheet_drawn`], [`Book::sheet_pages`]).
+fn drawn_used(info: &SheetInfo) -> RangeRef {
+    let mut used = info
+        .used_range
+        .unwrap_or(RangeRef::cell(CellRef::new(0, 0)));
+    for m in info.merged.iter().filter_map(|m| RangeRef::parse(m)) {
+        used = used.union(&m);
+    }
+    used
 }

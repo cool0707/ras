@@ -4,7 +4,7 @@
 // Dialogs: when the page is cross-origin isolated (see sw.js), the worker waits on a shared
 // buffer while the page shows the dialog; otherwise they get the answers `ras run` gives.
 
-import init, { Book, setFontDigits, set_language as setLanguage } from "../pkg/ras_wasm.js";
+import init, { Book, readAhead, recordBook, recordForm, setFontDigits, set_language as setLanguage } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
 import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
 
@@ -32,7 +32,20 @@ export type ToWorker =
     /** The view mode: all the page draws of the workbook as it is now (answered by `view`). */
     | { type: "view"; id: number; run: boolean }
     /** The widths of the digits of fonts the page measured (`{ name: em }` as JSON): the printed pages worked out with them. */
-    | { type: "fontDigits"; digits: string };
+    | { type: "fontDigits"; digits: string }
+    /**
+     * A step of RAS on web's edits' recording, worked out here not to keep the page waiting (a
+     * second or more for a large workbook): the workbook `bytes` as the macros left it, as
+     * `recordBook` takes it of the workbook as it was opened (`base`) and the file of the step
+     * before (`last`). Answered by `recorded`. This worker runs no program.
+     */
+    | { type: "record"; id: number; module: WebAssembly.Module; lang: string; base: Uint8Array; last: Uint8Array | null; bytes: Uint8Array }
+    /**
+     * Made ready ahead of `serve` (RAS on web, as the workbook is shown, before its macros are
+     * enabled): the wasm module started, and the workbook `bytes` read (`readAhead`), which the
+     * program opening the same file then takes.
+     */
+    | { type: "prepare"; module: WebAssembly.Module; lang: string; bytes: Uint8Array };
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
@@ -59,7 +72,9 @@ export type FromWorker =
     | { type: "bytes"; id: number; bytes: Uint8Array | null; error?: string }
     | { type: "view"; id: number; snapshot: ServeSnapshot | null; error?: string }
     /** What the macros `Application.OnTime` asked for did between the requests of the run mode. */
-    | { type: "onTime"; reply: ServeReply; snapshot: ServeSnapshot | null };
+    | { type: "onTime"; reply: ServeReply; snapshot: ServeSnapshot | null }
+    /** The step of the recording (`record`): `line` none when nothing changed; `form` the file in the form the next takes as `last`. */
+    | { type: "recorded"; id: number; line: string | null; form: Uint8Array | null; error?: string };
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
@@ -124,6 +139,14 @@ let session: ServeSession | null = null;
  * which crates/ras-compiler/src/js reads), the stand-in's and this worker's own.
  */
 async function start(m: { module: WebAssembly.Module; lang: string }) {
+    // (Once: made ready ahead, `prepare`.)
+    if (started) return started;
+    started = begin(m);
+    return started;
+}
+let started: Promise<void> | null = null;
+
+async function begin(m: { module: WebAssembly.Module; lang: string }) {
     const lang = m.lang === "ja" ? "ja" : "en";
     (globalThis as { RAS_LANG?: string }).RAS_LANG = lang;
     setLang(lang);
@@ -154,6 +177,26 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             post({ type: "bytes", id: m.id, bytes }, bytes ? [bytes.buffer] : []);
         } catch (err) {
             post({ type: "bytes", id: m.id, bytes: null, error: message(err) });
+        }
+        return;
+    }
+    if (m.type === "prepare") {
+        try {
+            await start(m);
+            readAhead(m.bytes);
+        } catch {
+            // (Read when the program opens it.)
+        }
+        return;
+    }
+    if (m.type === "record") {
+        try {
+            await start(m);
+            const form = recordForm(m.bytes);
+            const line = recordBook(m.base, m.last ?? undefined, form) ?? null;
+            post({ type: "recorded", id: m.id, line, form }, [form.buffer]);
+        } catch (err) {
+            post({ type: "recorded", id: m.id, line: null, form: null, error: message(err) });
         }
         return;
     }

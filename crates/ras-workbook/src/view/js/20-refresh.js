@@ -80,6 +80,23 @@
         }
         return true;
     }
+    // The pages of the sheets read so far worked out again (RAS on web, after it was told the
+    // widths of the fonts' digits: `{ type: "pages", pages: { name: pages } }`): taken in place
+    // of those given, the cells not drawn again. The sheet shown as its printed pages (ページ
+    // レイアウト) is drawn again; the others only mark their pages again.
+    function takePages(pages) {
+        for (const s of data.sheets) {
+            if (!s.pending && Object.prototype.hasOwnProperty.call(pages, s.name)) s.pages = pages[s.name];
+        }
+        if (!view || !Object.prototype.hasOwnProperty.call(pages, view.sheet.name)) return;
+        if (viewMode(view.sheet) === "pageLayout") {
+            const g = $("grid");
+            const at = [g.scrollLeft, g.scrollTop];
+            draw(view.sheet);
+            scrollTo(at[0], at[1]);
+            afterDrawn(view.sheet);
+        } else placePages(view);
+    }
     // What an edit of the cells changed (RAS on web, which then does not post the workbook
     // again): `{ type: "patch", patch: { sheets: [{ name, cells, gone, stylesFrom, styles,
     // formatsFrom, formats, icons, head }] } }`. `cells` are the cells that changed as they are
@@ -386,6 +403,7 @@
             if (!fillSheets(m)) vscode.postMessage({ type: "redraw" });
             return;
         }
+        if (m && m.type === "pages" && m.pages && typeof m.pages === "object") return takePages(m.pages);
         if (m && m.type === "patch" && m.patch) {
             if (!patchSheets(m.patch)) vscode.postMessage({ type: "redraw" });
             return;

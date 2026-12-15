@@ -67,6 +67,17 @@ impl Shape {
         Shape { head, meta }
     }
 
+    /// The pages of the sheet worked out again ([`super::pages_again`]): what its objects gave
+    /// when it was drawn (the cell they reach to, it has some).
+    pub(crate) fn objects_reach(&self) -> (Option<CellRef>, bool) {
+        (self.meta.reach, self.meta.objects)
+    }
+
+    /// The pages of the sheet, worked out again.
+    pub(crate) fn set_pages(&mut self, pages: Json) {
+        self.head.insert("pages".into(), pages);
+    }
+
     /// What the conditional formats give the cells is taken from now on (nothing so far, when
     /// the sheet had none).
     pub(crate) fn cond_taken(&mut self) {

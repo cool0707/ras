@@ -222,6 +222,14 @@ impl SheetCache {
         }
     }
 
+    /// Makes it keep copies of the sheets given to it again (as [`SheetCache::default`]), once
+    /// those it lent were taken back ([`SheetCache::keep_lent`]): for what draws the workbook
+    /// next, which does not give them back.
+    pub fn stop_lending(&mut self) {
+        self.lend = false;
+        self.lent.clear();
+    }
+
     /// Takes out of `data` (what [`data_cached`] gave with this cache, once it is written) the
     /// sheets that can be taken again: kept, they are not copied.
     pub fn keep_lent(&mut self, data: &mut Json) {
@@ -309,6 +317,36 @@ pub fn data_first(
     )?;
     data["images"] = json!(new_images(parted).1);
     Ok(data)
+}
+
+/// The pages of the sheets drawn last (those `cache` holds, as [`data_first`],
+/// [`sheets_part`] and [`data_cached`] drew them) worked out again, after the widths of the
+/// fonts' digits were given (`crate::book::set_font_digits`): `{ name: pages }`, for the page
+/// to take in place of those it was given (the cells are not drawn again). The sheets `cache`
+/// keeps to take again get them too.
+pub fn pages_again(book: &mut Book, cache: &mut SheetCache) -> Result<Json, String> {
+    let mut out = serde_json::Map::new();
+    let mut names: Vec<String> = cache.shapes.keys().cloned().collect();
+    names.sort();
+    for name in names {
+        let Some(si) = book.sheet_index(&name) else {
+            continue;
+        };
+        let Some(shape) = cache.shapes.get_mut(&name) else {
+            continue;
+        };
+        let (reach, objects) = shape.objects_reach();
+        let pages = book
+            .sheet_pages(si, reach, objects)
+            .map_err(|e| e.to_string())?
+            .unwrap_or(Json::Null);
+        shape.set_pages(pages.clone());
+        if let Some(kept) = cache.sheets.get_mut(&name) {
+            kept["pages"] = pages.clone();
+        }
+        out.insert(name, pages);
+    }
+    Ok(Json::Object(out))
 }
 
 /// The sheets `names` of a workbook drawn first with [`data_first`] (as it gives them):
@@ -763,9 +801,24 @@ pub fn page(data: &Json) -> String {
 /// JSON script element the page reads with `JSON.parse` (quicker than a script that is the
 /// object: a large workbook's data is megabytes).
 pub fn page_of_text(data: &str, file: &str) -> String {
-    // `</script>` (or `<!--`) inside the data would end the element: `<` is only ever in the
-    // JSON's strings, where `\u003c` is the same.
-    let embedded = data.replace("</", "\\u003c/").replace("<!--", "\\u003c!--");
+    let (head, tail) = page_parts(file);
+    let mut out = String::with_capacity(head.len() + data.len() + tail.len() + 64);
+    out.push_str(&head);
+    out.push_str(&embedded(data));
+    out.push_str(&tail);
+    out
+}
+
+/// The data as JSON text (`data`) as it goes into the page's JSON script element:
+/// `</script>` (or `<!--`) inside the data would end the element. `<` is only ever in the
+/// JSON's strings, where `\u003c` is the same.
+pub fn embedded(data: &str) -> String {
+    data.replace("</", "\\u003c/").replace("<!--", "\\u003c!--")
+}
+
+/// [`page_of_text`] in two parts, before and after the data ([`embedded`]): for a page that puts
+/// megabytes of data in it itself, not read again and copied here (RAS on web).
+pub fn page_parts(file: &str) -> (String, String) {
     let title = escape(file);
     // The display language: the page's script shows its UI in it (`<html lang>`), and the CSS picks the UI
     // fonts by it.
@@ -775,12 +828,16 @@ pub fn page_of_text(data: &str, file: &str) -> String {
         "セル番地や名前を入力して Enter で移動します（Ctrl+G でジャンプ）",
         "Type a cell address or a name and press Enter to go there (Ctrl+G to jump)"
     );
-    format!(
+    let head = format!(
         "<!doctype html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
          <div id=\"ribbon\"></div>\n\
          <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
          <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"circ\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
-         <script id=\"ras-data\" type=\"application/json\">{embedded}</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
-    )
+         <script id=\"ras-data\" type=\"application/json\">"
+    );
+    let tail = format!(
+        "</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
+    );
+    (head, tail)
 }
