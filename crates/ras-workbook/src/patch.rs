@@ -294,8 +294,8 @@ pub enum Op {
         text: Option<String>,
         author: String,
     },
-    /// A shape put on the sheet (挿入 > 図形; `kind` one of `drawing::SHAPES`: `rect`, `ellipse`,
-    /// ..., `textBox`, `line`, `arrow`), saying `text`. `flip`: a line drawn right to left,
+    /// A shape put on the sheet (挿入 > 図形; `kind` a preset geometry (`rect`, `ellipse`, ...) or
+    /// one of `drawing::SHAPES`: `textBox`, `line`, `arrow`, the other connectors), saying `text`. `flip`: a line drawn right to left,
     /// bottom to top.
     Shape {
         sheet: String,
@@ -1666,9 +1666,13 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             },
             "shape" => {
                 let kind = text("shape").unwrap_or_else(|| "rect".to_string());
-                if !drawing::SHAPES.iter().any(|(k, _)| *k == kind) && drawing::preset_name(&kind).is_none() {
+                if drawing::shape_base(&kind).is_none() {
                     let all: Vec<&str> = drawing::SHAPES.iter().map(|(k, _)| *k).collect();
-                    return Err(ras_i18n::trf!("図形 `{kind}` はありません（{}）", "There is no shape `{kind}` ({})", all.join(" / ")));
+                    return Err(ras_i18n::trf!(
+                        "図形 `{kind}` はありません（{}、または rect・ellipse などのプリセットの図形）",
+                        "There is no shape `{kind}` ({}, or a preset shape such as rect or ellipse)",
+                        all.join(" / ")
+                    ));
                 }
                 let flag = |key: &str| o.get(key).and_then(Json::as_bool).unwrap_or(false);
                 Op::Shape {

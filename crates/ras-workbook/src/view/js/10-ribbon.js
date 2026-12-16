@@ -1274,7 +1274,7 @@
                         b.type = "button";
                         b.title = name;
                         b.dataset.shape = kind;
-                        b.innerHTML = `<svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+                        b.innerHTML = `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${path}</svg>`;
                         b.addEventListener("click", () => {
                             closeMenu();
                             closeOpen();
@@ -1316,7 +1316,7 @@
                         b.type = "button";
                         b.title = T(`${name}（${tip}）`, `${name} (${tip})`);
                         b.dataset.control = `${how}:${kind}`;
-                        b.innerHTML = `<svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+                        b.innerHTML = `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${path}</svg>`;
                         b.addEventListener("click", () => {
                             closeMenu();
                             closeOpen();

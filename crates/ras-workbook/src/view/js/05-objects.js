@@ -2,43 +2,11 @@
     // deleted with the mouse and the keys as in Excel (`shape`, `picture` and `object` edits)
 
     // The shapes of 挿入 > 図形: [kind, name, icon (16 × 16)], by group.
-    const SHAPE_GROUPS = [
-        [T("線", "Lines"), [
-            ["line", T("直線", "Line"), '<path d="M2.5 13.5 13.5 2.5"/>'],
-            ["arrow", T("線矢印", "Line Arrow"), '<path d="M2.5 13.5 13 3"/><path d="M8.5 3H13v4.5"/>'],
-        ]],
-        [T("四角形", "Rectangles"), [
-            ["rect", T("正方形/長方形", "Rectangle"), '<rect x="2" y="3.5" width="12" height="9"/>'],
-            ["roundRect", T("四角形: 角を丸くする", "Rectangle: Rounded Corners"), '<rect x="2" y="3.5" width="12" height="9" rx="2.5"/>'],
-        ]],
-        [T("基本図形", "Basic Shapes"), [
-            ["textBox", T("テキスト ボックス", "Text Box"), '<rect x="2" y="2.5" width="12" height="11"/><path d="M5 5.5h6M8 5.5v6"/>'],
-            ["ellipse", T("楕円", "Oval"), '<ellipse cx="8" cy="8" rx="6" ry="5"/>'],
-            ["triangle", T("二等辺三角形", "Isosceles Triangle"), '<path d="M8 2.5 14 13.5H2z"/>'],
-            ["rtTriangle", T("直角三角形", "Right Triangle"), '<path d="M2.5 2.5v11h11z"/>'],
-            ["diamond", T("ひし形", "Diamond"), '<path d="M8 1.5 14.5 8 8 14.5 1.5 8z"/>'],
-            ["parallelogram", T("平行四辺形", "Parallelogram"), '<path d="M5 3.5h9l-3 9H2z"/>'],
-            ["trapezoid", T("台形", "Trapezoid"), '<path d="M5 3.5h6l3 9H2z"/>'],
-            ["pentagon", T("五角形", "Pentagon"), '<path d="M8 2 14 6.5 11.7 13.5H4.3L2 6.5z"/>'],
-            ["hexagon", T("六角形", "Hexagon"), '<path d="M5 3h6l3 5-3 5H5L2 8z"/>'],
-            ["octagon", T("八角形", "Octagon"), '<path d="M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5z"/>'],
-            ["heart", T("ハート", "Heart"), '<path d="M8 13.5S2 9.8 2 5.8A3 3 0 0 1 8 4.5a3 3 0 0 1 6 1.3c0 4-6 7.7-6 7.7z"/>'],
-            ["smileyFace", T("スマイル", "Smiley Face"), '<circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c1.4 1.6 3.6 1.6 5 0"/><path d="M6 6h0M10 6h0" stroke-width="1.8"/>'],
-        ]],
-        [T("ブロック矢印", "Block Arrows"), [
-            ["rightArrow", T("矢印: 右", "Arrow: Right"), '<path d="M2 5.5h7V2.5l5 5.5-5 5.5v-3H2z"/>'],
-            ["leftArrow", T("矢印: 左", "Arrow: Left"), '<path d="M14 5.5H7V2.5L2 8l5 5.5v-3h7z"/>'],
-            ["upArrow", T("矢印: 上", "Arrow: Up"), '<path d="M5.5 14V7H2.5L8 2l5.5 5h-3v7z"/>'],
-            ["downArrow", T("矢印: 下", "Arrow: Down"), '<path d="M5.5 2v7H2.5L8 14l5.5-5h-3V2z"/>'],
-        ]],
-        [T("星", "Stars"), [["star5", T("星: 5 pt", "Star: 5 Points"), '<path d="m8 1.5 1.9 4.2 4.6.4-3.5 3 1 4.5L8 11.3l-4 2.3 1-4.5-3.5-3 4.6-.4z"/>']]],
-        [T("吹き出し", "Callouts"), [
-            ["wedgeRectCallout", T("吹き出し: 四角形", "Speech Bubble: Rectangle"), '<path d="M2 2.5h12v8H8l-3.5 3.5.5-3.5H2z"/>'],
-            ["wedgeRoundRectCallout", T("吹き出し: 角を丸めた四角形", "Speech Bubble: Rectangle with Corners Rounded"), '<path d="M4 2.5h8a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8l-3.5 3.5.5-3.5H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z"/>'],
-            ["wedgeEllipseCallout", T("吹き出し: 円形", "Speech Bubble: Oval"), '<path d="M5.2 11.4A6 4.5 0 1 1 7 11.9L3.5 14z"/>'],
-        ]],
-    ];
-    const LINES = new Set(["line", "arrow"]);
+    // The shapes of 挿入 > 図形 as Excel's gallery groups them: [heading, [[kind, name, icon]]]
+    // (the page's SHAPE_MENU: the icon the inside of an SVG of 20 × 20 drawn with lines).
+    const SHAPE_GROUPS = (window.SHAPE_MENU || []).map(([ja, en, list]) => [T(ja, en), list.map(([kind, kja, ken, icon]) => [kind, T(kja, ken), icon])]);
+    // The connectors (drawn as lines, from where the mouse goes down to where it goes up).
+    const LINES = new Set(["line", "arrow", "doubleArrow", "elbowConnector", "elbowArrow", "elbowDoubleArrow", "curvedConnector", "curvedArrow", "curvedDoubleArrow"]);
     // The size of a shape put with a click (px): a line goes right.
     // The size Excel 2021 gives a shape put with a click (a line goes across a square of 96).
     const clickSize = (kind) =>

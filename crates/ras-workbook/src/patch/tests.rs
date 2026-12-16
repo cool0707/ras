@@ -1969,11 +1969,11 @@ fn shapes_and_pictures_put_on_a_sheet() {
     // Refused: a shape there is not, a picture that is not one.
     assert!(
         parse_ops(
-            &json!({"op":"shape","shape":"cloud","at":"A1"}),
+            &json!({"op":"shape","shape":"blob","at":"A1"}),
             Some("Data")
         )
         .unwrap_err()
-        .contains("cloud")
+        .contains("blob")
     );
     assert!(refused(r#"{"op":"picture","at":"A1","data":"aGVsbG8="}"#).contains("形式"));
     assert!(
@@ -2405,6 +2405,23 @@ fn objects_filled_lined_turned_and_reordered() {
         [row, row_off, (col.0 + 1, col.1 + 1), col_off],
         "{}",
         shape(&right, "正方形/長方形 2")
+    );
+
+    // The shapes of Excel's gallery past those of `Shapes.AddShape`, and its connectors.
+    let more = edit(
+        r#"[{"op":"shape","shape":"snip1Rect","at":"A20"},{"op":"shape","shape":"elbowDoubleArrow","at":"C20","width":40,"height":30}]"#,
+    );
+    assert!(
+        shape(&more, "四角形: 1 つの角を切り取る 2").contains(r#"<a:prstGeom prst="snip1Rect">"#)
+    );
+    let elbow = shape(&more, "コネクタ: カギ線 3");
+    assert!(
+        elbow.contains("<xdr:cxnSp") && elbow.contains(r#"<a:prstGeom prst="bentConnector3">"#),
+        "{elbow}"
+    );
+    assert!(
+        elbow.contains(r#"<a:headEnd type="triangle"/><a:tailEnd type="triangle"/>"#),
+        "{elbow}"
     );
 
     // The width alone keeps the line's color; the arrow's head stays.

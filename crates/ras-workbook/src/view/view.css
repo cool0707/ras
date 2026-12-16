@@ -496,9 +496,12 @@ body.busy, body.busy td, body.busy th { cursor: progress; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
 .menu button:disabled { color: var(--disabled-fg); cursor: default; }
 .menu hr { margin: 4px -4px; border: 0; border-top: 1px solid var(--border); }
-.menu.shapes { width: 240px; padding: 4px 8px; }
+/* 挿入 > 図形: Excel's gallery, 12 shapes a row, its groups under lines (scrolled when it is taller than the window). */
+.menu.shapes { width: 316px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px 8px; }
+.menu.shapes .phead { padding: 8px 4px 4px; }
+.menu.shapes .shaperow + .phead { margin-top: 4px; border-top: 1px solid var(--border); }
 .menu.shapes .shaperow { display: flex; flex-wrap: wrap; gap: 0; margin-bottom: 4px; }
-.menu.shapes .shapebtn { display: inline-flex; width: 28px; height: 28px; padding: 4px; gap: 0; justify-content: center; align-items: center; border: 0; border-radius: var(--r-sm); color: var(--shape-icon); }
+.menu.shapes .shapebtn { display: inline-flex; width: 24px; height: 24px; min-height: 0; padding: 2px; gap: 0; justify-content: center; align-items: center; border: 0; border-radius: var(--r-sm); color: var(--shape-icon); }
 .menu .pnote { padding: 4px 12px 8px; color: var(--muted-fg); font-size: 12px; }
 .dlgback { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .2); }
 .dlg { min-width: 200px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); color: var(--fg); }
