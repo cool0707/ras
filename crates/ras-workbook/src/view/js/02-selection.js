@@ -1,26 +1,79 @@
     // ---- the panes frozen: their cells are sticky; the boxes over them (objects, the selection,
-    // references) move with the scrolling the other way, marked by `data-pin` ("y": in the
-    // frozen rows, "x": in the frozen columns).
+    // references) are too, marked by `data-pin` ("y": in the frozen rows, "x": in the frozen
+    // columns): they are put in a pane of their layer (`.pinpane`) that sticks to the top (left)
+    // of the grid as the cells frozen do. (Moved by the browser as it scrolls, with the cells: not
+    // after it, by the scroll event, which would draw them a frame late and shake them.)
 
-    function pinOf(v, b) {
+    // (A box of the cells is pinned when it is all on the pane; an object (`top`), when its top
+    // (its left) is: it stands over the pane next to it as it scrolls. Excel cuts it at the line
+    // the panes are frozen at.)
+    function pinOf(v, b, top) {
         if (!b) return "";
-        const fy = v.fr > 0 && b.y + b.h <= rowTop(v, v.fr) + 1;
-        const fx = v.fc > 0 && b.x + b.w <= columnLeft(v, v.fc) + 1;
+        const fy = v.fr > 0 && (top ? b.y < rowTop(v, v.fr) - 0.5 : b.y + b.h <= rowTop(v, v.fr) + 1);
+        const fx = v.fc > 0 && (top ? b.x < columnLeft(v, v.fc) - 0.5 : b.x + b.w <= columnLeft(v, v.fc) + 1);
         return (fy ? "y" : "") + (fx ? "x" : "");
+    }
+    // The layer of a box: where it is put back when it is not pinned.
+    function homeOf(div) {
+        const p = div.parentNode;
+        return p && p.classList && p.classList.contains("pinpane") ? p.parentNode : p;
+    }
+    function paneOf(home, pin) {
+        for (const c of home.children) if (c.classList.contains("pinpane") && c.dataset.p === pin) return c;
+        // (Before the others: where the layer starts, as the boxes are placed from there.)
+        const pane = home.insertBefore(el("div", "pinpane"), home.firstChild);
+        pane.dataset.p = pin;
+        return pane;
+    }
+    // Where a box stands among those of its layer (pinned or not): to put another before it.
+    function spotOf(div) {
+        if (!div || !div.parentNode || !div.parentNode.classList.contains("pinpane")) return div;
+        // (In a pane: by the mark it left there, or that of the next one in the pane.)
+        const home = homeOf(div);
+        while (div && !(div.pinMark && div.pinMark.parentNode === home)) div = div.nextElementSibling;
+        return div ? div.pinMark : null;
     }
     function pinTo(div, pin) {
         if (pin) div.dataset.pin = pin;
         else delete div.dataset.pin;
-        applyPin(div);
-    }
-    function applyPin(div) {
-        const g = $("grid");
-        const p = div.dataset.pin || "";
-        const z = Z();
-        div.style.transform = p ? `translate(${p.includes("x") ? g.scrollLeft / z : 0}px,${p.includes("y") ? g.scrollTop / z : 0}px)` : "";
-    }
-    function repin() {
-        if (view && (view.fr || view.fc)) for (const d of view.wrap.querySelectorAll("[data-pin]")) applyPin(d);
+        const home = homeOf(div);
+        if (!home) return;
+        const into = pin ? paneOf(home, pin) : home;
+        if (div.parentNode === into) return;
+        // (The focus and the text selected in it stay: moved, they would be lost.)
+        const a = document.activeElement;
+        const focused = a && div.contains(a) ? a : null;
+        const typed = focused && "selectionStart" in focused ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+        const s = focused && !typed ? getSelection() : null;
+        const ranges = s && s.rangeCount ? [...Array(s.rangeCount)].map((_, i) => s.getRangeAt(i).cloneRange()) : [];
+        // (Where it stood among the layer's boxes is kept by a mark there: drawn in that order
+        // in its pane, and put back there.)
+        if (!div.pinMark || div.pinMark.parentNode !== home) {
+            div.pinMark = document.createComment("");
+            home.insertBefore(div.pinMark, div.parentNode === home ? div : spotOf(div.nextElementSibling));
+        }
+        if (into === home) {
+            home.insertBefore(div, div.pinMark);
+            div.pinMark.remove();
+            div.pinMark = null;
+        } else {
+            let next = null;
+            for (const c of into.children) {
+                if (c !== div && c.pinMark && c.pinMark.parentNode === home && div.pinMark.compareDocumentPosition(c.pinMark) & Node.DOCUMENT_POSITION_FOLLOWING) {
+                    next = c;
+                    break;
+                }
+            }
+            into.insertBefore(div, next);
+        }
+        if (focused && document.activeElement !== focused) {
+            focused.focus({ preventScroll: true });
+            if (typed) focused.setSelectionRange(typed[0], typed[1], typed[2] || "none");
+            else if (ranges.length) {
+                s.removeAllRanges();
+                for (const r of ranges) s.addRange(r);
+            }
+        }
     }
     function placeFrozenLines(v) {
         if (v.fr) {
@@ -152,7 +205,7 @@
             }
             const box = layer.appendChild(el("div", `obj ${obj.kind}`));
             Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${x2 - x}px`, height: `${y2 - y}px` });
-            pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }));
+            pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }, true));
             box.innerHTML = obj.html;
             clipShapeText(box);
             if (obj.chart && window.rasChart) {
@@ -438,7 +491,7 @@
             if (range) {
                 const [W, H] = [range.w + SPX(), range.h + SPX()];
                 v.selshade.style.clipPath = a
-                    ? `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${a.x - range.x}px ${a.y - range.y}px, ${a.x - range.x + a.w}px ${a.y - range.y}px, ${a.x - range.x + a.w}px ${a.y - range.y + a.h}px, ${a.x - range.x}px ${a.y - range.y + a.h}px, ${a.x - range.x}px ${a.y - range.y})`
+                    ? `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${a.x - range.x}px ${a.y - range.y}px, ${a.x - range.x + a.w}px ${a.y - range.y}px, ${a.x - range.x + a.w}px ${a.y - range.y + a.h}px, ${a.x - range.x}px ${a.y - range.y + a.h}px, ${a.x - range.x}px ${a.y - range.y}px)`
                     : "";
             }
         } else {

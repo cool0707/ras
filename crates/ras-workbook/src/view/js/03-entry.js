@@ -554,7 +554,7 @@
         // (In ページ レイアウト, over the cell on its page.)
         const onPage = pagedBox(o[0], o[1]);
         for (const t of [ed, red]) {
-            if (onPage ? t.parentNode === onPage.body : t.parentNode === view.wrap) continue;
+            if (onPage ? t.parentNode === onPage.body : homeOf(t) === view.wrap) continue;
             const focused = document.activeElement === t;
             if (onPage) onPage.body.appendChild(t);
             else view.wrap.insertBefore(t, view.refs);
