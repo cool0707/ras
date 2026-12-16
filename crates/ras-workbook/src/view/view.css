@@ -359,6 +359,7 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objframe.points path { fill: none; vector-effect: non-scaling-stroke; }
 .objframe.points path.outline { stroke: #c00000; stroke-width: 1px; }
 .objframe.points path.ctl { stroke: #555; stroke-width: 1px; }
+.objframe.points path.guide { stroke: var(--accent); stroke-width: 1px; stroke-dasharray: 4 3; }
 .objframe.points path.hit { stroke: transparent; stroke-width: 9px; pointer-events: stroke; cursor: pointer; }
 .ptvertex, .ptcontrol { position: absolute; z-index: 2; pointer-events: auto; box-sizing: border-box; width: calc(8px * var(--pz, 1)); height: calc(8px * var(--pz, 1)); margin: calc(-4px * var(--pz, 1)) 0 0 calc(-4px * var(--pz, 1)); cursor: move; }
 .ptvertex { background: #000; border: calc(1px * var(--pz, 1)) solid #fff; }

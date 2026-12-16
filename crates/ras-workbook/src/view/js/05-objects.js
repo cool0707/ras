@@ -479,7 +479,7 @@
                 lines += `M${at[0]} ${at[1]}L${c[0]} ${c[1]}`;
             }
         }
-        svg.innerHTML = `<path class="hit" d="${d}"/><path class="outline" d="${d}"/><path class="ctl" d="${lines}"/>`;
+        svg.innerHTML = `<path class="guide" d="${pe.guides || ""}"/><path class="hit" d="${d}"/><path class="outline" d="${d}"/><path class="ctl" d="${lines}"/>`;
         svg.querySelector(".hit").addEventListener("mousedown", (e) => {
             if (e.button !== 0 || !e.ctrlKey) return;
             e.preventDefault();
@@ -508,7 +508,7 @@
                         return;
                     }
                     pe.sel = [p, i];
-                    dragPoint(e, frame, (dx, dy) => movePoint(path, i, dx, dy));
+                    dragPoint(e, frame, () => segEnd(path.segs[i]), (dx, dy) => movePoint(path, i, dx, dy), [p, i]);
                 });
                 v.addEventListener("contextmenu", (e) => {
                     e.preventDefault();
@@ -528,10 +528,16 @@
                     if (e.button !== 0) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    dragPoint(e, frame, (dx, dy) => {
-                        const q = path.segs[s].pts[k];
-                        path.segs[s].pts[k] = [q[0] + dx, q[1] + dy];
-                    });
+                    dragPoint(
+                        e,
+                        frame,
+                        () => path.segs[s].pts[k],
+                        (dx, dy) => {
+                            const q = path.segs[s].pts[k];
+                            path.segs[s].pts[k] = [q[0] + dx, q[1] + dy];
+                        },
+                        null,
+                    );
                 });
             }
         }
@@ -554,25 +560,62 @@
         for (const [s, k] of controls) shift(s, k);
         if (i === 0 && shut >= 0) shift(shut, path.segs[shut].pts.length - 1);
     }
-    // A handle dragged: `move(dx, dy)` changes the paths as the mouse goes; put when it is let go.
-    function dragPoint(e, frame, move) {
+    // How near (px on the screen) a point dragged goes to the line across or down another one.
+    const SNAP_PX = 6;
+    // Where a point dragged to `[x, y]` (px of the shape's box) goes: across or down from another
+    // vertex near it (not the one dragged, `skip`: [path, seg]), and with 枠線に合わせる (or Alt)
+    // to a border of the cells; with the lines it was put on (`guides`).
+    function snapPoint(x, y, skip, grid) {
         const pe = pointsEdit;
-        let [x, y] = [e.clientX, e.clientY];
+        const b = boxOfObject(pe.obj.box);
+        const near = SNAP_PX / Z();
+        let best = [null, null];
+        const offer = (axis, to, from) => {
+            const now = axis ? y : x;
+            const gap = Math.abs(to - now);
+            if (gap <= (from ? near : Infinity) && (!best[axis] || gap < best[axis].gap)) best[axis] = { gap, to, from };
+        };
+        pe.paths.forEach((path, p) => {
+            for (const i of vertices(path)) {
+                if (skip && skip[0] === p && skip[1] === i) continue;
+                const q = segEnd(path.segs[i]);
+                offer(0, q[0], q);
+                offer(1, q[1], q);
+            }
+        });
+        if (grid) {
+            offer(0, nearestBorder(true, b.x + x) - b.x, null);
+            offer(1, nearestBorder(false, b.y + y) - b.y, null);
+        }
+        const [ax, ay] = best;
+        const to = [ax ? ax.to : x, ay ? ay.to : y];
+        const guides = [];
+        if (ax && ax.from) guides.push(`M${to[0]} ${Math.min(to[1], ax.from[1])}V${Math.max(to[1], ax.from[1])}`);
+        if (ay && ay.from) guides.push(`M${Math.min(to[0], ay.from[0])} ${to[1]}H${Math.max(to[0], ay.from[0])}`);
+        return [to, guides.join("")];
+    }
+    // A handle dragged: `at()` where its point is, `move(dx, dy)` moves it (the paths changed as
+    // the mouse goes, snapped as `snapPoint` puts it); put when it is let go.
+    function dragPoint(e, frame, at, move, skip) {
+        const pe = pointsEdit;
+        const start = at().slice();
         let moved = false;
         const shown = pe.obj.box;
         const onMove = (m) => {
             const z = Z();
-            const [dx, dy] = [(m.clientX - x) / z, (m.clientY - y) / z];
             if (!moved && Math.abs(m.clientX - e.clientX) < 3 && Math.abs(m.clientY - e.clientY) < 3) return;
-            [x, y] = [m.clientX, m.clientY];
             moved = true;
-            move(dx, dy);
+            const [to, guides] = snapPoint(start[0] + (m.clientX - e.clientX) / z, start[1] + (m.clientY - e.clientY) / z, skip, saved.snapGrid || m.altKey);
+            const now = at();
+            move(to[0] - now[0], to[1] - now[1]);
+            pe.guides = guides;
             shown.classList.add("pointsdrag");
             drawPoints(frame);
         };
         const onUp = () => {
             document.removeEventListener("mousemove", onMove, true);
             document.removeEventListener("mouseup", onUp, true);
+            pe.guides = "";
             swallowClick = true;
             setTimeout(() => (swallowClick = false));
             if (moved) putPoints();
