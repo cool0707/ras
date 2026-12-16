@@ -143,6 +143,10 @@
             const [mt, mr, mb, ml] = (t.dataset.clipIn || "").split(" ").map((v) => ((parseFloat(v) || 0) * 4 * k) / 3);
             const inner = { top: r.top + (mt || 0), bottom: r.bottom - (mb || 0), left: r.left + (ml || 0), right: r.right - (mr || 0) };
             const range = document.createRange();
+            // Written down (縦書き): the lines are columns, right to left; what is down for
+            // lines across is across for them.
+            const down = getComputedStyle(t).writingMode.startsWith("vertical");
+            const [start, end] = down ? ["left", "right"] : ["top", "bottom"];
             let [lo, hi] = [Infinity, -Infinity];
             // A line fits by its line box (its line height, about the middle of its glyphs), not
             // by its glyphs: a Japanese font's glyphs stand over the line above and below it, and
@@ -155,18 +159,21 @@
                 const lh = (parseFloat(ps.lineHeight) || (parseFloat(ps.fontSize) || 0) * 1.2) * k;
                 range.selectNodeContents(node);
                 for (const q of range.getClientRects()) {
-                    if (!q.height) continue;
-                    const mid = (q.top + q.bottom) / 2;
-                    const h = Math.min(lh || q.height, q.height);
-                    if (mid - h / 2 < inner.top - 1 || mid + h / 2 > inner.bottom + 1) continue;
+                    const size = down ? q.width : q.height;
+                    if (!size) continue;
+                    const mid = (q[start] + q[end]) / 2;
+                    const h = Math.min(lh || size, size);
+                    if (mid - h / 2 < inner[start] - 1 || mid + h / 2 > inner[end] + 1) continue;
                     lo = Math.min(lo, mid - h / 2);
                     hi = Math.max(hi, mid + h / 2);
                 }
             }
             const px = (v) => `${Math.round((v / k) * 100) / 100}px`;
             const far = "-100000px";
-            const [top, bottom] = !how.includes("v") ? [far, far] : lo > hi ? ["50%", "50%"] : [px(lo - r.top), px(r.bottom - hi)];
-            const [left, right] = how.includes("h") ? [px(inner.left - r.left), px(r.right - inner.right)] : [far, far];
+            // (The lines cut off; across them, the sides of the box.)
+            const [lineLo, lineHi] = !how.includes("v") ? [far, far] : lo > hi ? ["50%", "50%"] : [px(lo - r[start]), px(r[end] - hi)];
+            const [sideLo, sideHi] = !how.includes("h") ? [far, far] : down ? [px(inner.top - r.top), px(r.bottom - inner.bottom)] : [px(inner.left - r.left), px(r.right - inner.right)];
+            const [top, right, bottom, left] = down ? [sideLo, lineHi, sideHi, lineLo] : [lineLo, sideHi, lineHi, sideLo];
             t.style.clipPath = `inset(${top} ${right} ${bottom} ${left})`;
         }
     }

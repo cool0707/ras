@@ -2424,6 +2424,30 @@ fn objects_filled_lined_turned_and_reordered() {
         "{elbow}"
     );
 
+    // 曲線・フリーフォーム・フリーハンド (a path through the points drawn) and 縦書きテキスト ボックス.
+    let free = edit(
+        r#"[{"op":"shape","shape":"freeform","at":"A20","points":[[0,30],[20,0],[40,30]],"closed":true},{"op":"shape","shape":"freeform","at":"C20","points":[[0,0],[10,20],[30,5]],"smooth":true},{"op":"shape","shape":"verticalTextBox","at":"E20","text":"縦"}]"#,
+    );
+    let closed = shape(&free, "フリーフォーム: 図形 2");
+    assert!(
+        closed.contains("<a:custGeom>") && closed.contains("<a:close/>"),
+        "{closed}"
+    );
+    let curve = shape(&free, "フリーフォーム: 図形 3");
+    assert!(
+        curve.contains("<a:cubicBezTo>") && curve.contains("<a:noFill/>"),
+        "{curve}"
+    );
+    assert!(shape(&free, "テキスト ボックス 4").contains(r#"vert="eaVert""#));
+    assert!(
+        parse_ops(
+            &json!({"op":"shape","shape":"freeform","at":"A1","points":[[0,0]]}),
+            Some("Data")
+        )
+        .unwrap_err()
+        .contains("points")
+    );
+
     // The width alone keeps the line's color; the arrow's head stays.
     let arrow = edit(r#"{"op":"shape","shape":"arrow","at":"A20","width":40}"#);
     let wide = apply(

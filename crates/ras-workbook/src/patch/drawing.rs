@@ -10,9 +10,10 @@ pub(super) const MAX_SIZE: f64 = 100_000.0;
 
 /// The shapes that can be put on a sheet besides the preset geometries (`rect`, `ellipse`, ...
 /// of [`preset_name`]): the kind, and the name Excel gives a new one (followed by its number).
-/// `textBox` is a rectangle with `txBox`; the others are the connectors of 挿入 > 図形 > 線
-/// (spreadsheet-core's `CONNECTORS`).
-pub(super) const SHAPES: [(&str, &str); 31] = [
+/// `textBox` is a rectangle with `txBox` (`verticalTextBox` with its text written down);
+/// `freeform` a shape of the path drawn (曲線, フリーフォーム, フリーハンド); the others are the
+/// connectors of 挿入 > 図形 > 線 (spreadsheet-core's `CONNECTORS`).
+pub(super) const SHAPES: [(&str, &str); 33] = [
     ("rect", "正方形/長方形"),
     ("roundRect", "四角形: 角を丸くする"),
     ("ellipse", "楕円"),
@@ -35,6 +36,8 @@ pub(super) const SHAPES: [(&str, &str); 31] = [
     ("wedgeRoundRectCallout", "吹き出し: 角を丸めた四角形"),
     ("wedgeEllipseCallout", "吹き出し: 円形"),
     ("textBox", "テキスト ボックス"),
+    ("verticalTextBox", "テキスト ボックス"),
+    ("freeform", "フリーフォーム: 図形"),
     ("line", "直線コネクタ"),
     ("arrow", "直線矢印コネクタ"),
     ("doubleArrow", "直線矢印コネクタ"),

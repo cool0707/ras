@@ -1536,21 +1536,29 @@ pub(crate) fn text_html(
             .unwrap_or(d)
             / EMU_PT
     };
-    let (l, t, r, b) = (
-        bx.0 + ins("lIns", 91440.0),
-        bx.1 + ins("tIns", 45720.0),
-        bx.2 + ins("rIns", 91440.0),
-        bx.3 + ins("bIns", 45720.0),
+    let vert = matches!(
+        body.and_then(|b| b.attr("vert")),
+        Some("vert" | "eaVert" | "wordArtVert" | "mongolianVert")
     );
+    let (li, ti, ri, bi) = (
+        ins("lIns", 91440.0),
+        ins("tIns", 45720.0),
+        ins("rIns", 91440.0),
+        ins("bIns", 45720.0),
+    );
+    // Text written down: the margins turn with it (its left one at the top, as Excel puts a
+    // vertical text box's 0.25 cm above and below the text).
+    let (li, ti, ri, bi) = if vert {
+        (bi, li, ti, ri)
+    } else {
+        (li, ti, ri, bi)
+    };
+    let (l, t, r, b) = (bx.0 + li, bx.1 + ti, bx.2 + ri, bx.3 + bi);
     let anchor = match body.and_then(|b| b.attr("anchor")) {
         Some("ctr") => "center",
         Some("b") => "flex-end",
         _ => "flex-start",
     };
-    let vert = matches!(
-        body.and_then(|b| b.attr("vert")),
-        Some("vert" | "eaVert" | "wordArtVert" | "mongolianVert")
-    );
     let nowrap = body.and_then(|b| b.attr("wrap")) == Some("none");
     let base_color = style_ref(sp, "fontRef", &ctx.theme)
         .map(|(c, _)| c)

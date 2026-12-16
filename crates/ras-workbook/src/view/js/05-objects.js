@@ -1,16 +1,18 @@
     // ---- shapes and pictures: put on the sheet (挿入 > 図), moved, sized, given a text and
     // deleted with the mouse and the keys as in Excel (`shape`, `picture` and `object` edits)
 
-    // The shapes of 挿入 > 図形: [kind, name, icon (16 × 16)], by group.
     // The shapes of 挿入 > 図形 as Excel's gallery groups them: [heading, [[kind, name, icon]]]
     // (the page's SHAPE_MENU: the icon the inside of an SVG of 20 × 20 drawn with lines).
     const SHAPE_GROUPS = (window.SHAPE_MENU || []).map(([ja, en, list]) => [T(ja, en), list.map(([kind, kja, ken, icon]) => [kind, T(kja, ken), icon])]);
     // The connectors (drawn as lines, from where the mouse goes down to where it goes up).
     const LINES = new Set(["line", "arrow", "doubleArrow", "elbowConnector", "elbowArrow", "elbowDoubleArrow", "curvedConnector", "curvedArrow", "curvedDoubleArrow"]);
-    // The size of a shape put with a click (px): a line goes right.
+    // The freeforms of 線, drawn point by point (`freeform` edits): 曲線 a curve through the points
+    // clicked, フリーフォーム straight lines between them (and what is drawn with the mouse down),
+    // フリーハンド what is drawn with the mouse down.
+    const FREEFORMS = new Set(["curve", "freeform", "scribble"]);
     // The size Excel 2021 gives a shape put with a click (a line goes across a square of 96).
     const clickSize = (kind) =>
-        ({ textBox: [144, 36], triangle: [111.36, 96], rightArrow: [102.72, 50.88], leftArrow: [102.72, 50.88], upArrow: [50.88, 102.72], downArrow: [50.88, 102.72] })[kind] || [96, 96];
+        ({ textBox: [144, 36], verticalTextBox: [36, 144], triangle: [111.36, 96], rightArrow: [102.72, 50.88], leftArrow: [102.72, 50.88], upArrow: [50.88, 102.72], downArrow: [50.88, 102.72] })[kind] || [96, 96];
     // The shape being drawn: { kind, start: [x, y], ghost } (with the mouse down).
     let drawingShape = null;
     // An object being moved or sized: { obj, how: "move" | "n" | "ne" | ..., x, y (where the
@@ -118,7 +120,12 @@
         if (entry) commit(null);
         drawingShape = { kind };
         document.body.classList.add("drawing");
-        showError(T(`${shapeName(kind)}: シートをドラッグして描きます（クリックすると既定の大きさ。Esc で取り消し）`, `${shapeName(kind)}: drag on the sheet to draw it (click for the default size, Esc to cancel)`));
+        const hint = {
+            curve: T("曲線: 曲線が通る点をクリックしていきます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Curve: click the points it goes through (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
+            freeform: T("フリーフォーム: クリックで直線の角を、ドラッグで自由な線を描きます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Freeform: click for the corners of straight lines, drag to draw freely (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
+            scribble: T("フリーハンド: ドラッグして描きます（始点に戻ると閉じた図形。Esc で取り消し）", "Scribble: drag to draw (back at the first point it is closed; Esc to cancel)"),
+        }[kind];
+        showError(hint || T(`${shapeName(kind)}: シートをドラッグして描きます（クリックすると既定の大きさ。Esc で取り消し）`, `${shapeName(kind)}: drag on the sheet to draw it (click for the default size, Esc to cancel)`));
         $("error").classList.add("hint");
     }
     function stopDrawing() {
@@ -163,6 +170,10 @@
                 return;
             }
             const [x, y] = sheetPoint(e);
+            if (FREEFORMS.has(drawingShape.kind)) {
+                freeformDown(drawingShape, x, y, e.detail);
+                return;
+            }
             drawingShape.start = [x, y];
             drawingShape.now = [x, y];
             drawingShape.ghost = makeGhost(LINES.has(drawingShape.kind));
@@ -181,6 +192,10 @@
         true,
     );
     document.addEventListener("mousemove", (e) => {
+        if (drawingShape && drawingShape.points) {
+            freeformMove(drawingShape, ...sheetPoint(e));
+            return;
+        }
         if (drawingShape && drawingShape.start) {
             let [x, y] = sheetPoint(e);
             const [x0, y0] = drawingShape.start;
@@ -203,6 +218,10 @@
         if (objDrag) dragObject(e);
     });
     document.addEventListener("mouseup", (e) => {
+        if (drawingShape && drawingShape.points) {
+            freeformUp(drawingShape);
+            return;
+        }
         if (drawingShape && drawingShape.start) {
             const d = drawingShape;
             stopDrawing();
@@ -225,6 +244,92 @@
         if (objDrag) endObjectDrag();
     });
 
+    // ---- 曲線, フリーフォーム, フリーハンド: `d.points` (those fixed), `d.now` (where the mouse is:
+    // the next point of a curve or a freeform), `d.down` (the mouse down, drawing freely).
+    // How near the first point a click (or the end of a scribble) closes the shape (px on the screen).
+    const CLOSE_PX = 6;
+    function nearFirst(d, x, y) {
+        const [x0, y0] = d.points[0];
+        return d.points.length >= 3 && Math.hypot(x - x0, y - y0) * Z() <= CLOSE_PX;
+    }
+    function freeformDown(d, x, y, clicks) {
+        if (!d.points) {
+            d.points = [[x, y]];
+            d.now = [x, y];
+            d.ghost = view.layer.appendChild(el("div", "objghost free"));
+            d.ghost.innerHTML = '<svg width="1" height="1"><path/></svg>';
+        } else if (clicks >= 2) {
+            // A double-click: the end (the point of its first click is there already).
+            finishFreeform(false);
+            return;
+        } else if (nearFirst(d, x, y)) {
+            finishFreeform(true);
+            return;
+        } else {
+            d.points.push([x, y]);
+            d.now = [x, y];
+        }
+        d.down = d.kind !== "curve";
+        drawFreeform(d);
+    }
+    function freeformMove(d, x, y) {
+        d.now = [x, y];
+        const last = d.points[d.points.length - 1];
+        // Drawn freely: a point every few pixels on the screen.
+        if (d.down && Math.hypot(x - last[0], y - last[1]) * Z() >= 3) d.points.push([x, y]);
+        drawFreeform(d);
+    }
+    function freeformUp(d) {
+        if (!d.down) return;
+        d.down = false;
+        if (d.kind === "scribble") {
+            const [x, y] = d.points[d.points.length - 1];
+            finishFreeform(d.points.length > 3 && nearFirst(d, x, y));
+        }
+    }
+    // The points of the shape so far (with where the mouse is, the next point).
+    function freeformPoints(d) {
+        const all = d.kind === "scribble" || d.down ? d.points.slice() : [...d.points, d.now];
+        // (Not the same point twice in a row: a double-click's.)
+        return all.filter((p, i) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
+    }
+    // A path through `pts`: straight, or a curve through them (as the freeform's edit draws it).
+    function freeformPath(pts, smooth, closed) {
+        const n = pts.length;
+        const f = (v) => Math.round(v * 100) / 100;
+        let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+        if (!smooth) for (const [x, y] of pts.slice(1)) d += `L${f(x)} ${f(y)}`;
+        else {
+            const at = (i) => pts[closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i))];
+            for (let i = 0; i < (closed ? n : n - 1); i++) {
+                const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+                d += `C${f(p1[0] + (p2[0] - p0[0]) / 6)} ${f(p1[1] + (p2[1] - p0[1]) / 6)} ${f(p2[0] - (p3[0] - p1[0]) / 6)} ${f(p2[1] - (p3[1] - p1[1]) / 6)} ${f(p2[0])} ${f(p2[1])}`;
+            }
+        }
+        return closed ? `${d}Z` : d;
+    }
+    function drawFreeform(d) {
+        const pts = freeformPoints(d);
+        d.ghost.querySelector("path").setAttribute("d", freeformPath(pts, d.kind === "curve", false));
+    }
+    // The freeform drawn put on the sheet: in the box of its points, `closed` (filled) or a line.
+    function finishFreeform(closed) {
+        const d = drawingShape;
+        if (!d || !d.points) return;
+        const pts = d.kind === "scribble" || d.down ? d.points : d.points.filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
+        stopDrawing();
+        swallowClick = true;
+        setTimeout(() => (swallowClick = false));
+        if (pts.length < 2) return;
+        const [x0, y0] = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1]))];
+        const round = (v) => Math.round(v * 100) / 100;
+        const points = pts.map(([x, y]) => [round(x - x0), round(y - y0)]);
+        const [w, h] = [Math.max(...points.map((p) => p[0])), Math.max(...points.map((p) => p[1]))];
+        if (w < 1 && h < 1) return;
+        pickAfter(null);
+        postEdit([{ op: "shape", sheet: view.sheet.name, shape: "freeform", ...anchorOf(x0, y0), width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), points, closed, smooth: d.kind === "curve" }]);
+    }
+
     // A shape put where it was drawn: a line keeps its direction (flipped as Excel writes it); a
     // text box asks for its text first.
     function putShape(kind, x0, y0, x1, y1) {
@@ -236,7 +341,7 @@
         const op = { op: "shape", sheet: view.sheet.name, shape: kind, ...anchorOf(Math.min(x0, x1), Math.min(y0, y1)), width: Math.round(Math.abs(x1 - x0)), height: Math.round(Math.abs(y1 - y0)) };
         if (line && x1 < x0) op.flipH = true;
         if (line && y1 < y0) op.flipV = true;
-        if (kind !== "textBox") {
+        if (kind !== "textBox" && kind !== "verticalTextBox") {
             pickAfter(null);
             postEdit([op]);
             return;

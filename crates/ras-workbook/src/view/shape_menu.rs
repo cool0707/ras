@@ -24,6 +24,9 @@ const GROUPS: &[((&str, &str), &[&str])] = &[
             "curvedConnector",
             "curvedArrow",
             "curvedDoubleArrow",
+            "curve",
+            "freeform",
+            "scribble",
         ],
     ),
     (
@@ -44,6 +47,7 @@ const GROUPS: &[((&str, &str), &[&str])] = &[
         ("基本図形", "Basic Shapes"),
         &[
             "textBox",
+            "verticalTextBox",
             "ellipse",
             "triangle",
             "rtTriangle",
@@ -212,13 +216,38 @@ const GROUPS: &[((&str, &str), &[&str])] = &[
 ];
 
 /// The names (as Excel's gallery shows them) and icons of the kinds that are not preset
-/// geometries of their own: the text box and the connectors.
+/// geometries of their own: the text boxes, the connectors and the freeforms (drawn point by
+/// point on the grid; `freeform` edits).
 const OWN: &[(&str, &str, &str, &str)] = &[
     (
         "textBox",
         "テキスト ボックス",
         "Text Box",
         r#"<rect x="3" y="3.5" width="14" height="13"/><path d="M7 7h6M10 7v7"/>"#,
+    ),
+    (
+        "verticalTextBox",
+        "縦書きテキスト ボックス",
+        "Vertical Text Box",
+        r#"<rect x="3" y="3" width="14" height="14"/><path d="M13 6h-4M11 6v6M6 6v6"/>"#,
+    ),
+    (
+        "curve",
+        "曲線",
+        "Curve",
+        r#"<path d="M3 15C5 4 8 4 10 10s5 6 7-5"/>"#,
+    ),
+    (
+        "freeform",
+        "フリーフォーム: 図形",
+        "Freeform: Shape",
+        r#"<path d="M3 16 6 6l5 4 2-6c1 2 2 3 4 4l-3 8z"/>"#,
+    ),
+    (
+        "scribble",
+        "フリーフォーム: フリーハンド",
+        "Freeform: Scribble",
+        r#"<path d="M3 13c2-6 4-8 5-6s-3 7 0 7 3-9 6-9 0 8 2 8 1-3 1-3"/>"#,
     ),
     ("line", "直線", "Line", r#"<path d="M3.5 16.5 16.5 3.5"/>"#),
     (
@@ -355,18 +384,21 @@ fn icon_number(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// The icon of a preset geometry: the outlines of its paths that are drawn or filled (a callout's line too,
-/// which goes out of the shape's box), as large as fits in a box of 20 with a margin.
+/// The icon of a preset geometry: the outlines of its paths that are drawn (a callout's line
+/// too, which goes out of the shape's box), as large as fits in a box of 20 with a margin.
 fn preset_icon(prst: &str) -> Option<String> {
     let (w, h) = icon_box(prst);
     let av = Tree::read(
         format!("<prstGeom><avLst>{}</avLst></prstGeom>", icon_adjusts(prst)).as_bytes(),
     );
     let g = geom::preset(prst, av.as_ref().and_then(Tree::top), w, h)?;
+    // (A callout without a border is drawn with its box, as Excel's gallery draws it; other
+    // filled paths that are not drawn, a bracket's, are not.)
+    let boxed = prst.starts_with("callout") || prst.starts_with("accentCallout");
     let drawn: Vec<_> = g
         .paths
         .iter()
-        .filter(|p| (p.stroke || p.fill == geom::Fill::Norm) && !p.d.is_empty())
+        .filter(|p| (p.stroke || (boxed && p.fill == geom::Fill::Norm)) && !p.d.is_empty())
         .collect();
     let (mut x0, mut y0, mut x1, mut y1) = (0.0_f64, 0.0_f64, w, h);
     for &(x, y) in drawn.iter().flat_map(|p| &p.points) {
@@ -447,8 +479,14 @@ mod tests {
         for item in items {
             let kind = item[0].as_str().unwrap();
             assert!(item[3].as_str().unwrap().contains("<path"), "{kind}");
+            // (曲線 and フリーハンド are drawn as freeforms.)
+            let put = if matches!(kind, "curve" | "scribble") {
+                "freeform"
+            } else {
+                kind
+            };
             assert!(
-                crate::patch::shape_base(kind).is_some(),
+                crate::patch::shape_base(put).is_some(),
                 "{kind} cannot be put"
             );
         }
