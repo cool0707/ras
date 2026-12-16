@@ -97,6 +97,11 @@ interface Session {
     ribbon: { values: Record<string, unknown> | null; local: Record<string, unknown>; loaded: boolean; rev: number };
     /** The sheets the program printed (`PrintOut`, `PrintPreview`), for the page drawn to print once it is ready. */
     prints: PrintRequest[];
+    /**
+     * The sheets the page made active (`activate`) not answered yet: the page drawn again
+     * meanwhile keeps the sheet it shows, chosen after what the program made active then.
+     */
+    activating: number;
 }
 
 const TRUSTED = "ras-web:trusted";
@@ -903,7 +908,7 @@ async function startSession() {
     }
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
     const worker = takeSpare(opened) ?? new Worker(versioned("app/worker.js"), { type: "module" });
-    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [] };
+    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [], activating: 0 };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         s.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
@@ -1003,9 +1008,11 @@ function runReport(reply: ServeReply): string[] {
  * What a reply changed: the workbook as the program has it (then unsaved), the sheet it made
  * active. True when the page has to be drawn again (`frame`: the page to tell the errors
  * otherwise). `edited`: the reply of an edit made on the page (it does not clear the steps to
- * undo, as what the macros did does).
+ * undo, as what the macros did does). `asked`: the sheet the page made active itself (`activate`),
+ * already shown there, or another sheet by then: the page is not drawn again for it, and is not
+ * told to show it when it is drawn again for what the program changed.
  */
-function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, frame: Window | null, edited = false, background = false): boolean {
+function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, frame: Window | null, edited = false, background = false, asked?: string): boolean {
     if (reply.files) for (const f of reply.files) wrote(f);
     const sheetPage = () => (session === s ? $<HTMLIFrameElement>("book").contentWindow : null);
     const keys = reply.keys;
@@ -1026,7 +1033,9 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
     for (const e of errors) print(`${e}\n`, "stderr");
     if (reply.prints?.length) s.prints.push(...reply.prints);
     const sheet = reply.where?.sheet ?? s.sheet;
-    const redraw = !!snapshot || sheet !== s.sheet;
+    // (A sheet the page made active is not shown again: a tab clicked meanwhile would be lost.)
+    const own = asked !== undefined && sheet === asked;
+    const redraw = !!snapshot || (!own && sheet !== s.sheet);
     const same = s.same;
     s.same = null;
     if (snapshot) {
@@ -1058,7 +1067,7 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
         if (session === s) {
             const view = snapshot?.view;
             if (view && !view.full) showPatch(s, view.json);
-            else renderBook(view ? view.json : null);
+            else renderBook(view ? view.json : null, own);
         }
     } else if (errors.length && frame) {
         frame.postMessage({ type: "error", message: errors.join("\n") }, "*");
@@ -1209,14 +1218,14 @@ function showPatch(s: Session, json: string) {
 }
 
 /** The page of the program's workbook, made again of what its worker draws of it now. */
-async function redrawSession(s: Session) {
+async function redrawSession(s: Session, kept = false) {
     const n = ++s.redraws;
     const m = await ask<"view">(s, { type: "view", run: running });
     if (session !== s || n !== s.redraws || !book) return;
     const view = m?.snapshot?.view;
     if (view) s.controls = m!.snapshot!.controls;
     // (The worker cannot draw it: of the file last taken.)
-    renderBook(view ? view.json : viewRunData(s.bytes, book.name, book.bytes, s.sheet ?? undefined, s.controls ?? undefined, running, true));
+    renderBook(view ? view.json : viewRunData(s.bytes, book.name, book.bytes, s.sheet ?? undefined, s.controls ?? undefined, running, true), kept);
 }
 
 /** The program's workbook read again from `bytes` (an edit, an undo), then `Change` for `changes`. */
@@ -1417,11 +1426,15 @@ function startFilling(index: SheetIndex) {
     if (book && pending.length) filling = { bytes: book.bytes, names: [...pending.filter((x) => x.visible === "visible"), ...pending.filter((x) => x.visible !== "visible")].map((x) => x.name), timer: 0 };
 }
 
-/** `given`: the data to draw, when an edit made on the workbook kept open gave it (`takeLiveData`). */
-function renderBook(given: string | null = null) {
+/**
+ * `given`: the data to draw, when an edit made on the workbook kept open gave it (`takeLiveData`).
+ * `kept`: the page drawn again in place keeps the sheet it shows, not told to show the active one
+ * (as it does while a sheet it made active is not answered yet).
+ */
+function renderBook(given: string | null = null, kept = false) {
     if (!book) return;
     // (While the program runs, its worker draws the workbook: asked, then drawn here.)
-    if (given === null && session) return void redrawSession(session);
+    if (given === null && session) return void redrawSession(session, kept);
     releaseLater();
     const key = pageKey();
     let json: string | null = null;
@@ -1449,7 +1462,8 @@ function renderBook(given: string | null = null) {
         const [head, tail] = viewPageParts(book.name);
         html = head + json.replace(/<\/|<!--/g, (m) => (m === "</" ? "\\u003c/" : "\\u003c!--")) + tail;
     } else if (json !== null) {
-        const data = JSON.parse(json) as { sheets: SheetIndex };
+        const data = JSON.parse(json) as { sheets: SheetIndex; focus?: boolean };
+        if (kept || (session && session.activating > 0)) delete data.focus;
         const texts = new Map(data.sheets.map((x) => [x.name, JSON.stringify(x)]));
         sheets = SheetTexts.of(texts);
         if (ready) startFilling(data.sheets);
@@ -1968,13 +1982,17 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         const s = session;
         if (!s) return fail(t("実行モードではありません。", "Not in run mode."));
         const { type: _type, id, ...req } = m;
-        const r = await busyLater(request(s, req));
+        const asked = req.op === "activate" && typeof req.sheet === "string" ? req.sheet : undefined;
+        if (asked !== undefined) s.activating++;
+        const r = await busyLater(request(s, req)).finally(() => {
+            if (asked !== undefined) s.activating--;
+        });
         if (session !== s) return;
         if (r.exited) {
             endSession(t("マクロのプログラムが終了しました。マクロを止めて編集を続けます。", "The program of the macros ended. Editing goes on with the macros stopped."));
             return;
         }
-        if (!changed(s, r.reply, r.snapshot, frame)) frame.postMessage({ type: "runDone", id, cancel: r.reply.cancel === true }, "*");
+        if (!changed(s, r.reply, r.snapshot, frame, false, false, asked)) frame.postMessage({ type: "runDone", id, cancel: r.reply.cancel === true }, "*");
         return;
     }
     if (m.type === "event") {

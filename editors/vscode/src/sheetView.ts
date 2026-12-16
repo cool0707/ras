@@ -441,9 +441,22 @@ function receive(message: unknown): void {
 	if (type !== "edit" && type !== "undo" && type !== "redo" && type !== "event" && type !== "sheet" && type !== "mode" && type !== "run") {
 		return;
 	}
+	// (A sheet the page made active, counted as it comes: the page made again for what is
+	// answered before it keeps the sheet it shows, chosen since.)
+	let counted = type === "run" && (message as RunMessage).op === "activate" ? shown?.run : undefined;
+	if (counted !== undefined) {
+		counted.activating++;
+	}
+	const answered = () => {
+		if (counted !== undefined) {
+			counted.activating--;
+			counted = undefined;
+		}
+	};
 	queue = queue.then(async () => {
 		const what = shown;
 		if (panel === undefined || what === undefined) {
+			answered();
 			return;
 		}
 		try {
@@ -457,7 +470,7 @@ function receive(message: unknown): void {
 				type === "mode"
 					? await switchMode(what, (message as { run?: unknown }).run === true)
 					: type === "run"
-						? await runEvent(what, message as RunMessage)
+						? await runEvent(what, message as RunMessage, answered)
 						: type === "event"
 							? await openObjectEvent(what, message as ObjectEvent)
 							: type === "sheet"
@@ -481,6 +494,8 @@ function receive(message: unknown): void {
 			if (panel !== undefined && shown === what) {
 				void panel.webview.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });
 			}
+		} finally {
+			answered();
 		}
 	});
 }
@@ -527,6 +542,8 @@ class RunSession {
 	rev = -1;
 	controlsRev = -1;
 	sheet: string | undefined;
+	/** The sheets the page made active (`activate`) not answered yet. */
+	activating = 0;
 	/** Called when the program ends by itself (not by `stop`). */
 	onExit: ((code: number | null) => void) | undefined;
 	/** Called when the program says what changed without being asked (`Application.OnTime`). */
@@ -696,14 +713,15 @@ function reportRun(reply: RunReply): void {
 }
 
 /** The page of the run mode: the project's workbook as the program left it, with its drawings. */
-async function runPage(what: Shown, session: RunSession): Promise<string> {
+/** `kept`: the page shows the sheet it showed last, not the one the program made active. */
+async function runPage(what: Shown, session: RunSession, kept = false): Promise<string> {
 	const file = session.snapshot();
 	if (file === undefined) {
 		throw new Error(t("実行中のブックを読み取れませんでした。", "Could not read the workbook of the running program."));
 	}
 	// The controls as the program has them (their values, captions, items).
 	const controls = path.join(session.dir, "controls.json");
-	return page(what.root, file, undefined, path.basename(what.file), what.file, session.sheet, true, true, fs.existsSync(controls) ? controls : undefined);
+	return page(what.root, file, undefined, path.basename(what.file), what.file, kept ? undefined : session.sheet, true, true, fs.existsSync(controls) ? controls : undefined);
 }
 
 /** The page's switch: run mode on (the program started) or off (the workbook file again). */
@@ -788,29 +806,44 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 	return editPage(what.root, what.file);
 }
 
-/** The page drawn again when the reply says the workbook, its controls or the sheet shown changed; else undefined. */
-async function changedPage(what: Shown, session: RunSession, reply: RunReply): Promise<string | undefined> {
+/**
+ * The page drawn again when the reply says the workbook, its controls or the sheet shown changed;
+ * else undefined. `asked`: the sheet the page made active itself, shown there already (or another
+ * one chosen since, while sheets it made active are not answered yet): not drawn again for it,
+ * nor made to show it when drawn again for what changed.
+ */
+async function changedPage(what: Shown, session: RunSession, reply: RunReply, asked?: string): Promise<string | undefined> {
 	const sheet = reply.where?.sheet ?? undefined;
+	const own = asked !== undefined && sheet === asked;
 	const controlsRev = reply.controlsRev ?? session.controlsRev;
-	if (reply.rev !== undefined && (reply.rev !== session.rev || controlsRev !== session.controlsRev || (sheet !== undefined && sheet !== session.sheet))) {
+	if (reply.rev !== undefined && (reply.rev !== session.rev || controlsRev !== session.controlsRev || (!own && sheet !== undefined && sheet !== session.sheet))) {
 		session.rev = reply.rev;
 		session.controlsRev = controlsRev;
 		session.sheet = sheet;
-		return runPage(what, session);
+		return runPage(what, session, own || session.activating > 0);
+	}
+	if (own) {
+		session.sheet = sheet;
 	}
 	return undefined;
 }
 
 /** What was done on the page in run mode: its events raised, the page drawn again when the workbook changed. */
-async function runEvent(what: Shown, m: RunMessage): Promise<string | undefined> {
+async function runEvent(what: Shown, m: RunMessage, answered: () => void): Promise<string | undefined> {
 	const session = what.run;
 	if (session === undefined) {
 		throw new Error(t("実行モードではありません。", "Not in run mode."));
 	}
 	const { type: _type, id, ...request } = m;
-	const reply = await session.request(request);
+	let reply: RunReply;
+	try {
+		reply = await session.request(request);
+	} finally {
+		answered();
+	}
 	reportRun(reply);
-	const html = await changedPage(what, session, reply);
+	const asked = request.op === "activate" && typeof request.sheet === "string" ? request.sheet : undefined;
+	const html = await changedPage(what, session, reply, asked);
 	if (html !== undefined) {
 		return html;
 	}
