@@ -2193,6 +2193,30 @@ pub fn more_live(bytes: &[u8], name: &str, excel: Option<bool>) -> Result<Option
     Ok(Some(patch_text(out, Some("patch"))))
 }
 
+/// Learns what at most `most` formulas with INDIRECT, OFFSET and the like of the workbook of
+/// the file `bytes` read, when it is kept open (the one drawn, the one edited): the number still
+/// to learn (0 when none is kept). The page calls it while it is idle after drawing a workbook,
+/// so that its first edit does not calculate them all ([`book::Book::learn_pending`]).
+#[wasm_bindgen(js_name = learnLive)]
+pub fn learn_live(bytes: &[u8], most: u32) -> u32 {
+    let most = most as usize;
+    let live = LIVE.with(|l| {
+        l.borrow_mut()
+            .as_mut()
+            .filter(|l| l.base() == bytes)
+            .map(|l| l.book().learn_pending(most))
+    });
+    let left = live.or_else(|| {
+        READ.with(|r| {
+            r.borrow_mut()
+                .as_mut()
+                .filter(|(b, _)| b.as_slice() == bytes)
+                .map(|(_, k)| k.book.learn_pending(most))
+        })
+    });
+    u32::try_from(left.unwrap_or(0)).unwrap_or(u32::MAX)
+}
+
 /// Forgets the steps to undo `undos` (the page no longer keeps them).
 #[wasm_bindgen(js_name = forgetLive)]
 pub fn forget_live(undos: Vec<u32>) {

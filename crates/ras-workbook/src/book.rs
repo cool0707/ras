@@ -792,6 +792,20 @@ impl Book {
         self.calc.recalc_all(&mut grid::grid!(self));
     }
 
+    /// The formulas whose references are worked out as they are calculated (INDIRECT, OFFSET)
+    /// and not known yet, those of a workbook read with the values its file has
+    /// ([`Book::open_saved`]): at most `most` of them evaluated to learn what they read, their
+    /// values left as the file has them; the number still to learn. Until they are learnt, every
+    /// calculation evaluates them all (the first edit of a large workbook took that long):
+    /// RAS on web learns them while the page is idle after it opens a workbook. None while
+    /// something waits to be calculated (the calculation learns them).
+    pub fn learn_pending(&mut self, most: usize) -> usize {
+        if self.rebuild || !self.pending.is_empty() {
+            return 0;
+        }
+        self.calc.learn_pending(&grid::view!(self), most)
+    }
+
     /// The circular references of the workbook, as Excel tells of them (the status bar,
     /// `Worksheet.CircularReference`): a cell on each loop of formulas that read one another,
     /// in the order of the sheets and then of the cells (by rows). What the last calculation

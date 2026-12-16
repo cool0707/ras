@@ -303,6 +303,19 @@
         runBlur();
         postRun({ op: "select", sheet, range, active });
     }
+    // A sheet chosen here and not told to the program yet (`runSelectSoon` waits): it comes
+    // before the one the program made active, told after it.
+    function runUntold() {
+        return runMode && !!view && saved.runSheet !== view.sheet.name;
+    }
+    // The sheet the program made active, shown (the page drawn again): the program has it and its
+    // selection already, not told them again (an `Activate` that raises nothing, and the
+    // `SelectionChange` of the next cell selected taken for it).
+    function runFollow() {
+        if (!runMode || !view || !sel) return;
+        clearTimeout(runTimer);
+        remember({ runSheet: view.sheet.name, runSel: `${allAreas().map(rangeText).join(",")}|${address(sel.ar, sel.ac)}`, runFocus: null });
+    }
     // The ActiveX control that had the focus loses it.
     function runBlur(next) {
         const had = saved.runFocus;

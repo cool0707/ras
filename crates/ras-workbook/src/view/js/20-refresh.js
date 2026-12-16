@@ -26,8 +26,10 @@
         makeTabs();
         const was = view && view.sheet;
         const tabbed = data.sheets.filter(hasTab);
+        // (Not the sheet the program made active over one chosen here since, still to be told.)
+        const focus = data.focus && !runUntold() ? tabbed.find((s) => s.name === data.active) : null;
         const target =
-            (data.focus && tabbed.find((s) => s.name === data.active)) ||
+            focus ||
             (was && tabbed.find((s) => s.name === was.name)) ||
             tabbed.find((s) => s.name === data.active) ||
             tabbed.find((s) => s.visible === "visible") ||
@@ -50,6 +52,7 @@
         draw(target);
         if (at) scrollTo(at[0], at[1]);
         afterDrawn(target);
+        if (target === focus && (!was || was.name !== target.name)) runFollow();
         return true;
     }
     // The sheets read after the page was drawn (RAS on web draws the workbook with the sheet

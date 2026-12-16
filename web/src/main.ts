@@ -1292,7 +1292,8 @@ function showTestResult(r: RunResult, list: HTMLElement, head: HTMLElement): { p
 
 // ---------------------------------------------------------------------------- the workbook
 
-function renderBook() {
+/** `kept`: the page drawn again shows the sheet it showed, not the one the program made active. */
+function renderBook(kept = false) {
     // (Another workbook than the one the run mode started with: the run mode ends.)
     if (bookRun && bookRun.workbook !== workbook) endBookRun(t("ブックが変わったため、実行モードを終了しました。", "Left run mode because the workbook changed."), false);
     const after = lastRun && !showBefore ? lastRun : null;
@@ -1306,7 +1307,8 @@ function renderBook() {
     let html: string;
     try {
         if (bookRun && !after) {
-            showBookPage(viewRunPage(bookRun.bytes, workbook.name, workbook.bytes, bookRun.sheet ?? undefined, bookRun.controls ?? undefined));
+            const focus = kept || bookRun.activating > 0 ? undefined : (bookRun.sheet ?? undefined);
+            showBookPage(viewRunPage(bookRun.bytes, workbook.name, workbook.bytes, focus, bookRun.controls ?? undefined));
             return;
         }
         // The workbook before the run is edited on the page: it posts its edits here (bookMessage).
@@ -1454,6 +1456,11 @@ interface BookRun {
     report: string[];
     /** Where its output is shown (the 実行結果 tab). */
     console: HTMLElement;
+    /**
+     * The sheets the page made active (`activate`) not answered yet: the page drawn again
+     * meanwhile shows the sheet it showed, chosen after what the program made active then.
+     */
+    activating: number;
 }
 
 let bookRun: BookRun | null = null;
@@ -1480,7 +1487,7 @@ async function switchBookMode(on: boolean, frame: Window) {
     const forms = shared ? new SharedArrayBuffer(8 + 65536) : null;
     if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
     const worker = new Worker(versioned("worker.js"), { type: "module" });
-    const session: BookRun = { id: ++bookRunIds, worker, workbook, bytes: workbook.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], console: console_ };
+    const session: BookRun = { id: ++bookRunIds, worker, workbook, bytes: workbook.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], console: console_, activating: 0 };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         session.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
@@ -1565,11 +1572,16 @@ async function bookRunEvent(m: { id: number; [key: string]: unknown }, frame: Wi
     const session = bookRun;
     if (!session) throw new Error(t("実行モードではありません。", "Not in run mode."));
     const { type: _type, id, ...request } = m;
+    // (A sheet the page made active is already shown there, or another one chosen since: the
+    // page is not drawn again for it, nor made to show it when drawn again for what changed.)
+    const asked = request.op === "activate" && typeof request.sheet === "string" ? request.sheet : undefined;
+    if (asked !== undefined) session.activating++;
     const n = session.next++;
     const r = await new Promise<Extract<FromWorker, { type: "reply" }>>((resolve) => {
         session.waiting.set(n, resolve);
         session.worker.postMessage({ type: "request", id: n, request } satisfies ToWorker);
     });
+    if (asked !== undefined) session.activating--;
     if (bookRun !== session) return;
     const errors = runReport(r.reply);
     if (r.exited) {
@@ -1577,16 +1589,18 @@ async function bookRunEvent(m: { id: number; [key: string]: unknown }, frame: Wi
         return;
     }
     const sheet = r.reply.where?.sheet ?? session.sheet;
-    if (r.snapshot || sheet !== session.sheet) {
+    const own = asked !== undefined && sheet === asked;
+    if (r.snapshot || (!own && sheet !== session.sheet)) {
         if (r.snapshot) {
             session.bytes = r.snapshot.bytes;
             session.controls = r.snapshot.controls;
         }
         session.sheet = sheet;
         session.report.push(...errors);
-        renderBook();
+        renderBook(own);
         return;
     }
+    session.sheet = sheet;
     frame.postMessage({ type: "runDone", id, cancel: r.reply.cancel === true }, "*");
     if (errors.length) frame.postMessage({ type: "error", message: errors.join("\n") }, "*");
 }
