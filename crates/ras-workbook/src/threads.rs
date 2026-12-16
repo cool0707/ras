@@ -26,8 +26,47 @@ pub struct Entry {
     pub text: String,
     /// The thread is resolved (on its first comment).
     pub done: bool,
-    /// What the file has in it besides its text (mentions), as written.
-    pub rest: String,
+    /// The people mentioned in the text (`@name`).
+    pub mentions: Vec<Mention>,
+}
+
+/// A person mentioned in the text of a comment (`@name`, picked from the people as it was
+/// typed): where in the text, in UTF-16 code units (as the file and JavaScript count), from
+/// the `@` to the end of the name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mention {
+    /// `Person::id`.
+    pub person: String,
+    /// `{GUID}` of the mention.
+    pub id: String,
+    pub start: u32,
+    pub length: u32,
+}
+
+/// What is written in a comment or a reply: its text, and the names of the people it mentions
+/// (each `@name` of the text with one of these names is a mention of that person).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub mentions: Vec<String>,
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Said {
+        Said {
+            text: text.to_string(),
+            mentions: Vec::new(),
+        }
+    }
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Said {
+        Said {
+            text,
+            mentions: Vec::new(),
+        }
+    }
 }
 
 /// An author of comments.
@@ -51,13 +90,13 @@ pub struct Threads {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// A new comment on a cell that has none.
-    Add(String),
+    Add(Said),
     /// The comment of the cell says this: a new one, or the text of the one it has.
-    Write(String),
+    Write(Said),
     /// A reply to the comment of the cell.
-    Reply(String),
+    Reply(Said),
     /// The text of the comment, or of its `reply` (from 1), written again.
-    Edit { reply: Option<usize>, text: String },
+    Edit { reply: Option<usize>, text: Said },
     /// The thread resolved (解決), or opened again.
     Resolve(bool),
     /// The thread taken away with its replies, or one `reply` (from 1).
@@ -130,6 +169,51 @@ impl Threads {
             .map_or("", |p| p.name.as_str())
     }
 
+    /// The mentions of `said`: each `@name` of its text whose name is one of its names (the
+    /// longer names first, so that `@田中 太郎` is not `@田中`), the people mentioned added to
+    /// the authors when new.
+    fn mentions_of(&mut self, said: &Said) -> Vec<Mention> {
+        let mut names: Vec<&str> = said
+            .mentions
+            .iter()
+            .map(|n| n.trim())
+            .filter(|n| !n.is_empty())
+            .collect();
+        names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
+        names.dedup();
+        let text = &said.text;
+        let mut found: Vec<(usize, usize, &str)> = Vec::new();
+        for name in names {
+            let at_name = format!("@{name}");
+            for (i, _) in text.match_indices(&at_name) {
+                let end = i + at_name.len();
+                if found.iter().any(|&(s, e, _)| i < e && s < end) {
+                    continue;
+                }
+                found.push((i, end, name));
+            }
+        }
+        found.sort_by_key(|&(s, ..)| s);
+        let utf16 = |byte: usize| text[..byte].encode_utf16().count() as u32;
+        found
+            .into_iter()
+            .map(|(s, e, name)| Mention {
+                person: self.person(name),
+                id: guid(),
+                start: utf16(s),
+                length: utf16(e) - utf16(s),
+            })
+            .collect()
+    }
+
+    /// The people a comment can mention (`@`): those of the workbook, by name.
+    pub fn people(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.persons.iter().map(|p| p.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     /// The id of the author named `name` (added to the authors when new).
     fn person(&mut self, name: &str) -> String {
         if let Some(p) = self.persons.iter().find(|p| p.name == name) {
@@ -185,7 +269,7 @@ impl Threads {
             _ => change,
         };
         match change {
-            Change::Add(text) | Change::Write(text) => {
+            Change::Add(said) | Change::Write(said) => {
                 if top.is_some() {
                     return Err(ras_i18n::trf!(
                         "{a1} には既にスレッド形式のコメントがあります（返信は `reply`）",
@@ -193,41 +277,56 @@ impl Threads {
                     ));
                 }
                 let person = self.person(author);
+                let mentions = self.mentions_of(said);
                 self.entries.push(Entry {
                     at,
                     id: guid(),
                     person,
                     date: date.to_string(),
-                    text: text.clone(),
+                    text: said.text.clone(),
+                    mentions,
                     ..Default::default()
                 });
             }
-            Change::Reply(text) => {
+            Change::Reply(said) => {
                 let parent = top.ok_or_else(none)?;
                 let person = self.person(author);
+                let mentions = self.mentions_of(said);
                 self.entries.push(Entry {
                     at,
                     id: guid(),
                     parent,
                     person,
                     date: date.to_string(),
-                    text: text.clone(),
+                    text: said.text.clone(),
+                    mentions,
                     ..Default::default()
                 });
             }
-            Change::Edit { reply, text } => {
+            Change::Edit { reply, text: said } => {
                 let top = top.ok_or_else(none)?;
                 let id = match reply {
                     Some(n) => reply_id(self, &top, *n)?,
                     None => top,
                 };
-                if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
-                    if e.text != *text {
-                        e.text = text.clone();
-                        // (The mentions were of the text it had.)
-                        e.rest.clear();
+                let Some(i) = self.entries.iter().position(|e| e.id == id) else {
+                    return Ok(());
+                };
+                // (The mentions are of the text written: those it had stay, with their ids,
+                // where they are still in it.)
+                let mut mentions = self.mentions_of(said);
+                let e = &mut self.entries[i];
+                for m in &mut mentions {
+                    if let Some(old) = e
+                        .mentions
+                        .iter()
+                        .find(|o| o.person == m.person && o.length == m.length)
+                    {
+                        m.id = old.id.clone();
                     }
                 }
+                e.text = said.text.clone();
+                e.mentions = mentions;
             }
             Change::Resolve(done) => {
                 let top = top.ok_or_else(none)?;
@@ -264,8 +363,19 @@ impl Threads {
         Some((format!("tc={}", top.id), text))
     }
 
-    /// The threads, by rows: `[{ cell, r, c, id, author, date, text, resolved, replies: [{ id,
-    /// author, date, text }] }]`.
+    /// The mentions of a comment: `[{ name, start, length }]` (in UTF-16 code units).
+    fn mentions_json(&self, e: &Entry) -> Json {
+        e.mentions
+            .iter()
+            .map(
+                |m| json!({ "name": self.author(&m.person), "start": m.start, "length": m.length }),
+            )
+            .collect()
+    }
+
+    /// The threads, by rows: `[{ cell, r, c, id, author, date, text, mentions, resolved,
+    /// replies: [{ id, author, date, text, mentions }] }]` (`mentions`: `[{ name, start, length
+    /// }]`, where in the text in UTF-16 code units).
     pub fn json(&self) -> Json {
         let mut tops: Vec<&Entry> = self
             .entries
@@ -283,12 +393,14 @@ impl Threads {
                     "author": self.author(&t.person),
                     "date": t.date,
                     "text": t.text,
+                    "mentions": self.mentions_json(t),
                     "resolved": t.done,
                     "replies": self.replies(&t.id).iter().map(|r| json!({
                         "id": r.id,
                         "author": self.author(&r.person),
                         "date": r.date,
                         "text": r.text,
+                        "mentions": self.mentions_json(r),
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -304,9 +416,16 @@ impl Change {
 
     /// As an edit writes it: `{ text }` (a new comment, or the text of the one the cell has;
     /// with `replyIndex`, of that reply), `{ reply }` (a reply added), `{ resolved }`, `{ off:
-    /// true }` (the thread taken away; with `replyIndex`, that reply).
+    /// true }` (the thread taken away; with `replyIndex`, that reply). With `text` and `reply`,
+    /// `mentions: ["name", …]` are the people the text mentions (`@name`).
     pub fn of_json(o: &Json) -> Result<Change, String> {
-        let text = |k: &str| o.get(k).and_then(Json::as_str).map(str::to_string);
+        let mentions = Said::names_of(o)?;
+        let text = |k: &str| {
+            o.get(k).and_then(Json::as_str).map(|t| Said {
+                text: t.to_string(),
+                mentions: mentions.clone(),
+            })
+        };
         let index = match o.get("replyIndex") {
             None | Some(Json::Null) => None,
             Some(v) => Some(v.as_u64().filter(|n| *n >= 1).ok_or(ras_i18n::tr!(
@@ -337,6 +456,32 @@ impl Change {
             "Give one of `text` (the comment), `reply` (a reply), `resolved` and `off` (delete)"
         )
         .into())
+    }
+}
+
+impl Said {
+    /// The `mentions` of an edit: `["name", …]` (or one name).
+    pub fn names_of(o: &Json) -> Result<Vec<String>, String> {
+        match o.get("mentions") {
+            None | Some(Json::Null) => Ok(Vec::new()),
+            Some(Json::String(s)) => Ok(vec![s.clone()]),
+            Some(Json::Array(a)) => a
+                .iter()
+                .map(|v| v.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| {
+                    ras_i18n::tr!(
+                        "`mentions` はメンションする人の名前の配列です",
+                        "`mentions` is an array of the names of the people mentioned"
+                    )
+                    .into()
+                }),
+            Some(_) => Err(ras_i18n::tr!(
+                "`mentions` はメンションする人の名前の配列です",
+                "`mentions` is an array of the names of the people mentioned"
+            )
+            .into()),
+        }
     }
 }
 
@@ -445,5 +590,63 @@ mod tests {
         let n = now();
         assert_eq!(n.len(), 22, "{n}");
         assert_eq!(&n[10..11], "T");
+    }
+
+    #[test]
+    fn the_people_picked_are_mentioned_where_their_names_are() {
+        let mut t = Threads::default();
+        let b2 = CellRef::new(1, 1);
+        let said = Said {
+            text: "@田中 太郎 さん、@佐藤 と @田中 太郎 で確認を".into(),
+            mentions: vec![
+                "田中".into(),
+                "田中 太郎".into(),
+                "佐藤".into(),
+                "鈴木".into(),
+            ],
+        };
+        t.apply(b2, &Change::Add(said), "me", "").unwrap();
+        let j = t.json();
+        let m = j[0]["mentions"].as_array().unwrap();
+        // (The longer name, not the shorter one in it; 鈴木 is not in the text.)
+        assert_eq!(
+            m.iter()
+                .map(|m| (
+                    m["name"].as_str().unwrap(),
+                    m["start"].as_u64().unwrap(),
+                    m["length"].as_u64().unwrap()
+                ))
+                .collect::<Vec<_>>(),
+            [("田中 太郎", 0, 6), ("佐藤", 10, 3), ("田中 太郎", 16, 6)]
+        );
+        assert_eq!(t.people(), ["me", "佐藤", "田中 太郎"]);
+        // Written again: the mentions still in it keep their ids.
+        let id = t.entries[0].mentions[1].id.clone();
+        t.apply(
+            b2,
+            &Change::Edit {
+                reply: None,
+                text: Said {
+                    text: "@佐藤 だけ".into(),
+                    mentions: vec!["佐藤".into()],
+                },
+            },
+            "me",
+            "",
+        )
+        .unwrap();
+        assert_eq!(t.entries[0].mentions.len(), 1);
+        assert_eq!(t.entries[0].mentions[0].id, id);
+        assert_eq!(t.entries[0].mentions[0].start, 0);
+        // From an edit.
+        let c = Change::of_json(&json!({ "reply": "@Sato ok", "mentions": ["Sato"] })).unwrap();
+        assert_eq!(
+            c,
+            Change::Reply(Said {
+                text: "@Sato ok".into(),
+                mentions: vec!["Sato".into()]
+            })
+        );
+        assert!(Change::of_json(&json!({ "text": "x", "mentions": 3 })).is_err());
     }
 }

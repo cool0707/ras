@@ -352,7 +352,7 @@
         const head = box.appendChild(el("div", "thead"));
         head.appendChild(el("b", null, e.author || T("(作成者なし)", "(no author)")));
         head.appendChild(el("span", "tdate", threadDate(e.date)));
-        box.appendChild(el("div", "ttext", e.text));
+        mentionText(box.appendChild(el("div", "ttext")), e.text, e.mentions);
         return box;
     }
     $("grid").addEventListener("mouseover", (e) => {

@@ -1449,7 +1449,10 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 o.get("add").and_then(Json::as_bool),
                 o.get("text").and_then(Json::as_str),
             ) {
-                (Some(true), Some(text)) => crate::threads::Change::Add(text.to_string()),
+                (Some(true), Some(text)) => crate::threads::Change::Add(crate::threads::Said {
+                    text: text.to_string(),
+                    mentions: crate::threads::Said::names_of(o)?,
+                }),
                 _ => crate::threads::Change::of_json(o)?,
             };
             let text = |i: usize| match a.at(i) {

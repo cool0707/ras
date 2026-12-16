@@ -569,7 +569,7 @@ fn data_parted(
     let protection = crate::patch::book_protection(book.workbook());
     let circular = circular_of(book);
     let shape_colors = new_shape_colors(&book.workbook().theme_colors());
-    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images, "newShape": shape_colors });
+    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images, "newShape": shape_colors, "people": book.people() });
     // (Put in as they are: written into the object above, every cell would be copied.)
     data["sheets"] = Json::Array(sheets);
     Ok(data)

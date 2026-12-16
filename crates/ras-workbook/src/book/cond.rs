@@ -1516,6 +1516,14 @@ fn describe(
                 j["reverse"] = json!(is.reverse());
                 j["iconOnly"] = json!(!is.show_value());
                 j["thresholds"] = thresholds_json(is.cfvo_collection());
+                if is.custom() && !is.cf_icon_collection().is_empty() {
+                    j["customIcons"] = json!(
+                        is.cf_icon_collection()
+                            .iter()
+                            .map(|i| json!([i.icon_set(), i.icon_id()]))
+                            .collect::<Vec<_>>()
+                    );
+                }
             }
         }
         _ => {}
@@ -1529,11 +1537,13 @@ fn describe(
             || ICON_SETS
                 .iter()
                 .any(|(s, _)| j["icons"].as_str() == Some(s)));
-    // Of Excel 2010's alone: an icon set of Excel 2010 (not one of icons chosen one by one).
+    // Of Excel 2010's alone: an icon set of Excel 2010, or of icons chosen one by one.
     let x14_icons = kind == "iconSet"
-        && j["icons"].as_str().is_some_and(|s| X14_ICONS.contains(&s))
-        && r.icon_set()
-            .is_some_and(|is| !is.custom() && is.cf_icon_collection().is_empty());
+        && r.icon_set().is_some_and(|is| {
+            (is.custom() && !is.cf_icon_collection().is_empty())
+                || (j["icons"].as_str().is_some_and(|s| X14_ICONS.contains(&s))
+                    && is.cf_icon_collection().is_empty())
+        });
     j["editable"] = json!(known && (!ext || x14_icons));
     j
 }

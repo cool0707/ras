@@ -200,6 +200,10 @@ pub fn patch(
         let heads = super::heads_of(book, &heads);
         put_heads(&mut patch, cache, &heads);
     }
+    // (The people of a comment: a comment written adds its author.)
+    if !heads.is_empty() {
+        patch["book"]["people"] = book.people();
+    }
     if changes.names || !changes.moves.is_empty() {
         patch["book"]["names"] = super::names_of(book);
     }

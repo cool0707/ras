@@ -500,12 +500,136 @@
                 set(c);
             });
 
+        // 塗りつぶし (グラデーション): 種類 (線形, 放射, 四角, パス), 角度 (線形), and its
+        // 分岐点 (the color and the position of each; 追加, 削除); the whole gradient is given on
+        // each change.
+        const gradientRows = (sec, g) => {
+            const stops = g.stops.map((s) => [...s]);
+            const kind = g.path || "linear";
+            const put = (change) => edit({ gradient: { stops, ...(kind === "linear" ? { angle: g.angle || 0 } : { path: kind }), ...change } });
+            kit.selectRow(sec, T("種類", "Type"), [["linear", T("線形", "Linear")], ["circle", T("放射", "Radial")], ["rect", T("四角", "Rectangular")], ["shape", T("パス", "Path")]], kind, "gradientType", (v) => edit({ gradient: { stops, ...(v === "linear" ? { angle: 90 } : { path: v }) } }));
+            if (kind === "linear") {
+                const a = sizeBox(line(sec, T("角度", "Angle")), T("グラデーションの角度", "Gradient angle"), (deg) => put({ angle: ((Math.round(deg) % 360) + 360) % 360 }), { name: "°", step: 1, min: -360, max: 720 });
+                a.input.dataset.field = "gradientAngle";
+                a.setCm(Math.round(g.angle || 0));
+            }
+            // The bar of the stops, as Excel's: the gradient left to right, a tab under each stop
+            // to pick it.
+            let chosen = Math.min(saved.gradientStop || 0, stops.length - 1);
+            const bar = sec.appendChild(el("div", "pgradbar"));
+            bar.title = T("グラデーションの分岐点", "Gradient stops");
+            bar.style.background = `linear-gradient(to right,${stops.map(([p, c]) => `${c} ${p}%`).join(",")})`;
+            stops.forEach(([p], i) => {
+                const tab = bar.appendChild(el("button", "pgradstop" + (i === chosen ? " on" : "")));
+                tab.type = "button";
+                tab.style.left = `${p}%`;
+                tab.style.background = stops[i][1];
+                tab.title = T(`分岐点 ${i + 1} / ${stops.length}`, `Stop ${i + 1} of ${stops.length}`);
+                tab.dataset.field = `gradientStop-${i}`;
+                tab.addEventListener("click", () => {
+                    remember({ gradientStop: i });
+                    renderPane(`gradientStop-${i}`);
+                });
+            });
+            const btns = sec.appendChild(el("div", "pbtns"));
+            const add = btns.appendChild(el("button", null, T("分岐点を追加", "Add gradient stop")));
+            add.type = "button";
+            add.dataset.field = "gradientAdd";
+            add.disabled = stops.length >= 10;
+            add.addEventListener("click", () => {
+                // Halfway to the next stop (or the one before, at the end), in its color.
+                const [p, c] = stops[chosen];
+                const next = stops[chosen + 1] || stops[chosen - 1];
+                stops.splice(chosen + 1, 0, [Math.round((p + next[0]) / 2), c]);
+                stops.sort((a, b) => a[0] - b[0]);
+                remember({ gradientStop: chosen + 1 });
+                put({});
+            });
+            const del = btns.appendChild(el("button", null, T("分岐点を削除", "Remove gradient stop")));
+            del.type = "button";
+            del.dataset.field = "gradientRemove";
+            del.disabled = stops.length <= 2;
+            del.addEventListener("click", () => {
+                stops.splice(chosen, 1);
+                remember({ gradientStop: Math.max(0, chosen - 1) });
+                put({});
+            });
+            kit.colorRow(sec, T("色", "Color"), stops[chosen][1], null, (c) => {
+                if (!c) return;
+                stops[chosen][1] = c;
+                put({});
+            }, "gradientColor");
+            const pos = sizeBox(line(sec, T("位置", "Position")), T("分岐点の位置", "Stop position"), (v) => {
+                stops[chosen][0] = v;
+                const moved = stops[chosen];
+                stops.sort((a, b) => a[0] - b[0]);
+                remember({ gradientStop: stops.indexOf(moved) });
+                put({});
+            }, { name: "%", step: 1, max: 100 });
+            pos.input.dataset.field = "gradientPosition";
+            pos.setCm(stops[chosen][0]);
+        };
+        // 文字 > フォント: フォント名, スタイル, サイズ, 下線, 色 (`fn` as `paint.font` and a
+        // control's font have it); `color` and `setColor` its color (`none` its label for none).
+        const fontSection = (fn, color, none, setColor) => {
+            const font = (v) => edit({ font: v });
+            const sec = section("text", T("フォント", "Font"));
+            const row = line(sec, T("フォント名", "Font"));
+            const combo = row.appendChild(el("span", "pcombo"));
+            const input = combo.appendChild(el("input"));
+            input.type = "text";
+            input.value = fn.name || "";
+            input.placeholder = fn.name ? "" : T("（テーマのフォント）", "(Theme font)");
+            input.dataset.field = "fontName";
+            input.spellcheck = false;
+            input.autocomplete = "off";
+            const take = (v) => {
+                v = v.trim();
+                if (v && v !== fn.name) font({ name: v });
+            };
+            input.addEventListener("change", () => take(input.value));
+            input.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    input.blur();
+                    focusGrid();
+                } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    input.value = fn.name || "";
+                    focusGrid();
+                }
+            });
+            const drop = combo.appendChild(el("button", "pdrop"));
+            drop.appendChild(el("span", "chev"));
+            drop.type = "button";
+            drop.title = T("フォントの一覧", "List of fonts");
+            drop.addEventListener("click", () => openFontList(combo, take, fn.name || ""));
+            const style = fn.bold && fn.italic ? "boldItalic" : fn.bold ? "bold" : fn.italic ? "italic" : "normal";
+            kit.selectRow(sec, T("スタイル", "Style"), [["normal", T("標準", "Regular")], ["italic", T("斜体", "Italic")], ["bold", T("太字", "Bold")], ["boldItalic", T("太字 斜体", "Bold Italic")]], style, "fontStyle", (v) => font({ bold: v.startsWith("bold"), italic: /italic/i.test(v) }));
+            const size = sizeBox(line(sec, T("サイズ", "Size")), T("フォント サイズ", "Font size"), (n) => n > 0 && n !== fn.size && font({ size: n }), { name: "pt", step: 1, min: 1, max: 409 });
+            size.input.dataset.field = "fontSize";
+            size.setCm(fn.size);
+            // (Underlined with one line or not.)
+            kit.selectRow(sec, T("下線", "Underline"), UNDERLINES.slice(0, 2), fn.underline ? "single" : "none", "underline", (v) => font({ underline: v === "single" }));
+            kit.colorRow(sec, T("色", "Color"), color, none, setColor, "foreColor");
+        };
+
         // 塗りつぶしと線
         if (canFill(obj)) {
             const sec = section("fill", T("塗りつぶし", "Fill"));
             const fill = paint.fill || null;
-            choices(sec, [["none", T("塗りつぶしなし", "No fill")], ["solid", T("塗りつぶし (単色)", "Solid fill")]], fill ? "solid" : "none", (v) => edit({ fill: v === "none" ? null : fill || lastShape.fill }));
-            if (fill) colorRow(sec, "fill", fill, T("塗りつぶしなし", "No fill"), (c) => edit({ fill: c }));
+            const g = fill && paint.gradient && paint.gradient.stops && paint.gradient.stops.length > 1 ? paint.gradient : null;
+            // A new gradient: from white to the color (as Excel's 淡色バリエーション, top to bottom).
+            const fresh = () => ({ stops: [[0, "#FFFFFF"], [100, fill || lastShape.fill]], angle: 90 });
+            choices(
+                sec,
+                [["none", T("塗りつぶしなし", "No fill")], ["solid", T("塗りつぶし (単色)", "Solid fill")], ["gradient", T("塗りつぶし (グラデーション)", "Gradient fill")]],
+                g ? "gradient" : fill ? "solid" : "none",
+                (v) => edit(v === "gradient" ? { gradient: fresh() } : { fill: v === "none" ? null : fill || lastShape.fill }),
+            );
+            if (fill && !g) colorRow(sec, "fill", fill, T("塗りつぶしなし", "No fill"), (c) => edit({ fill: c }));
+            if (g) gradientRows(sec, g);
         }
         // An ActiveX control's 背景 (BackStyle, BackColor): 透明 or 不透明 in its color.
         if (ax && f.backColor !== undefined && t !== "SpinButton" && t !== "ScrollBar") {
@@ -524,6 +648,21 @@
                 const w = sizeBox(line(sec, T("幅", "Width")), T("線の幅", "Line width"), (pt) => edit({ lineWidth: pt }), { name: "pt", step: 0.25, max: 1584 });
                 w.input.dataset.field = "lineWidth";
                 w.setCm(paint.lineWidth ?? 0.75);
+                if (paint.dash !== undefined) {
+                    const dashes = [
+                        ["solid", T("実線", "Solid")],
+                        ["sysDot", T("丸点線", "Round Dot")],
+                        ["sysDash", T("角点線", "Square Dot")],
+                        ["dash", T("破線", "Dash")],
+                        ["dashDot", T("一点鎖線", "Dash Dot")],
+                        ["lgDash", T("長破線", "Long Dash")],
+                        ["lgDashDot", T("長鎖線", "Long Dash Dot")],
+                        ["lgDashDotDot", T("長二点鎖線", "Long Dash Dot Dot")],
+                    ];
+                    const now = dashes.some(([d]) => d === paint.dash) ? paint.dash : "";
+                    const pick = kit.selectRow(sec, T("実線/点線", "Dash type"), now ? dashes : [...dashes, ["", T("ユーザー設定", "Custom")]], now, "lineDash", (v) => v && edit({ lineDash: v }), "pwide");
+                    if (!now) pick.lastChild.disabled = true;
+                }
             }
         }
 
@@ -621,6 +760,43 @@
                     ["transparency", T("透明度", "Transparency"), pct],
                 ],
             );
+        }
+        // ぼかし (its 標準スタイル and its size) and 3-D 書式 > 面取り: 上 (its kind, 幅, 高さ).
+        if (canLine(obj) && "softEdge" in paint) {
+            const sec = section("effects", T("ぼかし", "Soft Edges"));
+            const now = paint.softEdge;
+            const sizes = [1, 2.5, 5, 10, 25, 50];
+            const pick = kit.selectRow(sec, T("標準スタイル", "Preset styles"), [["none", T("なし", "No Soft Edges")], ...sizes.map((n) => [String(n), T(`${n} pt`, `${n} Point`)]), ...(now !== null && !sizes.includes(now) ? [["", T("ユーザー設定", "Custom")]] : [])], now === null ? "none" : sizes.includes(now) ? String(now) : "", "softEdge-preset", (v) => v && edit({ softEdge: v === "none" ? null : +v }), "pwide");
+            if (pick.value === "") pick.lastChild.disabled = true;
+            const b = sizeBox(line(sec, T("サイズ", "Size")), T("ぼかしのサイズ", "Soft edge size"), (v) => edit({ softEdge: v > 0 ? v : null }), { name: "pt", step: 1, max: 100 });
+            b.input.dataset.field = "softEdge";
+            b.setCm(now ?? 0);
+        }
+        if (canFill(obj) && "bevel" in paint) {
+            const sec = section("effects", T("3-D 書式", "3-D Format"));
+            const now = paint.bevel;
+            const kinds = [
+                ["circle", T("丸", "Circle")],
+                ["relaxedInset", T("額縁", "Relaxed Inset")],
+                ["cross", T("十字", "Cross")],
+                ["coolSlant", T("クールな傾斜", "Cool Slant")],
+                ["angle", T("角度", "Angle")],
+                ["softRound", T("ソフト ラウンド", "Soft Round")],
+                ["convex", T("凸型", "Convex")],
+                ["slope", T("スロープ", "Slope")],
+                ["divot", T("ディボット", "Divot")],
+                ["riblet", T("リブレット", "Riblet")],
+                ["hardEdge", T("ハード エッジ", "Hard Edge")],
+                ["artDeco", T("アール デコ", "Art Deco")],
+            ];
+            kit.selectRow(sec, T("面取り: 上", "Top bevel"), [["none", T("なし", "No Bevel")], ...kinds], now ? now.type : "none", "bevel-type", (v) => edit({ bevel: v === "none" ? null : { type: v, width: now ? now.width : 6, height: now ? now.height : 6 } }), "pwide");
+            if (now) {
+                for (const [key, label] of [["width", T("幅", "Width")], ["height", T("高さ", "Height")]]) {
+                    const b = sizeBox(line(sec, label), T(`面取りの${label}`, `Bevel ${label}`), (v) => edit({ bevel: { ...now, [key]: v } }), { name: "pt", step: 0.5, max: 1584 });
+                    b.input.dataset.field = `bevel-${key}`;
+                    b.setCm(now[key]);
+                }
+            }
         }
 
         // サイズ (cm), 回転 (°)
@@ -808,47 +984,12 @@
         // and its color (ForeColor)
         if (isControl(obj) && f.font) {
             const fn = f.font;
-            const font = (v) => edit({ font: v });
-            const sec = section("text", T("フォント", "Font"));
-            const row = line(sec, T("フォント名", "Font"));
-            const combo = row.appendChild(el("span", "pcombo"));
-            const input = combo.appendChild(el("input"));
-            input.type = "text";
-            input.value = fn.name;
-            input.dataset.field = "fontName";
-            input.spellcheck = false;
-            input.autocomplete = "off";
-            const take = (v) => {
-                v = v.trim();
-                if (v && v !== fn.name) font({ name: v });
-            };
-            input.addEventListener("change", () => take(input.value));
-            input.addEventListener("keydown", (e) => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    input.blur();
-                    focusGrid();
-                } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    input.value = fn.name;
-                    focusGrid();
-                }
-            });
-            const drop = combo.appendChild(el("button", "pdrop"));
-            drop.appendChild(el("span", "chev"));
-            drop.type = "button";
-            drop.title = T("フォントの一覧", "List of fonts");
-            drop.addEventListener("click", () => openFontList(combo, take, fn.name));
-            const style = fn.bold && fn.italic ? "boldItalic" : fn.bold ? "bold" : fn.italic ? "italic" : "normal";
-            kit.selectRow(sec, T("スタイル", "Style"), [["normal", T("標準", "Regular")], ["italic", T("斜体", "Italic")], ["bold", T("太字", "Bold")], ["boldItalic", T("太字 斜体", "Bold Italic")]], style, "fontStyle", (v) => font({ bold: v.startsWith("bold"), italic: /italic/i.test(v) }));
-            const size = sizeBox(line(sec, T("サイズ", "Size")), T("フォント サイズ", "Font size"), (n) => n > 0 && n !== fn.size && font({ size: n }), { name: "pt", step: 1, min: 1, max: 409 });
-            size.input.dataset.field = "fontSize";
-            size.setCm(fn.size);
-            // (A control's underline is one line or none.)
-            kit.selectRow(sec, T("下線", "Underline"), UNDERLINES.slice(0, 2), fn.underline ? "single" : "none", "underline", (v) => font({ underline: v === "single" }));
-            kit.colorRow(sec, T("色", "Color"), f.foreColor || null, ax ? T("既定の色", "Default color") : T("自動", "Automatic"), (c) => edit({ foreColor: c }), "foreColor");
-            kit.checkRow(section("text", T("文字飾り", "Effects")), T("取り消し線", "Strikethrough"), fn.strike, "strike", (on) => font({ strike: on }));
+            fontSection(fn, f.foreColor || null, ax ? T("既定の色", "Default color") : T("自動", "Automatic"), (c) => edit({ foreColor: c }));
+            kit.checkRow(section("text", T("文字飾り", "Effects")), T("取り消し線", "Strikethrough"), fn.strike, "strike", (on) => edit({ font: { strike: on } }));
+        } else if (tb && paint.font) {
+            // A shape's text (all of it, as Excel's when the shape is selected): its color, its
+            // own or the style's (自動).
+            fontSection(paint.font, paint.font.color, T("自動", "Automatic"), (c) => c && edit({ font: { color: c } }));
         }
 
         // 文字 > 文字の配置: a shape's text box (縦位置), a form button's (横位置, 縦位置)

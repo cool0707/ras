@@ -1296,6 +1296,78 @@ fn paint_of(ctx: &Ctx, sp: Element<'_>) -> serde_json::Value {
         }),
         None => serde_json::Value::Null,
     };
+    // 塗りつぶし (グラデーション): its stops, angle (linear) or path (from the center).
+    j["gradient"] = match props.and_then(|p| p.child("gradFill")) {
+        Some(g) if sp.name() != "cxnSp" => {
+            let stops: Vec<serde_json::Value> = g
+                .child("gsLst")
+                .map(|l| {
+                    l.children("gs")
+                        .filter_map(|s| {
+                            let c = color_of(s, &ctx.theme)?.to_ascii_uppercase();
+                            Some(serde_json::json!([r2(num(s, "pos", 0.0) / 1000.0), c]))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            serde_json::json!({
+                "stops": stops,
+                "angle": r2(g.child("lin").map_or(0.0, |l| num(l, "ang", 0.0)) / 60000.0),
+                "path": g.child("path").and_then(|p| p.attr("path")),
+            })
+        }
+        _ => serde_json::Value::Null,
+    };
+    j["dash"] = serde_json::json!(
+        ln.and_then(|l| l.child("prstDash"))
+            .and_then(|d| d.attr("val"))
+            .unwrap_or("solid")
+    );
+    j["softEdge"] = match fx.and_then(|f| f.child("softEdge")) {
+        Some(e) => serde_json::json!(pt(e, "rad")),
+        None => serde_json::Value::Null,
+    };
+    j["bevel"] = match props
+        .and_then(|p| p.child("sp3d"))
+        .and_then(|d| d.child("bevelT"))
+    {
+        Some(b) => serde_json::json!({
+            "type": b.attr("prst").unwrap_or("circle"),
+            "width": r2(num(b, "w", 76200.0) / EMU_PT),
+            "height": r2(num(b, "h", 76200.0) / EMU_PT),
+        }),
+        None => serde_json::Value::Null,
+    };
+    // The font of its text (of its first run, else of its end of paragraph (no text yet), else
+    // of the paragraph's defaults).
+    if let Some(tx) = sp.child("txBody") {
+        let rpr = tx
+            .children("p")
+            .find_map(|p| p.children("r").next().and_then(|r| r.child("rPr")))
+            .or_else(|| tx.children("p").find_map(|p| p.child("endParaRPr")))
+            .or_else(|| {
+                tx.children("p")
+                    .find_map(|p| p.child("pPr").and_then(|x| x.child("defRPr")))
+            });
+        let on = |k: &str| {
+            rpr.and_then(|r| r.attr(k))
+                .is_some_and(|v| v == "1" || v == "true")
+        };
+        j["font"] = serde_json::json!({
+            "name": rpr
+                .and_then(|r| r.child("latin").or_else(|| r.child("ea")))
+                .and_then(|f| f.attr("typeface"))
+                .filter(|f| !f.starts_with('+')),
+            "size": rpr.map_or(11.0, |r| num(r, "sz", 1100.0) / 100.0),
+            "bold": on("b"),
+            "italic": on("i"),
+            "underline": rpr.and_then(|r| r.attr("u")).is_some_and(|u| u != "none"),
+            "color": rpr
+                .and_then(|r| r.child("solidFill"))
+                .and_then(|f| color_of(f, &ctx.theme))
+                .map(|c| c.to_ascii_uppercase()),
+        });
+    }
     j
 }
 
@@ -1496,11 +1568,24 @@ fn shape_html(ctx: &Ctx, sp: Element<'_>, x: &Xfrm, w: f64, h: f64) -> String {
     };
     let mut body = String::new();
     let mut defs = String::new();
+    // A gradient fill of its own (fill_color gives its first stop).
+    let gradient = props
+        .and_then(|p| p.child("gradFill"))
+        .filter(|_| sp.name() != "cxnSp" && fill.0 != "none")
+        .and_then(|g| {
+            let id = ctx.ids.get();
+            ctx.ids.set(id + 1);
+            let gid = format!("ras-g{id}");
+            defs.push_str(&gradient_svg(g, &gid, &ctx.theme)?);
+            Some(format!("url(#{gid})"))
+        });
     // The arrowheads (made once, for the open paths).
     let mut ends: Option<String> = None;
     for p in paths {
         let f = if p.fill == geom::Fill::None || fill.0 == "none" {
             "none".to_string()
+        } else if let Some(g) = &gradient {
+            g.clone()
         } else {
             geom::shade(&fill.0, p.fill)
         };
@@ -1554,6 +1639,18 @@ fn shape_html(ctx: &Ctx, sp: Element<'_>, x: &Xfrm, w: f64, h: f64) -> String {
         } else {
             String::new()
         };
+        // ぼかし and 面取り: a filter on the whole shape.
+        let filter = edge_filter(props).map(|f| {
+            let id = ctx.ids.get();
+            ctx.ids.set(id + 1);
+            let fid = format!("ras-f{id}");
+            let _ = write!(
+                defs,
+                "<filter id=\"{fid}\" x=\"-10%\" y=\"-10%\" width=\"120%\" height=\"120%\" color-interpolation-filters=\"sRGB\">{f}</filter>"
+            );
+            format!(" filter=\"url(#{fid})\"")
+        });
+        let flip = format!("{flip}{}", filter.unwrap_or_default());
         let _ = write!(
             svg,
             "<svg viewBox=\"0 0 {w} {h}\" preserveAspectRatio=\"none\" style=\"position:absolute;inset:0;width:100%;height:100%;overflow:visible\">{}<g{flip}>{body}</g></svg>",
@@ -2018,6 +2115,119 @@ fn gradient_css(g: Element<'_>, theme: &HashMap<String, String>) -> Option<Strin
         .unwrap_or(0.0)
         / 60000.0;
     Some(format!("linear-gradient({}deg,{list})", n(ang + 90.0)))
+}
+
+/// A gradient fill (gradFill) as an SVG gradient with the id `id`: linear at its angle across
+/// the shape's box (as `scaled` has it), else radial from the center of its fillToRect.
+fn gradient_svg(g: Element<'_>, id: &str, theme: &HashMap<String, String>) -> Option<String> {
+    let mut stops: Vec<(f64, String, f64)> = g
+        .child("gsLst")?
+        .children("gs")
+        .filter_map(|s| {
+            Some((
+                s.attr("pos")
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.0)
+                    / 1000.0,
+                color_of(s, theme)?,
+                alpha_of(s),
+            ))
+        })
+        .collect();
+    if stops.is_empty() {
+        return None;
+    }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let list: String = stops
+        .iter()
+        .map(|(p, c, a)| {
+            format!(
+                "<stop offset=\"{}%\" stop-color=\"{c}\"{}/>",
+                n(*p),
+                if *a < 1.0 {
+                    format!(" stop-opacity=\"{}\"", n(*a))
+                } else {
+                    String::new()
+                }
+            )
+        })
+        .collect();
+    if let Some(path) = g.child("path") {
+        let r = path.child("fillToRect");
+        let v = |k: &str| {
+            r.and_then(|r| r.attr(k))
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(50000.0)
+                / 100_000.0
+        };
+        let (cx, cy) = ((v("l") + 1.0 - v("r")) / 2.0, (v("t") + 1.0 - v("b")) / 2.0);
+        // To the farthest corner.
+        let rad = (cx.max(1.0 - cx).powi(2) + cy.max(1.0 - cy).powi(2)).sqrt();
+        return Some(format!(
+            "<radialGradient id=\"{id}\" cx=\"{}\" cy=\"{}\" r=\"{}\">{list}</radialGradient>",
+            n(cx),
+            n(cy),
+            n(rad)
+        ));
+    }
+    let ang = (g
+        .child("lin")
+        .and_then(|l| l.attr("ang"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0)
+        / 60000.0)
+        .to_radians();
+    let (c, s) = (ang.cos(), ang.sin());
+    // From corner to corner of the box along the angle.
+    let k = (c.abs() + s.abs()) / 2.0;
+    Some(format!(
+        "<linearGradient id=\"{id}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">{list}</linearGradient>",
+        n(0.5 - c * k),
+        n(0.5 - s * k),
+        n(0.5 + c * k),
+        n(0.5 + s * k)
+    ))
+}
+
+/// ぼかし (softEdge of the effect list) and 面取り (the top bevel of sp3d) as the primitives of
+/// an SVG filter: the bevel lit from the top left as Excel's 3 点照明, then the edges faded.
+fn edge_filter(props: Option<Element<'_>>) -> Option<String> {
+    let pt = |e: Element<'_>, k: &str, d: f64| {
+        e.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(d) / EMU_PT
+    };
+    let soft = props
+        .and_then(|p| p.child("effectLst"))
+        .and_then(|f| f.child("softEdge"))
+        .map(|e| pt(e, "rad", 0.0))
+        .filter(|r| *r > 0.0);
+    let bevel = props
+        .and_then(|p| p.child("sp3d"))
+        .and_then(|d| d.child("bevelT"))
+        .map(|b| (pt(b, "w", 76200.0), pt(b, "h", 76200.0)))
+        .filter(|(w, h)| *w > 0.0 && *h > 0.0);
+    if soft.is_none() && bevel.is_none() {
+        return None;
+    }
+    let mut f = String::new();
+    let mut last = "SourceGraphic";
+    if let Some((w, h)) = bevel {
+        let _ = write!(
+            f,
+            "<feGaussianBlur in=\"SourceAlpha\" stdDeviation=\"{}\" result=\"bb\"/><feDiffuseLighting in=\"bb\" surfaceScale=\"{}\" diffuseConstant=\"1\" lighting-color=\"#fff\" result=\"bl\"><feDistantLight azimuth=\"225\" elevation=\"45\"/></feDiffuseLighting><feComposite in=\"SourceGraphic\" in2=\"bl\" operator=\"arithmetic\" k1=\"1.414\" result=\"bm\"/><feComposite in=\"bm\" in2=\"SourceAlpha\" operator=\"in\" result=\"bv\"/>",
+            n(w / 2.0),
+            n(h)
+        );
+        last = "bv";
+    }
+    if let Some(r) = soft {
+        let _ = write!(
+            f,
+            "<feMorphology in=\"SourceAlpha\" operator=\"erode\" radius=\"{}\" result=\"se\"/><feGaussianBlur in=\"se\" stdDeviation=\"{}\" result=\"sb\"/><feComposite in=\"{last}\" in2=\"sb\" operator=\"in\"/>",
+            n(r / 2.0),
+            n(r / 4.0)
+        );
+    }
+    Some(f)
 }
 
 /// The glow and outer shadow of an effect list as a CSS filter. `rot` is the rotation of the
