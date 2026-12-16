@@ -24,11 +24,11 @@
     }
     function placeFrozenLines(v) {
         if (v.fr) {
-            Object.assign(v.frzh.style, { top: `${rowTop(v, v.fr) - 1}px`, width: `${v.head + v.width}px` });
+            Object.assign(v.frzh.style, { top: `${rowTop(v, v.fr) - SPX()}px`, width: `${v.head + v.width}px` });
             pinTo(v.frzh, "y");
         }
         if (v.fc) {
-            Object.assign(v.frzv.style, { left: `${columnLeft(v, v.fc) - 1}px`, height: `${v.table.offsetHeight}px` });
+            Object.assign(v.frzv.style, { left: `${columnLeft(v, v.fc) - SPX()}px`, height: `${v.table.offsetHeight}px` });
             pinTo(v.frzv, "x");
         }
     }
@@ -386,8 +386,10 @@
     // around them, 1px outside it. (The gridlines are the right and bottom pixels of the cells:
     // those left and above them are the cells' before.) Around the cell while it is typed into
     // too: what is typed past it is shown over the cells next to it, as Excel shows it.
+    // (Pixels of the screen at any zoom: SPX.)
     function borderOf(box) {
-        return { x: box.x - 2, y: box.y - 2, w: box.w + 2, h: box.h + 2 };
+        const p = SPX();
+        return { x: box.x - 2 * p, y: box.y - 2 * p, w: box.w + 2 * p, h: box.h + 2 * p };
     }
     // The box of the selection over the headers, as Excel draws it on the first row or column
     // (its border on their gridlines): while it is where the cells are seen, not scrolled
@@ -412,7 +414,7 @@
         if (!v) return;
         const put = (div, b) => {
             div.hidden = !b;
-            if (b) Object.assign(div.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + 1}px`, height: `${b.h + 1}px` });
+            if (b) Object.assign(div.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + SPX()}px`, height: `${b.h + SPX()}px` });
             pinTo(div, pinOf(v, b));
         };
         for (const th of v.hl) th.classList.remove("hs");
@@ -434,7 +436,7 @@
             const o = ownerOf(sel.ar, sel.ac) || [sel.ar, sel.ac, sel.ar, sel.ac];
             const a = range && boxOf(o[0], o[1], o[2], o[3]);
             if (range) {
-                const [W, H] = [range.w + 1, range.h + 1];
+                const [W, H] = [range.w + SPX(), range.h + SPX()];
                 v.selshade.style.clipPath = a
                     ? `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${a.x - range.x}px ${a.y - range.y}px, ${a.x - range.x + a.w}px ${a.y - range.y}px, ${a.x - range.x + a.w}px ${a.y - range.y + a.h}px, ${a.x - range.x}px ${a.y - range.y + a.h}px, ${a.x - range.x}px ${a.y - range.y})`
                     : "";
@@ -449,7 +451,7 @@
         // The border of the range the active cell's formula spilled into (or spilled it).
         const sp = sel && !selected && !entry && spillAt(v.sheet, sel.ar, sel.ac);
         const sb = sp && boxOf(sp[0], sp[1], Math.min(sp[2], v.nrows - 1), Math.min(sp[3], v.ncols - 1));
-        put(v.spillbox, sb && { x: sb.x - 1, y: sb.y - 1, w: sb.w, h: sb.h });
+        put(v.spillbox, sb && { x: sb.x - SPX(), y: sb.y - SPX(), w: sb.w, h: sb.h });
         // (Where the border of the cells is drawn when they are selected, as Excel: over it.)
         const cb = clip && clip.sheet === v.sheet.name ? boxOf(clip.r1, clip.c1, clip.r2, clip.c2) : null;
         put(v.clipbox, cb && borderOf(cb));
@@ -457,7 +459,7 @@
         const b = editable && sel && !selected && !entry && sel.kind === "cells" && !areas.length ? boxOf(sel.r1, sel.c1, sel.r2, sel.c2) : null;
         v.fillh.hidden = !b || sel.r2 >= v.nrows || sel.c2 >= v.ncols;
         // (Centred on the corner of the border.)
-        if (b) Object.assign(v.fillh.style, { left: `${b.x + b.w - 3}px`, top: `${b.y + b.h - 3}px` });
+        if (b) Object.assign(v.fillh.style, { left: `${b.x + b.w - 3 * SPX()}px`, top: `${b.y + b.h - 3 * SPX()}px` });
         pinTo(v.fillh, pinOf(v, b));
         placeList();
         placeCard();

@@ -231,8 +231,8 @@ table { border-collapse: collapse; table-layout: fixed; font: 11pt "Yu Gothic", 
 /* Their lines are shadows inside them: the borders of a table whose borders collapse are drawn
    where the cell would be without scrolling, and the cells scrolled under the headers would show
    through them (as for the cells of the panes frozen). */
-th { position: sticky; background: var(--head); color: var(--head-text); font: 11pt/1 "Yu Gothic", Meiryo, sans-serif; font-weight: normal; padding: 0; overflow: hidden; border: 0; box-shadow: inset -1px -1px 0 var(--line); z-index: 6; }
-thead th { top: 0; height: 24px; z-index: 8; box-shadow: inset -1px -1px 0 var(--line), inset 0 1px 0 var(--line); }
+th { position: sticky; background: var(--head); color: var(--head-text); font: 11pt/1 "Yu Gothic", Meiryo, sans-serif; font-weight: normal; padding: 0; overflow: hidden; border: 0; box-shadow: inset calc(-1px * var(--pz, 1)) calc(-1px * var(--pz, 1)) 0 var(--line); z-index: 6; }
+thead th { top: 0; height: 24px; z-index: 8; box-shadow: inset calc(-1px * var(--pz, 1)) calc(-1px * var(--pz, 1)) 0 var(--line), inset 0 calc(1px * var(--pz, 1)) 0 var(--line); }
 /* (Row numbers taller than their row do not make it grow: centered on a line of no height.) */
 tbody th { left: 0; line-height: 0; }
 /* A block of rows far from the window laid out as one row (v.flat in 01-grid.js): its number is not one row's. */
@@ -246,12 +246,13 @@ thead th:first-child { left: 0; z-index: 10; }
 td {
     padding: 0 3px; overflow: hidden; white-space: nowrap; vertical-align: bottom;
     background-image: var(--bdi, none), linear-gradient(var(--grid), var(--grid)), linear-gradient(var(--grid), var(--grid));
-    background-size: var(--bds, auto), 1px 100%, 100% 1px; background-position: var(--bdp, 0 0), right top, left bottom; background-repeat: no-repeat;
+    background-size: var(--bds, auto), calc(1px * var(--pz, 1)) 100%, 100% calc(1px * var(--pz, 1)); background-position: var(--bdp, 0 0), right top, left bottom; background-repeat: no-repeat;
     /* Excel draws emoji in cells in one color, the text's (in shapes, in their colors). The
        digits stand on the line (Corbel, Aptos's stand-in, has old-style ones). */
     font-variant-emoji: text; font-variant-numeric: lining-nums;
 }
-table.nogrid td { background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); }
+/* (Below 40% no gridlines, as Excel: table.lowzoom, setZoom.) */
+table.nogrid td, table.lowzoom td { background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); }
 table.noheads thead tr { visibility: collapse; }
 table.noheads th { border: 0; box-shadow: none; font-size: 0; }
 td .wr { overflow: hidden; }
@@ -277,23 +278,23 @@ td.frz.ov { z-index: 3; }
    Excel does, and so from a cell to the next with no seam (its tiles all start at the table's
    corner: --px and --py, alignPatterns in view.js). */
 td.pat { position: relative; z-index: 0; }
-td.pat::before { content: ""; position: absolute; left: -1px; top: -1px; right: 0; bottom: 0; z-index: -1; background: var(--fill); image-rendering: pixelated; pointer-events: none; }
+td.pat::before { content: ""; position: absolute; left: calc(-1px * var(--pz, 1)); top: calc(-1px * var(--pz, 1)); right: 0; bottom: 0; z-index: -1; background: var(--fill); image-rendering: pixelated; pointer-events: none; }
 /* (Its borders over it; not over a border left or above it.) */
 td.pat:not(.filter):not(.tfilter)::after { content: ""; position: absolute; inset: 0; background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); background-repeat: no-repeat; pointer-events: none; }
 td.pat.bl::before { left: 0; }
 td.pat.bt::before { top: 0; }
 /* Text runs over the cell's right edge: no gridline there (nor border). */
-td.nogr { background-image: var(--bdi, none), linear-gradient(var(--grid), var(--grid)); background-size: var(--bds, auto), 100% 1px; background-position: var(--bdp, 0 0), left bottom; }
-table.nogrid td.nogr { background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); }
+td.nogr { background-image: var(--bdi, none), linear-gradient(var(--grid), var(--grid)); background-size: var(--bds, auto), 100% calc(1px * var(--pz, 1)); background-position: var(--bdp, 0 0), left bottom; }
+table.nogrid td.nogr, table.lowzoom td.nogr { background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); }
 /* A changed cell keeps its own fill: a line around it and a corner mark. */
-td.chg { position: relative; outline: 1px solid var(--changed-line); outline-offset: -1px; }
-td.chg::before { content: ""; position: absolute; top: 0; right: 0; border: 4px solid; border-color: var(--changed-line) var(--changed-line) transparent transparent; }
+td.chg { position: relative; outline: calc(1px * var(--pz, 1)) solid var(--changed-line); outline-offset: calc(-1px * var(--pz, 1)); }
+td.chg::before { content: ""; position: absolute; top: 0; right: 0; border: calc(4px * var(--pz, 1)) solid; border-color: var(--changed-line) var(--changed-line) transparent transparent; }
 /* The button of a heading of the filter: Excel's square at the cell's bottom right, with the page's chevron (a funnel with it when the column is filtered). */
 td.filter:not(.frz), td.tfilter:not(.frz) { position: relative; }
 td.filter::after, td.tfilter::after { content: ""; position: absolute; right: 1px; bottom: 1px; width: 16px; height: 16px; border: 1px solid #c4c4c8; border-radius: 1px; background: #f4f4f5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M4 5.5l3 3 3-3' fill='none' stroke='%233f3f46' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px 14px no-repeat; pointer-events: none; }
 /* Where rows (columns) are hidden: a double line in the headers, as Excel (the sizes stay). */
-tr.gap th { box-shadow: inset 0 -1px 0 var(--line), inset 0 -2px 0 var(--head), inset 0 -3px 0 var(--line), inset -1px 0 0 var(--line); }
-th.gap { box-shadow: inset -1px 0 0 var(--line), inset -2px 0 0 var(--head), inset -3px 0 0 var(--line), inset 0 -1px 0 var(--line), inset 0 1px 0 var(--line); }
+tr.gap th { box-shadow: inset 0 calc(-1px * var(--pz, 1)) 0 var(--line), inset 0 calc(-2px * var(--pz, 1)) 0 var(--head), inset 0 calc(-3px * var(--pz, 1)) 0 var(--line), inset calc(-1px * var(--pz, 1)) 0 0 var(--line); }
+th.gap { box-shadow: inset calc(-1px * var(--pz, 1)) 0 0 var(--line), inset calc(-2px * var(--pz, 1)) 0 0 var(--head), inset calc(-3px * var(--pz, 1)) 0 0 var(--line), inset 0 calc(-1px * var(--pz, 1)) 0 var(--line), inset 0 calc(1px * var(--pz, 1)) 0 var(--line); }
 /* The sheet tabs, as Excel's (since 2023): flat, rounded, the one shown raised (a shadow, not
    joined to the grid) and underlined in the accent; a tab colored is filled with its color, made lighter. */
 #tabs { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--tabs-bg); border-top: 1px solid var(--line); overflow-x: auto; }
@@ -330,54 +331,54 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 /* The references of the selected formula. */
 .refs { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .refs > * { z-index: 1; }
-.refbox { position: absolute; box-sizing: border-box; border: 2px solid; }
+.refbox { position: absolute; box-sizing: border-box; border: calc(2px * var(--pz, 1)) solid; }
 .refbox.pointing { border-style: dashed; animation: ants .6s steps(2) infinite; }
 
 /* The objects of the sheet's drawing, over the cells and under the headers. */
 .objs { position: absolute; left: 0; top: 0; width: 0; height: 0; font-variant-numeric: lining-nums; }
 .obj { position: absolute; z-index: 1; cursor: default; font: 11pt "Yu Gothic", Meiryo, sans-serif; line-height: 1.2; }
-.obj.on { outline: 1px solid var(--accent); outline-offset: 1px; box-shadow: 0 0 0 3px rgba(228, 80, 26, .25); }
+.obj.on { outline: calc(1px * var(--pz, 1)) solid var(--accent); outline-offset: calc(1px * var(--pz, 1)); box-shadow: 0 0 0 calc(3px * var(--pz, 1)) rgba(228, 80, 26, .25); }
 .obj img { display: block; }
 /* Objects edited with the mouse: moved by dragging, sized by their handles; drawn shapes. */
 .obj.movable { cursor: move; }
 .obj.on.framed { outline: 0; box-shadow: none; }
-.objframe { position: absolute; inset: 0; z-index: 2; pointer-events: none; outline: 1px solid var(--accent); outline-offset: 1px; box-shadow: 0 0 0 3px rgba(228, 80, 26, .25); }
+.objframe { position: absolute; inset: 0; z-index: 2; pointer-events: none; outline: calc(1px * var(--pz, 1)) solid var(--accent); outline-offset: calc(1px * var(--pz, 1)); box-shadow: 0 0 0 calc(3px * var(--pz, 1)) rgba(228, 80, 26, .25); }
 .objframe .objhandle { pointer-events: auto; }
 /* A line selected: no frame, a handle at each end. */
 .objframe.line { outline: 0; box-shadow: none; }
-.objhandle.end { width: 12px; height: 12px; margin: -6px 0 0 -6px; cursor: crosshair; }
+.objhandle.end { width: calc(12px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); margin: calc(-6px * var(--pz, 1)) 0 0 calc(-6px * var(--pz, 1)); cursor: crosshair; }
 /* The text of a shape being typed in it. */
 .obj.typing { cursor: text; }
 .stedit { position: absolute; inset: 0; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; font: 11pt "Yu Gothic", Meiryo, sans-serif; line-height: 1.2; }
 .stedit textarea { flex: none; display: block; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; line-height: 1.2; resize: none; overflow: hidden; cursor: text; }
 .ctl textarea.ctledit { flex: 1 1 auto; align-self: auto; min-width: 2em; display: block; margin: 0; padding: 0; border: 0; outline: 0; background: none; font: inherit; line-height: 1.2; resize: none; overflow: hidden; cursor: text; white-space: pre-wrap; }
 .ctl textarea.ctledit.gbox { position: absolute; left: 6px; top: 0; right: 6px; flex: none; padding: 0 2px; background: #fff; }
-.objhandle.rot { top: -26px; left: calc(50% - 6px); width: 12px; height: 12px; cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g stroke='%23fff' stroke-linejoin='round' stroke-linecap='round'><path d='M15.5 18.06A7 7 0 1 1 19 12' fill='none' stroke-width='4'/><path d='M15.2 10.5h7.6L19 15.8z' fill='%23fff' stroke-width='2'/></g><path d='M15.5 18.06A7 7 0 1 1 19 12' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/><path d='M15.2 10.5h7.6L19 15.8z' fill='%23000'/></svg>") 12 12, grab; background: var(--accent); border-color: #fff; }
-.objhandle.rot::after { content: ""; position: absolute; left: 3.5px; top: 10px; width: 1px; height: 12px; background: var(--accent); }
-.objhandle { position: absolute; z-index: 2; width: 12px; height: 12px; box-sizing: border-box; background: #fff; border: 2px solid var(--accent); border-radius: 50%; }
-.objhandle.nw, .objhandle.n, .objhandle.ne { top: -7.5px; }
-.objhandle.sw, .objhandle.s, .objhandle.se { bottom: -7.5px; }
-.objhandle.e, .objhandle.w { top: calc(50% - 6px); }
-.objhandle.nw, .objhandle.w, .objhandle.sw { left: -7.5px; }
-.objhandle.ne, .objhandle.e, .objhandle.se { right: -7.5px; }
-.objhandle.n, .objhandle.s { left: calc(50% - 6px); }
+.objhandle.rot { top: calc(-26px * var(--pz, 1)); left: calc(50% - 6px * var(--pz, 1)); width: calc(12px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g stroke='%23fff' stroke-linejoin='round' stroke-linecap='round'><path d='M15.5 18.06A7 7 0 1 1 19 12' fill='none' stroke-width='4'/><path d='M15.2 10.5h7.6L19 15.8z' fill='%23fff' stroke-width='2'/></g><path d='M15.5 18.06A7 7 0 1 1 19 12' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/><path d='M15.2 10.5h7.6L19 15.8z' fill='%23000'/></svg>") 12 12, grab; background: var(--accent); border-color: #fff; }
+.objhandle.rot::after { content: ""; position: absolute; left: calc(3.5px * var(--pz, 1)); top: calc(10px * var(--pz, 1)); width: calc(1px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); background: var(--accent); }
+.objhandle { position: absolute; z-index: 2; width: calc(12px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); box-sizing: border-box; background: #fff; border: calc(2px * var(--pz, 1)) solid var(--accent); border-radius: 50%; }
+.objhandle.nw, .objhandle.n, .objhandle.ne { top: calc(-7.5px * var(--pz, 1)); }
+.objhandle.sw, .objhandle.s, .objhandle.se { bottom: calc(-7.5px * var(--pz, 1)); }
+.objhandle.e, .objhandle.w { top: calc(50% - 6px * var(--pz, 1)); }
+.objhandle.nw, .objhandle.w, .objhandle.sw { left: calc(-7.5px * var(--pz, 1)); }
+.objhandle.ne, .objhandle.e, .objhandle.se { right: calc(-7.5px * var(--pz, 1)); }
+.objhandle.n, .objhandle.s { left: calc(50% - 6px * var(--pz, 1)); }
 .objhandle.nw, .objhandle.se { cursor: nwse-resize; }
 .objhandle.ne, .objhandle.sw { cursor: nesw-resize; }
 .objhandle.n, .objhandle.s { cursor: ns-resize; }
 .objhandle.e, .objhandle.w { cursor: ew-resize; }
-.objhandle.adj { width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #ffd23f; border-color: #8a6100; cursor: default; }
+.objhandle.adj { width: calc(12px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); margin: calc(-6px * var(--pz, 1)) 0 0 calc(-6px * var(--pz, 1)); background: #ffd23f; border-color: #8a6100; cursor: default; }
 .objghost.adj { border: 0; overflow: visible; }
 .objghost.adj svg { left: 0; top: 0; }
-.objghost.adj path { fill: none; stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.objghost.adj path { fill: none; stroke: var(--accent); stroke-width: calc(1px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }
 /* An object being sized: a copy of it as it will be, half seen. */
 .obj.objcopy { z-index: 6; opacity: .5; pointer-events: none; }
 .obj.sizing { visibility: hidden; }
 /* A line whose end is dragged: drawn as it will be (not half seen). */
 .obj.objcopy.lineend { opacity: 1; }
-.objghost { position: absolute; z-index: 6; box-sizing: border-box; border: 1px dashed var(--accent); pointer-events: none; }
+.objghost { position: absolute; z-index: 6; box-sizing: border-box; border: calc(1px * var(--pz, 1)) dashed var(--accent); pointer-events: none; }
 .objghost.line { border: 0; overflow: visible; }
-.objghost svg { position: absolute; left: -1px; top: -1px; overflow: visible; }
-.objghost line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.objghost svg { position: absolute; left: calc(-1px * var(--pz, 1)); top: calc(-1px * var(--pz, 1)); overflow: visible; }
+.objghost line { stroke: var(--accent); stroke-width: calc(1.5px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }
 body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .shape { position: absolute; box-sizing: border-box; }
 .shape p { margin: 0; }
@@ -437,17 +438,17 @@ body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .ctl.other { align-items: center; justify-content: center; border: 1px dashed #999; color: #666; font-size: 11px; }
 
 /* The selection: the range, its headers, the cells copied. */
-th.hs { background: var(--accent-tint); color: var(--accent-ink); box-shadow: inset 0 -1px 0 var(--accent), inset -1px 0 0 var(--line), inset 0 1px 0 var(--line); }
-tbody th.hs { box-shadow: inset -1px 0 0 var(--accent), inset 0 -1px 0 var(--line); }
+th.hs { background: var(--accent-tint); color: var(--accent-ink); box-shadow: inset 0 calc(-1px * var(--pz, 1)) 0 var(--accent), inset calc(-1px * var(--pz, 1)) 0 0 var(--line), inset 0 calc(1px * var(--pz, 1)) 0 var(--line); }
+tbody th.hs { box-shadow: inset calc(-1px * var(--pz, 1)) 0 0 var(--accent), inset 0 calc(-1px * var(--pz, 1)) 0 var(--line); }
 th { user-select: none; cursor: default; }
-.selbox { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); }
+.selbox { position: absolute; box-sizing: border-box; border: calc(2px * var(--pz, 1)) solid var(--accent); }
 .selshade { position: absolute; background: rgba(228, 80, 26, .08); }
 /* The areas of a selection made with Ctrl: shaded, the last one outlined thinly. */
-.selbox.multi { border-width: 1px; }
+.selbox.multi { border-width: calc(1px * var(--pz, 1)); }
 /* On the first row or column, over the headers' edges (liftSelection). */
 .selbox.lift { z-index: 11; }
 /* The range a dynamic-array formula spilled into: a thin blue line with a soft shadow, as Excel's. */
-.spillbox { position: absolute; box-sizing: border-box; border: 1px solid #4a8bd6; box-shadow: 1px 1px 3px rgba(0, 0, 0, .35); }
+.spillbox { position: absolute; box-sizing: border-box; border: calc(1px * var(--pz, 1)) solid #4a8bd6; box-shadow: calc(1px * var(--pz, 1)) calc(1px * var(--pz, 1)) calc(3px * var(--pz, 1)) rgba(0, 0, 0, .35); }
 .selbox.overx { border-right-color: transparent; }
 .selbox.overy { border-bottom-color: transparent; }
 .selbox.more { border-color: rgba(228, 80, 26, .5); background: rgba(228, 80, 26, .14); }
@@ -457,10 +458,11 @@ th { user-select: none; cursor: default; }
     position: absolute; box-sizing: border-box; pointer-events: none;
     --ant-a: linear-gradient(90deg, var(--accent) 50%, #fff 50%);
     --ant-b: linear-gradient(0deg, var(--accent) 50%, #fff 50%);
-    background: var(--ant-a) 0 0 / 8px 2px repeat-x, var(--ant-b) 100% 0 / 2px 8px repeat-y, var(--ant-a) 0 100% / 8px 2px repeat-x, var(--ant-b) 0 0 / 2px 8px repeat-y;
+    --a8: calc(8px * var(--pz, 1)); --a2: calc(2px * var(--pz, 1));
+    background: var(--ant-a) 0 0 / var(--a8) var(--a2) repeat-x, var(--ant-b) 100% 0 / var(--a2) var(--a8) repeat-y, var(--ant-a) 0 100% / var(--a8) var(--a2) repeat-x, var(--ant-b) 0 0 / var(--a2) var(--a8) repeat-y;
     animation: ants .6s linear infinite;
 }
-@keyframes ants { to { background-position: 8px 0, 100% 8px, -8px 100%, 0 -8px; } }
+@keyframes ants { to { background-position: var(--a8) 0, 100% var(--a8), calc(-1 * var(--a8)) 100%, 0 calc(-1 * var(--a8)); } }
 @media (prefers-reduced-motion: reduce) { .clipbox { animation: none; } }
 /* The box typed into: on the active cell, seen while something is typed. */
 .editor { position: absolute; z-index: 1; width: 2px; height: 2px; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; opacity: 0; pointer-events: none; white-space: pre; background: #fff; color: #000; font: 11pt "Yu Gothic", Meiryo, sans-serif; }
@@ -723,9 +725,9 @@ table.ns th { cursor: row-resize; }
 .filltip { border-radius: 4px; }
 .probe { position: absolute; left: 0; top: 0; visibility: hidden; padding: 0 3px; overflow-wrap: anywhere; }
 /* The fill handle and the cells it is drawn out over. */
-.fillhandle { position: absolute; width: 6px; height: 6px; box-sizing: border-box; background: var(--accent); border: 1px solid #fff; cursor: crosshair; pointer-events: auto; }
+.fillhandle { position: absolute; width: calc(6px * var(--pz, 1)); height: calc(6px * var(--pz, 1)); box-sizing: border-box; background: var(--accent); border: calc(1px * var(--pz, 1)) solid #fff; cursor: crosshair; pointer-events: auto; }
 /* The cells the fill handle is drawn out over: outlined in the accent (the theme's color), as Excel. */
-.fillbox { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); pointer-events: none; }
+.fillbox { position: absolute; box-sizing: border-box; border: calc(2px * var(--pz, 1)) solid var(--accent); pointer-events: none; }
 
 /* The status bar. */
 #status { display: flex; align-items: center; gap: 24px; min-height: 22px; padding: 1px 10px; background: var(--head); border-top: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
@@ -853,8 +855,8 @@ td.fzr.fzc { z-index: 4; }
 /* A file dragged over the page (RAS on web opens a workbook dropped on it). */
 body.dropping::after { content: ""; position: fixed; inset: 4px; border: 2px dashed #217346; border-radius: 6px; background: rgba(33, 115, 70, .06); pointer-events: none; z-index: 10000; }
 .frzline { position: absolute; background: #9b9b9b; pointer-events: none; }
-.frzline.h { left: 0; height: 1px; }
-.frzline.v { top: 0; width: 1px; }
+.frzline.h { left: 0; height: calc(1px * var(--pz, 1)); }
+.frzline.v { top: 0; width: calc(1px * var(--pz, 1)); }
 
 /* "形式を選択して貼り付け". */
 .dlg.pastespecial fieldset { margin: 0 0 12px; padding: 4px 12px 8px; border: 1px solid var(--border); border-radius: var(--r-md); display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
@@ -885,7 +887,7 @@ body.dropping::after { content: ""; position: fixed; inset: 4px; border: 2px das
 /* The selection's border: moved by dragging (Ctrl: copied). */
 table.mv td { cursor: move; }
 body.copying, body.copying td { cursor: copy; }
-.fillbox.moving { border: 3px solid #8a8a8a; border-style: solid; }
+.fillbox.moving { border: calc(3px * var(--pz, 1)) solid #8a8a8a; border-style: solid; }
 .dlg.tabledlg label:first-of-type { display: block; }
 .dlg.tabledlg label input[type="text"] { display: block; width: 280px; margin-top: 4px; }
 .dlg.linkdlg { width: 420px; }
@@ -1267,6 +1269,12 @@ body.pbdragging.nwse, body.pbdragging.nwse * { cursor: nwse-resize !important; }
 body.pbdragging.nesw, body.pbdragging.nesw * { cursor: nesw-resize !important; }
 body.pbdragging { user-select: none; }
 .pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
+/* 表示 > ズーム: the magnification typed beside 指定. */
+.dlg.zoomdlg { min-width: 220px; }
+.dlg.zoomdlg .sub { margin-bottom: 4px; color: var(--muted-fg); font-size: 12px; font-weight: 500; }
+.dlg.zoomdlg label.radio.off { color: var(--muted-fg); }
+.dlg.zoomdlg label.radio { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.dlg.zoomdlg label.radio.custom input[type="number"] { width: 64px; margin: 0 2px 0 4px; }
 /* A check box of the ribbon (表示 > 目盛線). */
 #ribbon .rsep { align-self: stretch; width: 1px; margin: 2px 3px 4px; background: var(--sep); }
 #ribbon .rtext { display: inline-flex; align-items: center; height: 24px; padding: 0 4px; color: var(--fg); white-space: nowrap; }

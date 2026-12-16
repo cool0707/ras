@@ -236,7 +236,7 @@
         const x2 = columnLeft(v, c2 + 1),
             y2 = rowTop(v, r2 + 1);
         const box = v.refs.appendChild(el("div", "refbox"));
-        Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(2, x2 - x + 1)}px`, height: `${Math.max(2, y2 - y + 1)}px`, borderColor: color, background: `${color}14` });
+        Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(2 * SPX(), x2 - x + SPX())}px`, height: `${Math.max(2 * SPX(), y2 - y + SPX())}px`, borderColor: color, background: `${color}14` });
         pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }));
         return box;
     }
@@ -1017,6 +1017,8 @@
         const sidesCache = new Map();
         const RANK = { hair: 0, dashDotDot: 1, dashDot: 2, dotted: 3, dashed: 4, thin: 5, mediumDashDotDot: 6, slantDashDot: 7, mediumDashDot: 8, mediumDashed: 9, medium: 10, thick: 11, double: 12 };
         // The dashes of the kinds of lines that have them: pixels drawn, left out, drawn...
+        // A length of a line, in the screen's pixels at any zoom (1/z of the sheet's: --pz, setZoom).
+        const lp = (n) => (n ? `calc(${n}px * var(--pz, 1))` : "0px");
         const DASHES = { hair: [1, 1], dotted: [2, 2], dashed: [3, 1], dashDot: [9, 3, 3, 3], dashDotDot: [9, 3, 3, 3, 3, 3], mediumDashed: [9, 3], mediumDashDot: [9, 3, 3, 3], mediumDashDotDot: [9, 3, 3, 3, 3, 3], slantDashDot: [11, 1, 5, 1] };
         // (CSS without Excel's kind: from its width and style.)
         const kindOfCss = (style, width) => (style === "double" ? "double" : style === "dotted" ? "hair" : style === "dashed" ? (width > 1 ? "mediumDashed" : "dashed") : width >= 3 ? "thick" : width >= 2 ? "medium" : "thin");
@@ -1081,13 +1083,13 @@
                 let stops = [];
                 let x = 0;
                 dashes.forEach((len, i) => {
-                    stops.push(`${i % 2 ? "transparent" : b.color} ${x}px ${x + len}px`);
+                    stops.push(`${i % 2 ? "transparent" : b.color} ${lp(x)} ${lp(x + len)}`);
                     x += len;
                 });
                 image = `repeating-linear-gradient(${vertical ? "to bottom" : "to right"}, ${stops.join(", ")})`;
             }
-            const pos = vertical ? `${edge} ${at}px top 0px` : `left 0px ${edge} ${at}px`;
-            const size = vertical ? `${w}px 100%` : `100% ${w}px`;
+            const pos = vertical ? `${edge} ${lp(at)} top 0px` : `left 0px ${edge} ${lp(at)}`;
+            const size = vertical ? `${lp(w)} 100%` : `100% ${lp(w)}`;
             return [[image, pos, size]];
         }
         // The lines a cell draws on its right or bottom edge: on its last pixels (a double line:
@@ -1098,8 +1100,8 @@
             const gap = td.style.backgroundColor && td.style.backgroundColor !== "initial" && td.style.backgroundColor !== "transparent" ? td.style.backgroundColor : "#fff";
             const solid = (c) => `linear-gradient(${c}, ${c})`;
             return [
-                [solid(b.color), vertical ? "right 1px top 0px" : "left 0px bottom 1px", vertical ? "1px 100%" : "100% 1px"],
-                [solid(gap), vertical ? "right 0px top 0px" : "left 0px bottom 0px", vertical ? "1px 100%" : "100% 1px"],
+                [solid(b.color), vertical ? `right ${lp(1)} top 0px` : `left 0px bottom ${lp(1)}`, vertical ? `${lp(1)} 100%` : `100% ${lp(1)}`],
+                [solid(gap), vertical ? "right 0px top 0px" : "left 0px bottom 0px", vertical ? `${lp(1)} 100%` : `100% ${lp(1)}`],
             ];
         }
         // The corner at the end of a cell's last pixels, where the line on the right edge of the
@@ -1121,18 +1123,18 @@
             // (Its own lines, as wide, go through the corner.)
             if ((e.Right && before(e.Right) >= w && e.Right.kind !== "double") || (e.Bottom && before(e.Bottom) >= h && e.Bottom.kind !== "double")) return [];
             const image = (b) => `linear-gradient(${b.color}, ${b.color})`;
-            if (!down) return across.kind === "double" ? [[image(across), "right 0px bottom 1px", "1px 1px"]] : [[image(across), "right 0px bottom 0px", `1px ${h}px`]];
-            if (!across) return down.kind === "double" ? [[image(down), "right 1px bottom 0px", "1px 1px"]] : [[image(down), "right 0px bottom 0px", `${w}px 1px`]];
+            if (!down) return across.kind === "double" ? [[image(across), `right 0px bottom ${lp(1)}`, `${lp(1)} ${lp(1)}`]] : [[image(across), "right 0px bottom 0px", `${lp(1)} ${lp(h)}`]];
+            if (!across) return down.kind === "double" ? [[image(down), `right ${lp(1)} bottom 0px`, `${lp(1)} ${lp(1)}`]] : [[image(down), "right 0px bottom 0px", `${lp(w)} ${lp(1)}`]];
             // (Double lines: their first lines meet in it, the gap left at the gridlines.)
             if (down.kind === "double" || across.kind === "double") {
                 const layers = [];
-                if (across.kind === "double") layers.push([image(across), "right 0px bottom 1px", `${down.kind === "double" ? 2 : w}px 1px`]);
-                if (down.kind === "double") layers.push([image(down), "right 1px bottom 0px", `1px ${across.kind === "double" ? 2 : h}px`]);
-                if (across.kind !== "double") layers.push([image(across), "right 0px bottom 0px", `2px ${h}px`]);
-                if (down.kind !== "double") layers.push([image(down), "right 0px bottom 0px", `${w}px 2px`]);
+                if (across.kind === "double") layers.push([image(across), `right 0px bottom ${lp(1)}`, `${lp(down.kind === "double" ? 2 : w)} ${lp(1)}`]);
+                if (down.kind === "double") layers.push([image(down), `right ${lp(1)} bottom 0px`, `${lp(1)} ${lp(across.kind === "double" ? 2 : h)}`]);
+                if (across.kind !== "double") layers.push([image(across), "right 0px bottom 0px", `${lp(2)} ${lp(h)}`]);
+                if (down.kind !== "double") layers.push([image(down), "right 0px bottom 0px", `${lp(w)} ${lp(2)}`]);
                 return layers;
             }
-            return [[image(across), "right 0px bottom 0px", `${w}px ${h}px`]];
+            return [[image(across), "right 0px bottom 0px", `${lp(w)} ${lp(h)}`]];
         }
         // Draws a cell's borders (again: when the text that runs over it hides its right edge).
         // `ends`: { left, top }, the edges to draw the whole lines of on its first pixels (a
@@ -1174,7 +1176,7 @@
             if (td.spill === undefined) td.spill = /box-shadow:\s*-1px 0/.test(own.cssText) ? own.backgroundColor : null;
             if (td.spill) {
                 const c = td.spill;
-                const shadows = [!e.Left && `-1px 0 ${c}`, !e.Top && `0 -1px ${c}`, !e.Left && !e.Top && `-1px -1px ${c}`].filter(Boolean);
+                const shadows = [!e.Left && `${lp(-1)} 0 ${c}`, !e.Top && `0 ${lp(-1)} ${c}`, !e.Left && !e.Top && `${lp(-1)} ${lp(-1)} ${c}`].filter(Boolean);
                 own.boxShadow = shadows.join(", ") || "none";
             }
         }
@@ -1679,6 +1681,10 @@
     const ZOOMS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400];
     const zooms = saved.zooms || {};
     const Z = () => (view && view.zoom) || 1;
+    // A pixel of the screen, in the sheet's (at 100%): the lines over the cells (gridlines,
+    // borders, the selection's box, the handles) keep their pixels at any zoom, as Excel's
+    // (CSS: --pz).
+    const SPX = () => 1 / Z();
     // `quiet`: as the sheet is drawn (the workbook keeps the zoom it has); else the workbook is
     // given it once it has settled, as Excel saves it.
     function setZoom(pct, keep, quiet) {
@@ -1696,11 +1702,16 @@
         // (Pattern fills keep their pixels: their tiles are drawn 1/z as large.)
         if (z === 1) v.wrap.style.removeProperty("--pz");
         else v.wrap.style.setProperty("--pz", String(1 / z));
+        // (Below 40%, Excel draws no gridlines.)
+        v.table.classList.toggle("lowzoom", pct < 40);
         zooms[v.sheet.name] = pct;
         remember({ zooms });
         showZoom();
         placeOutline(v);
         zoomPaged();
+        // (The boxes over the cells: their lines' pixels are the zoom's.)
+        placeFrozenLines(v);
+        drawBoxes();
         if (keep !== false) scrollTo(x * z, y * z);
         // (Smaller: more of the grid in the window.)
         else more();
@@ -1745,8 +1756,9 @@
         const label = box.appendChild(el("button", "pct", "100%"));
         label.id = "zoomlabel";
         label.type = "button";
-        label.title = T("100% に戻す", "Reset to 100%");
-        label.addEventListener("click", () => setZoom(100));
+        label.title = T("ズーム", "Zoom");
+        // (The dialog of 表示 > ズーム, as Excel's.)
+        label.addEventListener("click", () => askZoom());
         for (const b of box.querySelectorAll("button, input")) b.addEventListener("mouseup", () => setTimeout(focusGrid));
     })();
     // Ctrl+wheel, as in Excel.

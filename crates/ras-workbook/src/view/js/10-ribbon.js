@@ -1640,7 +1640,7 @@
                 focusGrid();
             });
         }
-        button("zoomBox", { icon: "zoom", label: T("ズーム", "Zoom"), large: true, menu: (anchor) => openZoomBox(anchor) });
+        button("zoomBox", { icon: "zoom", label: T("ズーム", "Zoom"), large: true, act: askZoom });
         button("zoom100", { icon: "zoom100", label: "100%", large: true, title: T("100% に戻す", "Reset to 100%"), act: () => setZoom(100) });
         button("zoomSel", { icon: "zoomSel", label: T("選択範囲に合わせて\n拡大/縮小", "Zoom to\nSelection"), large: true, cls: "two", act: zoomToSelection });
         group(viewTab, T("ウィンドウ", "Window"));
