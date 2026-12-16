@@ -4,10 +4,13 @@
     // of the grid as the cells frozen do. (Moved by the browser as it scrolls, with the cells: not
     // after it, by the scroll event, which would draw them a frame late and shake them.)
 
-    function pinOf(v, b) {
+    // (A box of the cells is pinned when it is all on the pane; an object (`top`), when its top
+    // (its left) is: it stands over the pane next to it as it scrolls. Excel cuts it at the line
+    // the panes are frozen at.)
+    function pinOf(v, b, top) {
         if (!b) return "";
-        const fy = v.fr > 0 && b.y + b.h <= rowTop(v, v.fr) + 1;
-        const fx = v.fc > 0 && b.x + b.w <= columnLeft(v, v.fc) + 1;
+        const fy = v.fr > 0 && (top ? b.y < rowTop(v, v.fr) - 0.5 : b.y + b.h <= rowTop(v, v.fr) + 1);
+        const fx = v.fc > 0 && (top ? b.x < columnLeft(v, v.fc) - 0.5 : b.x + b.w <= columnLeft(v, v.fc) + 1);
         return (fy ? "y" : "") + (fx ? "x" : "");
     }
     // The layer of a box: where it is put back when it is not pinned.
@@ -21,6 +24,14 @@
         const pane = home.insertBefore(el("div", "pinpane"), home.firstChild);
         pane.dataset.p = pin;
         return pane;
+    }
+    // Where a box stands among those of its layer (pinned or not): to put another before it.
+    function spotOf(div) {
+        if (!div || !div.parentNode || !div.parentNode.classList.contains("pinpane")) return div;
+        // (In a pane: by the mark it left there, or that of the next one in the pane.)
+        const home = homeOf(div);
+        while (div && !(div.pinMark && div.pinMark.parentNode === home)) div = div.nextElementSibling;
+        return div ? div.pinMark : null;
     }
     function pinTo(div, pin) {
         if (pin) div.dataset.pin = pin;
@@ -39,8 +50,7 @@
         // in its pane, and put back there.)
         if (!div.pinMark || div.pinMark.parentNode !== home) {
             div.pinMark = document.createComment("");
-            if (div.parentNode === home) home.insertBefore(div.pinMark, div);
-            else home.appendChild(div.pinMark);
+            home.insertBefore(div.pinMark, div.parentNode === home ? div : spotOf(div.nextElementSibling));
         }
         if (into === home) {
             home.insertBefore(div, div.pinMark);
@@ -195,7 +205,7 @@
             }
             const box = layer.appendChild(el("div", `obj ${obj.kind}`));
             Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${x2 - x}px`, height: `${y2 - y}px` });
-            pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }));
+            pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }, true));
             box.innerHTML = obj.html;
             clipShapeText(box);
             if (obj.chart && window.rasChart) {

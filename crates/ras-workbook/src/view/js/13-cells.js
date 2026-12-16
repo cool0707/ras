@@ -890,12 +890,12 @@
         if (!v) return;
         for (const m of v.wrap.querySelectorAll(".invalidmark")) m.remove();
         if (!saved.invalidMarks) return;
-        const marks = v.selbox.parentNode;
+        const marks = homeOf(v.selbox);
         for (const [r, c] of (v.sheet.invalid || []).slice(0, 255)) {
             const o = ownerOf(r, c) || [r, c, r, c];
             const b = boxOf(o[0], o[1], o[2], o[3]);
             if (!b) continue;
-            const m = marks.insertBefore(el("div", "invalidmark"), v.selbox);
+            const m = marks.insertBefore(el("div", "invalidmark"), spotOf(v.selbox));
             Object.assign(m.style, { left: `${b.x - 4}px`, top: `${b.y - 3}px`, width: `${b.w + 8}px`, height: `${b.h + 6}px` });
             pinTo(m, pinOf(v, b));
         }

@@ -901,12 +901,12 @@
             // Moved: the object itself (and the others selected, by as much), in the pane it
             // is over.
             placeBox(d.box, x, y);
-            pinTo(d.box, pinOf(view, { x, y, w, h }));
+            pinTo(d.box, pinOf(view, { x, y, w, h }, true));
             for (const g of d.group || []) {
                 const b = g.from;
                 g.now = { x: b.x + x - f.x, y: b.y + y - f.y, w: b.w, h: b.h };
                 placeBox(g.obj.box, g.now.x, g.now.y);
-                pinTo(g.obj.box, pinOf(view, g.now));
+                pinTo(g.obj.box, pinOf(view, g.now, true));
             }
             return;
         }
@@ -1051,7 +1051,7 @@
         if (d.pin !== undefined) d.box.style.transform = d.pin;
         for (const g of d.group || []) {
             placeBox(g.obj.box, g.from.x, g.from.y);
-            pinTo(g.obj.box, pinOf(view, g.from));
+            pinTo(g.obj.box, pinOf(view, g.from, true));
         }
     }
     // The border of a column (`cols`) or a row nearest a point of the sheet.
