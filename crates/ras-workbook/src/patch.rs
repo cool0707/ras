@@ -634,6 +634,13 @@ pub struct ObjectChange {
     pub shadow: Option<Option<Effect>>,
     pub glow: Option<Option<Effect>>,
     pub reflection: Option<Option<Effect>>,
+    /// 塗りつぶし (グラデーション): its stops, linear at an angle or from the center
+    /// (`gradient`); 実線/点線 of the line (`lineDash`); ぼかし (`softEdge`, pt; None: none);
+    /// 3-D 書式 > 面取り (上) (`bevel`; None: none).
+    pub gradient: Option<umya_spreadsheet::structs::drawing::spreadsheet::Gradient>,
+    pub line_dash: Option<String>,
+    pub soft_edge: Option<Option<f64>>,
+    pub bevel: Option<Option<umya_spreadsheet::structs::drawing::spreadsheet::Bevel3d>>,
     /// プロパティ: オブジェクトの位置関係 (`twoCell` セルに合わせて移動やサイズ変更をする,
     /// `oneCell` セルに合わせて移動するがサイズ変更はしない, `absolute` セルに合わせて移動や
     /// サイズ変更をしない), オブジェクトを印刷する, ロック, テキストをロックする.
@@ -1176,8 +1183,94 @@ fn shape_id_of(o: &Json) -> Option<ShapeId> {
         .map(ShapeId)
 }
 
-/// Where an object goes: `range` (over its cells), or `at` (a cell) with `dx`, `dy`, `width`,
-/// `height` (pixels). None when the edit gives neither.
+/// A gradient of an `object` edit: `{ "stops": [[0, "#RRGGBB"], [100, "#RRGGBB"]], "angle": 90 }`
+/// (linear, its angle clockwise from left to right), or `"path": "circle"` (放射), `"rect"`
+/// (四角), `"shape"` (パス) from the center.
+fn gradient_of(g: &Json) -> Result<umya_spreadsheet::structs::drawing::spreadsheet::Gradient> {
+    let wrong = || -> String {
+        ras_i18n::tr!(
+            "`gradient` は {\"stops\": [[0, \"#FFFFFF\"], [100, \"#4472C4\"]], \"angle\": 90} のように、分岐点（位置 0〜100 % と色）を 2 つ以上と、角度または `path`（circle / rect / shape）で指定してください",
+            "Write `gradient` like {\"stops\": [[0, \"#FFFFFF\"], [100, \"#4472C4\"]], \"angle\": 90}: two stops or more (a position 0 to 100 % and a color), and an angle or a `path` (circle / rect / shape)"
+        )
+        .into()
+    };
+    let stops = g
+        .get("stops")
+        .and_then(Json::as_array)
+        .filter(|s| (2..=10).contains(&s.len()))
+        .ok_or_else(wrong)?
+        .iter()
+        .map(|s| {
+            let pair = s.as_array().filter(|p| p.len() == 2).ok_or_else(wrong)?;
+            let pos = pair[0]
+                .as_f64()
+                .filter(|x| (0.0..=100.0).contains(x))
+                .ok_or_else(wrong)?;
+            let c = pair[1]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches('#');
+            if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(wrong());
+            }
+            Ok((pos, c.to_ascii_uppercase()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let path = match g.get("path").and_then(Json::as_str) {
+        None => None,
+        Some(p @ ("circle" | "rect" | "shape")) => Some(p.to_string()),
+        Some(_) => return Err(wrong()),
+    };
+    let angle = match g.get("angle") {
+        None | Some(Json::Null) => 0.0,
+        Some(a) => a.as_f64().filter(|x| x.is_finite()).ok_or_else(wrong)?,
+    };
+    Ok(umya_spreadsheet::structs::drawing::spreadsheet::Gradient { stops, angle, path })
+}
+
+/// 面取り of an `object` edit: `{ "type": "circle", "width": 6, "height": 6 }` (points).
+fn bevel_of(b: &Json) -> Result<umya_spreadsheet::structs::drawing::spreadsheet::Bevel3d> {
+    const KINDS: [&str; 12] = [
+        "circle",
+        "relaxedInset",
+        "cross",
+        "coolSlant",
+        "angle",
+        "softRound",
+        "convex",
+        "slope",
+        "divot",
+        "riblet",
+        "hardEdge",
+        "artDeco",
+    ];
+    let wrong = || -> String {
+        ras_i18n::trf!(
+            "`bevel` は {{\"type\": \"circle\", \"width\": 6, \"height\": 6}} のように、種類（{}）と幅・高さ（0〜1584 ポイント）で指定してください",
+            "Write `bevel` like {{\"type\": \"circle\", \"width\": 6, \"height\": 6}}: its kind ({}) and its width and height (0 to 1584 points)",
+            KINDS.join(" / ")
+        )
+    };
+    let kind = match b.get("type").and_then(Json::as_str) {
+        None => "circle",
+        Some(k) if KINDS.contains(&k) => k,
+        Some(_) => return Err(wrong()),
+    };
+    let pt = |k: &str| match b.get(k) {
+        None | Some(Json::Null) => Ok(6.0),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| (0.0..=1584.0).contains(x))
+            .ok_or_else(wrong),
+    };
+    Ok(umya_spreadsheet::structs::drawing::spreadsheet::Bevel3d {
+        kind: kind.to_string(),
+        width: pt("width")?,
+        height: pt("height")?,
+    })
+}
+
 /// The paths of a freeform as an `object` edit gives them (`paths`: `[{ w, h, c: [["M", x, y],
 /// ["L", x, y], ["C", x1, y1, x2, y2, x, y], ["Z"]] }]`, in pixels of the shape's box), in EMU.
 fn freeform_paths(
@@ -1240,6 +1333,8 @@ fn freeform_paths(
     Ok(Some(out))
 }
 
+/// Where an object goes: `range` (over its cells), or `at` (a cell) with `dx`, `dy`, `width`,
+/// `height` (pixels). None when the edit gives neither.
 fn place_of(o: &Json) -> Result<Option<Place>> {
     if o.get("range").is_some() {
         return Ok(Some(Place::Cells(range_of(o, "range")?)));
@@ -1842,6 +1937,25 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                             .ok_or_else(|| ras_i18n::trf!("`{key}` は数で指定してください", "`{key}` must be a number")),
                     }
                 };
+                let gradient = match o.get("gradient") {
+                    None | Some(Json::Null) => None,
+                    Some(g) => Some(gradient_of(g)?),
+                };
+                let line_dash = match text("lineDash").as_deref() {
+                    None => None,
+                    Some(d @ ("solid" | "sysDot" | "sysDash" | "dash" | "dashDot" | "lgDash" | "lgDashDot" | "lgDashDotDot")) => Some(d.to_string()),
+                    Some(other) => return Err(ras_i18n::trf!("`lineDash` `{other}` は指定できません（solid / sysDot / sysDash / dash / dashDot / lgDash / lgDashDot / lgDashDotDot）", "`lineDash` `{other}` is not allowed (solid / sysDot / sysDash / dash / dashDot / lgDash / lgDashDot / lgDashDotDot)")),
+                };
+                let soft_edge = match o.get("softEdge") {
+                    None => None,
+                    Some(Json::Null) => Some(None),
+                    Some(v) => Some(Some(v.as_f64().filter(|x| x.is_finite() && (0.0..=100.0).contains(x)).ok_or(ras_i18n::tr!("`softEdge` はぼかしのサイズ 0〜100（ポイント）か null（なし）で指定してください", "`softEdge` must be the size of the soft edges, 0 to 100 (points), or null (none)"))?)),
+                };
+                let bevel = match o.get("bevel") {
+                    None => None,
+                    Some(Json::Null) => Some(None),
+                    Some(b) => Some(Some(bevel_of(b)?)),
+                };
                 let line_width = number("lineWidth", 1584.0)?;
                 if line_width.is_some_and(|w| w < 0.0) {
                     return Err(ras_i18n::tr!("`lineWidth` は 0〜1584（ポイント）で指定してください", "`lineWidth` must be 0 to 1584 (points)").into());
@@ -1974,6 +2088,14 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                                 let x = v.as_f64().filter(|x| x.is_finite() && (1.0..=409.0).contains(x));
                                 format.font_size = Some(x.ok_or(ras_i18n::tr!("`font` の `size` は 1〜409（ポイント）で指定してください", "`size` of `font` must be 1 to 409 (points)"))?);
                             }
+                            // (A shape's text: its color.)
+                            "color" => {
+                                let c = v.as_str().unwrap_or("").trim().trim_start_matches('#');
+                                if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                    return Err(ras_i18n::tr!("`font` の `color` は \"#RRGGBB\" で指定してください", "`color` of `font` must be \"#RRGGBB\"").into());
+                                }
+                                format.fore_color = Some(Some(c.to_ascii_uppercase()));
+                            }
                             "bold" | "italic" | "underline" | "strike" => {
                                 let on = v.as_bool().ok_or_else(|| ras_i18n::trf!("`font` の `{k}` は true か false で指定してください", "`{k}` of `font` must be true or false"))?;
                                 *match k.as_str() {
@@ -1983,11 +2105,13 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                                     _ => &mut format.strike,
                                 } = Some(on);
                             }
-                            _ => return Err(ras_i18n::trf!("`font` の `{k}` は指定できません（name / size / bold / italic / underline / strike）", "`{k}` of `font` is not allowed (name / size / bold / italic / underline / strike)")),
+                            _ => return Err(ras_i18n::trf!("`font` の `{k}` は指定できません（name / size / bold / italic / underline / strike / color）", "`{k}` of `font` is not allowed (name / size / bold / italic / underline / strike / color)")),
                         }
                     }
                 }
-                format.fore_color = color("foreColor")?;
+                if let Some(c) = color("foreColor")? {
+                    format.fore_color = Some(c);
+                }
                 format.back_color = color("backColor")?;
                 format.opaque = match text("backStyle").as_deref() {
                     None => None,
@@ -2025,6 +2149,10 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     shadow: effect("shadow", &["color", "transparency", "blur", "angle", "distance"])?,
                     glow: effect("glow", &["color", "transparency", "size"])?,
                     reflection: effect("reflection", &["transparency", "size", "blur", "distance"])?,
+                    gradient,
+                    line_dash,
+                    soft_edge,
+                    bevel,
                     text_anchor,
                     text_align: match text("textAlign").as_deref() {
                         None => None,
@@ -2074,7 +2202,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     page: int_of(o, "page")?,
                 };
                 if change == (ObjectChange { shape, id, ..Default::default() }) {
-                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`hidden`、`macro`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `hidden`, `macro`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
+                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`gradient`・`lineDash`・`softEdge`・`bevel`、図形の文字の `font`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`hidden`、`macro`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `gradient`, `lineDash`, `softEdge`, `bevel`, a shape's text's `font`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `hidden`, `macro`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
                 }
                 Op::Object { sheet, name, find, change: Box::new(change) }
             }

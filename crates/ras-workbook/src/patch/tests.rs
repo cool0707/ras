@@ -2300,6 +2300,87 @@ fn objects_filled_lined_turned_and_reordered() {
         );
     }
 
+    // 塗りつぶし (グラデーション), 実線/点線, ぼかし, 3-D 書式 (面取り) and the font of its text;
+    // the view gives them back and draws them (an SVG gradient, a filter).
+    let styled = apply(
+        &out,
+        &ops(r##"{"op":"object","name":"正方形/長方形 2","gradient":{"stops":[[0,"#FFFFFF"],[100,"#4472C4"]],"angle":90},"lineDash":"sysDash","softEdge":5,"bevel":{"type":"angle","width":4,"height":3},"font":{"name":"Meiryo","size":14,"bold":true,"underline":true,"color":"#C00000"}}"##),
+    )
+    .unwrap();
+    let sp = shape(&styled, "正方形/長方形 2");
+    for want in [
+        r#"<a:gs pos="100000"><a:srgbClr val="4472C4"></a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="1"></a:lin>"#,
+        r#"<a:prstDash val="sysDash"></a:prstDash>"#,
+        r#"<a:softEdge rad="63500"></a:softEdge>"#,
+        r#"<a:bevelT w="50800" h="38100" prst="angle"></a:bevelT>"#,
+        r#"<a:solidFill><a:srgbClr val="C00000"></a:srgbClr></a:solidFill><a:latin typeface="Meiryo"></a:latin>"#,
+    ] {
+        assert!(sp.contains(want), "{want}: {sp}");
+    }
+    let shown = view(&styled);
+    let obj = shown["sheets"][0]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "正方形/長方形 2")
+        .unwrap();
+    let paint = &obj["paint"];
+    assert_eq!(
+        paint["gradient"]["stops"],
+        json!([[0.0, "#FFFFFF"], [100.0, "#4472C4"]])
+    );
+    assert_eq!(paint["gradient"]["angle"], json!(90.0));
+    assert_eq!(paint["dash"], "sysDash");
+    assert_eq!(paint["softEdge"], json!(5.0));
+    assert_eq!(
+        paint["bevel"],
+        json!({"type": "angle", "width": 4.0, "height": 3.0})
+    );
+    assert_eq!(
+        paint["font"],
+        json!({"name": "Meiryo", "size": 14.0, "bold": true, "italic": false, "underline": true, "color": "#C00000"})
+    );
+    let html = obj["html"].as_str().unwrap_or_default();
+    assert!(
+        html.contains("<linearGradient")
+            && html.contains("<feDiffuseLighting")
+            && html.contains("<feMorphology"),
+        "{html}"
+    );
+    // Taken away: none of the soft edge, the bevel and its scene.
+    let plain = apply(
+        &styled,
+        &ops(r##"{"op":"object","name":"正方形/長方形 2","softEdge":null,"bevel":null,"gradient":{"stops":[[0,"#FFFFFF"],[100,"#000000"]],"path":"circle"}}"##),
+    )
+    .unwrap();
+    let sp = shape(&plain, "正方形/長方形 2");
+    assert!(
+        !sp.contains("softEdge") && !sp.contains("bevelT") && !sp.contains("scene3d"),
+        "{sp}"
+    );
+    assert!(sp.contains(r#"<a:path path="circle">"#), "{sp}");
+    for bad in [
+        r##"{"op":"object","name":"正方形/長方形 2","gradient":{"stops":[[0,"#FFFFFF"]]}}"##,
+        r##"{"op":"object","name":"正方形/長方形 2","gradient":{"stops":[[0,"#FFFFFF"],[120,"#000000"]]}}"##,
+        r#"{"op":"object","name":"正方形/長方形 2","lineDash":"wavy"}"#,
+        r#"{"op":"object","name":"正方形/長方形 2","softEdge":-1}"#,
+        r#"{"op":"object","name":"正方形/長方形 2","bevel":{"type":"round"}}"#,
+        r#"{"op":"object","name":"正方形/長方形 2","font":{"color":"red"}}"#,
+    ] {
+        assert!(
+            parse_ops(&serde_json::from_str(bad).unwrap(), None).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        apply(
+            &out,
+            &ops(r#"{"op":"object","name":"正方形/長方形 2","font":{"strike":true}}"#)
+        )
+        .unwrap_err()
+        .contains("コントロールではない")
+    );
+
     // プロパティ: オブジェクトの位置関係 (the anchor's editAs), オブジェクトを印刷する and
     // ロック (its client data), テキストをロックする (the shape); back to the defaults, the
     // attributes go.

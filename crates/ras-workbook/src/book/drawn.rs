@@ -8,7 +8,7 @@
 use umya_spreadsheet::drawingml::sizes::Sizes;
 use umya_spreadsheet::structs::drawing::spreadsheet::{
     AddError, AddObject, EditAsValues, EditError, Effect as DrawnEffect, NewObject, ObjectEdit,
-    ObjectName, ObjectPlace, Order as DrawnOrder, Which, picture_info,
+    ObjectName, ObjectPlace, Order as DrawnOrder, TextFont, Which, picture_info,
 };
 use umya_spreadsheet::structs::{
     ControlDefaults, ControlEdit, ControlError, ControlFormat, NewActiveX, NewFormControl,
@@ -1098,6 +1098,10 @@ fn control_edit(
         shadow: None,
         glow: None,
         reflection: None,
+        gradient: None,
+        line_dash: None,
+        soft_edge: None,
+        bevel: None,
         placement,
         print,
         locked,
@@ -1231,6 +1235,10 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         shadow,
         glow,
         reflection,
+        gradient,
+        line_dash,
+        soft_edge,
+        bevel,
         placement,
         print,
         locked,
@@ -1239,13 +1247,41 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         rename,
         hidden,
         macro_name,
-        control_format: None,
+        control_format,
     } = change
     else {
         return Err(ras_i18n::trf!(
             "`{name}` はコントロールではないため、ここではフォント・文字の色・背景の色・配置・代替テキストなどは変えられません",
             "`{name}` is not a control, so its font, text color, background color, alignment, alternative text, etc. cannot be changed here"
         ));
+    };
+    // The font of a shape's text (as an ActiveX control's is given; its color the text's).
+    let font = match control_format {
+        None => None,
+        Some(f)
+            if f.strike.is_none()
+                && f.back_color.is_none()
+                && f.opaque.is_none()
+                && f.enabled.is_none()
+                && f.word_wrap.is_none()
+                && f.auto_size.is_none()
+                && !matches!(f.fore_color, Some(None)) =>
+        {
+            Some(TextFont {
+                name: f.font_name.clone(),
+                size: f.font_size,
+                bold: f.bold,
+                italic: f.italic,
+                underline: f.underline,
+                color: f.fore_color.clone().flatten(),
+            })
+        }
+        Some(_) => {
+            return Err(ras_i18n::trf!(
+                "`{name}` はコントロールではないため、ここではフォント（名前・サイズ・太字・斜体・下線・色）のほかは変えられません",
+                "`{name}` is not a control, so only its font (name, size, bold, italic, underline, color) can be changed here"
+            ));
+        }
     };
     let placement = placement_of(placement.as_deref())?;
     let effect = |e: &Option<Option<Effect>>| {
@@ -1264,7 +1300,9 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         place: place.as_ref().map(place_of),
         text: text.clone(),
         fill: fill.clone(),
+        gradient: gradient.clone(),
         line: line.clone(),
+        line_dash: line_dash.clone(),
         line_width: *line_width,
         rotation: *rotation,
         flip_h: *flip_h,
@@ -1282,6 +1320,9 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         shadow: effect(shadow),
         glow: effect(glow),
         reflection: effect(reflection),
+        soft_edge: *soft_edge,
+        bevel: bevel.clone(),
+        font,
         placement,
         print: *print,
         locked: *locked,
