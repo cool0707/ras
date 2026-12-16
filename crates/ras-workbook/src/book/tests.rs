@@ -517,6 +517,36 @@ fn volatile_formulas_keep_their_saved_values_when_asked() {
     assert_eq!(read(&mut opened, "B1", Read::Value), num(a * 2.0));
 }
 
+/// What the formulas with INDIRECT of a workbook opened with its saved values read is learnt
+/// before an edit (`learn_pending`, which RAS on web calls while idle): an edit of a cell they
+/// do not read leaves them as they were saved (it calculated them all before).
+#[test]
+fn formulas_with_indirect_learn_what_they_read_before_an_edit() {
+    let mut file = umya_spreadsheet::new_file();
+    let ws = file.sheet_mut(0).unwrap();
+    ws.cell_mut((1, 1)).set_value_number(1.0);
+    for row in 1..=3 {
+        ws.cell_mut((2, row)).set_formula("INDIRECT(\"A1\")*2");
+        // (Not what the formula gives: whether it is calculated again shows.)
+        ws.cell_mut((2, row)).set_formula_result_number(99.0);
+    }
+    let mut bytes = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&file, Cursor::new(&mut bytes)).unwrap();
+
+    let mut before = Book::open_bytes_as(&bytes, false).unwrap();
+    put(&mut before, "C5", Val::Num(1.0));
+    assert_eq!(read(&mut before, "B1", Read::Value), num(2.0));
+
+    let mut b = Book::open_bytes_as(&bytes, false).unwrap();
+    assert_eq!(b.learn_pending(2), 1);
+    assert_eq!(b.learn_pending(2), 0);
+    assert_eq!(read(&mut b, "B1", Read::Value), num(99.0));
+    put(&mut b, "C5", Val::Num(1.0));
+    assert_eq!(read(&mut b, "B3", Read::Value), num(99.0));
+    put(&mut b, "A1", Val::Num(4.0));
+    assert_eq!(read(&mut b, "B3", Read::Value), num(8.0));
+}
+
 #[test]
 fn formulas_the_engine_does_not_know_keep_their_values() {
     // A workbook saved with a formula calling a VBA function: its saved value stays.

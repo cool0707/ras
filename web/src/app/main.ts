@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -1420,6 +1420,56 @@ function fillStep() {
     else filling = null;
 }
 
+/**
+ * The formulas with INDIRECT, OFFSET and the like of the workbook drawn, whose references the
+ * wasm learns (`learnLive`) a few at a time while the page is idle, once its sheets are read:
+ * until they are learnt, every edit calculates them all (the first edit of a workbook with
+ * twenty thousand of them took a third of a second more). Left when the workbook changes, and
+ * once an edit calculated them.
+ */
+let learning: { bytes: Uint8Array; handle: number } | null = null;
+
+/** The formulas learnt at a time (some milliseconds). */
+const LEARN_STEP = 256;
+
+function learnLater() {
+    if (!book || session || (learning && learning.bytes === book.bytes)) return;
+    learning = { bytes: book.bytes, handle: 0 };
+    learnNext();
+}
+
+function learnNext() {
+    const l = learning;
+    if (!l) return;
+    if (typeof requestIdleCallback === "function") l.handle = requestIdleCallback(learnStep, { timeout: 3000 });
+    else l.handle = window.setTimeout(() => learnStep(null), 50);
+}
+
+function learnStep(deadline: IdleDeadline | null) {
+    const l = learning;
+    if (!l) return;
+    if (!book || book.bytes !== l.bytes || session) {
+        learning = null;
+        return;
+    }
+    // (The sheets still to be read first: the page shows them.)
+    if (filling) return learnNext();
+    const until = performance.now() + Math.min(deadline ? deadline.timeRemaining() : 10, 40);
+    do {
+        let left: number;
+        try {
+            left = learnLive(l.bytes, LEARN_STEP);
+        } catch {
+            left = 0;
+        }
+        if (left === 0) {
+            learning = null;
+            return;
+        }
+    } while (performance.now() < until - 5);
+    learnNext();
+}
+
 /** The sheets of `index` still to be read (`pending`), read once the page is drawn: the visible ones first, in the order of their tabs. */
 function startFilling(index: SheetIndex) {
     const pending = index.filter((x) => x.pending);
@@ -1949,6 +1999,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (drawn && drawn.frame === frame) {
             drawn.ready = true;
             fillLater(true);
+            learnLater();
             prepareMacrosSoon();
         }
         // With the macros enabled, the ribbon has the switch of the run mode.
