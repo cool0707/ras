@@ -581,6 +581,13 @@ fn style_json(st: &Style, theme: &umya_spreadsheet::drawing::Theme) -> Json {
     Json::Object(j)
 }
 
+/// A sheet with cells over this many places (its rows by its columns, of the cells it stores)
+/// is drawn in part at first ([`Book::first_rows`]).
+const PART_FROM: u64 = 30_000;
+/// The rows of a sheet drawn in part at first, at a zoom of 100% ([`Book::first_rows`]): more
+/// than a tall window shows.
+const FIRST_ROWS: u32 = 120;
+
 /// What the grid draws the objects of a sheet with (as the workbook's model has them): what the
 /// page shares among its sheets (the ids of SVG markers, the pictures).
 pub struct Drawing<'a> {
@@ -589,6 +596,10 @@ pub struct Drawing<'a> {
     /// The state of the controls, by sheet name, as the stand-in for Excel has them (the run
     /// mode of the editor's panel): drawn in place of what the file holds.
     pub controls: Option<&'a Json>,
+    /// Only the cells of these rows (first and last, in their order) are drawn, the sheet's
+    /// other cells left out of `cells` (all else of it is drawn): those shown first of a large
+    /// sheet, the others given later in part ([`Book::first_rows`]). None: all of them.
+    pub rows: Option<&'a [(u32, u32)]>,
 }
 
 /// The sizes of a sheet's columns and rows in pixels, as Excel shows them at 100%: those of
@@ -752,6 +763,63 @@ impl Book {
             .sheet)
     }
 
+    /// The rows of the sheet `si` whose cells are drawn first when it is large
+    /// ([`Drawing::rows`]; first and last, in their order): those at its top (past the rows of
+    /// its frozen panes) and around its active cell, as many as a tall window shows at the
+    /// sheet's zoom (the hidden ones not counted). The page is drawn of them sooner: its other
+    /// cells, given later, are most of a large sheet (most of the time it took to open). None
+    /// when the sheet is small enough to be drawn whole at once.
+    pub fn first_rows(&self, si: usize) -> Option<Vec<(u32, u32)>> {
+        let ws = self.file.sheet(si).ok()?;
+        let bounds = self.stored_bounds(si)?;
+        let last = bounds.end.row;
+        if (u64::from(last) + 1) * (u64::from(bounds.end.col) + 1) < PART_FROM {
+            return None;
+        }
+        let zoom = super::sheet_view::zoom(ws).unwrap_or(100).clamp(10, 400);
+        let screen = FIRST_ROWS * 100 / zoom;
+        let hidden: HashSet<u32> = ws
+            .row_dimensions()
+            .iter()
+            .filter(|r| r.hidden() && r.row_num() > 0)
+            .map(|r| r.row_num() - 1)
+            .collect();
+        // (The last of `screen` rows shown from `from` on, down or up.)
+        let shown_to = |from: u32, down: bool| {
+            let (mut r, mut n) = (from, 0);
+            while n < screen && (if down { r < last } else { r > 0 }) {
+                if !hidden.contains(&r) {
+                    n += 1;
+                }
+                r = if down { r + 1 } else { r - 1 };
+            }
+            r
+        };
+        let frozen = super::sheet_view::frozen(ws).map_or(0, |(r, _)| r);
+        let mut list = vec![(0, shown_to(frozen, true))];
+        if let Some((active, _)) = super::sheet_view::selection(ws)
+            && active.row <= last
+        {
+            list.push((shown_to(active.row, false), shown_to(active.row, true)));
+        }
+        list.sort_unstable();
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        for (from, to) in list {
+            match out.last_mut() {
+                Some((_, end)) if from <= end.saturating_add(1) => *end = (*end).max(to),
+                _ => out.push((from, to)),
+            }
+        }
+        // (All of it: drawn whole.)
+        if out
+            .first()
+            .is_some_and(|&(from, to)| from == 0 && to >= last)
+        {
+            return None;
+        }
+        Some(out)
+    }
+
     /// What the conditional formats of the sheet give its cells (those of `shown`), as
     /// [`Book::sheet_drawn`] works it out.
     pub(crate) fn cond_shown(
@@ -882,10 +950,31 @@ impl Book {
             list
         });
         let looks = again.is_some_and(|a| a.looks);
-        let cells = match &only {
-            Some(list) if looks => self.cells_held_at(si, list)?,
-            Some(list) => self.cells_at(si, list)?,
-            None => self.cells_drawn(si, shown)?,
+        // (Of a sheet drawn in part, the rows drawn: `Drawing::rows`.)
+        let window: Option<&[(u32, u32)]> = match again {
+            Some(_) => None,
+            None => drawing.and_then(|d| d.rows),
+        };
+        let in_window =
+            |row: u32| window.is_none_or(|w| w.iter().any(|(a, b)| *a <= row && row <= *b));
+        let cells = match (&only, window) {
+            (Some(list), _) if looks => self.cells_held_at(si, list)?,
+            (Some(list), _) => self.cells_at(si, list)?,
+            (None, Some(w)) => {
+                let mut cells = Vec::new();
+                for &(from, to) in w {
+                    if from > end.row {
+                        break;
+                    }
+                    let part = RangeRef::new(
+                        CellRef::new(from, 0),
+                        CellRef::new(to.min(end.row), end.col),
+                    );
+                    cells.extend(self.cells_drawn(si, part)?);
+                }
+                cells
+            }
+            (None, None) => self.cells_drawn(si, shown)?,
         };
         let mut by_at: AtMap<&CellInfo> = cells.iter().map(|c| ((c.at.row, c.at.col), c)).collect();
 
@@ -1059,6 +1148,7 @@ impl Book {
                     for (col, row, c) in ws.cells() {
                         let p = at_of(col, row);
                         if shown.contains(p)
+                            && in_window(p.row)
                             && !by_at.contains_key(&(p.row, p.col))
                             && own(col, row, c)
                         {
@@ -1067,7 +1157,7 @@ impl Book {
                     }
                     // Empty cells a table or a conditional format draws.
                     for (row, col) in tables.keys().chain(cond.keys()) {
-                        if shown.contains(CellRef::new(*row, *col)) {
+                        if shown.contains(CellRef::new(*row, *col)) && in_window(*row) {
                             at.push((*row, *col));
                         }
                     }

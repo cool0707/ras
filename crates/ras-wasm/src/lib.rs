@@ -1362,6 +1362,10 @@ pub fn view_page_first(
     // (The sheets kept as they were written, not copied: megabytes for a large sheet.)
     drawn.cache = view::SheetCache::lending();
     let parted = std::rc::Rc::new(view::Parted::default());
+    // Of a large sheet, the cells of the rows shown first; the others are given in part
+    // ([`more_live`]) once the page is drawn.
+    let si = (0..count).find(|&i| named(i) == first);
+    let rows = si.and_then(|si| b.book.first_rows(si));
     let mut data = view::data_first(
         &mut b.book,
         name,
@@ -1370,8 +1374,12 @@ pub fn view_page_first(
         Some(&mut drawn.cache),
         &first,
         &parted,
+        rows.as_deref(),
     )
     .map_err(err)?;
+    if let (Some(si), Some(rows)) = (si, &rows) {
+        drawn.owed = rows_left(&mut b.book, si, rows, limits);
+    }
     data["editable"] = true.into();
     data["host"] = "parent".into();
     data["functions"] = view::functions();
@@ -1379,12 +1387,20 @@ pub fn view_page_first(
     if excel == Some(true) {
         excel_data(&mut data, bytes);
     }
-    // (What the page that draws it needs of the sheets, not to read megabytes of data again.)
+    // (What the page that draws it needs of the sheets, not to read megabytes of data again.
+    // `later`: the sheet drawn first with some of its rows, the others given by `more_live`.)
+    let later = !drawn.owed.is_empty();
     let index: Vec<Json> = data["sheets"]
         .as_array()
         .map(|list| {
             list.iter()
-                .map(|s| json!({ "name": s["name"], "visible": s["visible"], "pending": s["pending"] }))
+                .map(|s| {
+                    let mut x = json!({ "name": s["name"], "visible": s["visible"], "pending": s["pending"] });
+                    if later && s["name"].as_str() == Some(first.as_str()) {
+                        x["later"] = true.into();
+                    }
+                    x
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -1395,6 +1411,43 @@ pub fn view_page_first(
     PARTED.with(|p| *p.borrow_mut() = Some((bytes.to_vec(), parted)));
     keep_read(bytes, b);
     Ok(vec![out, text(&Json::Array(index))])
+}
+
+/// The cells of the sheet `si` of `b` that [`view_page_first`] left out, drawing only those of
+/// the rows `rows` (first and last, in their order; [`book::Book::first_rows`]): the other rows
+/// of its used range, as the page is given them ([`kept::Drawn::owed`]), at most `limits`.
+fn rows_left(
+    b: &mut book::Book,
+    si: usize,
+    rows: &[(u32, u32)],
+    limits: (u32, u32),
+) -> Vec<(usize, ras_workbook::RangeRef)> {
+    use ras_workbook::{CellRef, RangeRef};
+    let Some(used) = b.used_range(si) else {
+        return Vec::new();
+    };
+    let (last, cols) = (
+        used.end.row.min(limits.0.saturating_sub(1)),
+        used.end.col.min(limits.1.saturating_sub(1)),
+    );
+    let mut out = Vec::new();
+    let mut next = 0u32;
+    let mut put = |from: u32, to: u32| {
+        if from <= to && from <= last {
+            out.push((
+                si,
+                RangeRef::new(CellRef::new(from, 0), CellRef::new(to.min(last), cols)),
+            ));
+        }
+    };
+    for &(from, to) in rows {
+        if from > next {
+            put(next, from - 1);
+        }
+        next = next.max(to.saturating_add(1));
+    }
+    put(next, last);
+    out
 }
 
 /// The sheets `names` of the workbook [`view_page_first`] drew of the file `bytes`, as
@@ -1878,6 +1931,7 @@ pub fn draw_ahead(name: &str, excel: Option<bool>) -> Result<Option<String>, JsE
             Some(&mut drawn.cache),
             &first,
             &parted,
+            None,
         )?;
         let rest = pending_order(&data);
         drawn.cache.keep_lent(&mut data);
@@ -2036,6 +2090,33 @@ fn live_drawn(
     live_drawn_as(live, name, excel, changes, false, near)
 }
 
+/// [`live_drawn`] of at most `most` of the cells the page was not given yet
+/// ([`kept::Drawn::patch_owed`]).
+fn live_owed(live: &mut Live, name: &str, excel: Option<bool>, most: u64) -> Result<Json, JsError> {
+    let limits = view_limits(excel);
+    let key = drawn_key(limits, None);
+    let base = live.base().to_vec();
+    let Some(mut drawn) = DRAWN
+        .with(|d| d.borrow_mut().take())
+        .filter(|d| d.key == key && d.bytes == base)
+    else {
+        return live_drawn(live, name, excel, Default::default(), None);
+    };
+    let out = match drawn.patch_owed(live.book(), limits, most) {
+        Ok(Some(patch)) => {
+            drawn.cache.reuse.clear();
+            DRAWN.with(|d| *d.borrow_mut() = Some(drawn));
+            return Ok(json!({ "patch": patch }));
+        }
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+    };
+    DRAWN.with(|d| *d.borrow_mut() = Some(drawn));
+    out?;
+    // (Given whole: with the cells left.)
+    live_drawn_as(live, name, excel, Default::default(), true, None)
+}
+
 /// [`live_drawn`]; `whole`: never in part (the sheets drawn that are no longer kept are drawn
 /// again whole, the others taken as they were drawn).
 fn live_drawn_as(
@@ -2167,23 +2248,40 @@ pub fn undo_live(
 }
 
 /// The cells an edit or a step undone changed that the page was not given yet (a patch with
-/// `"more": true`, [`edit_live`]): as [`edit_live`] answers without `undo`, the patch having
+/// `"more": true`, [`edit_live`]), and those of the rows of a large sheet [`view_page_first`]
+/// left out (`later` in its index): as [`edit_live`] answers without `undo`, the patch having
 /// `"rest": true` (nothing was edited: the page takes the cells as it is, whatever it is
 /// doing). None when it was given them all (with what changed after them).
+///
+/// `most`: at most so many cells (as places, rows by columns: the rows of them in their order),
+/// the patch then having `"more": true` when some are left, which a later call gives.
 #[wasm_bindgen(js_name = moreLive)]
-pub fn more_live(bytes: &[u8], name: &str, excel: Option<bool>) -> Result<Option<String>, JsError> {
+pub fn more_live(
+    bytes: &[u8],
+    name: &str,
+    excel: Option<bool>,
+    most: Option<u32>,
+) -> Result<Option<String>, JsError> {
     let owed = DRAWN.with(|d| {
         d.borrow()
             .as_ref()
             .is_some_and(|d| d.bytes == bytes && !d.owed.is_empty())
     });
-    if !owed || !LIVE.with(|l| l.borrow().as_ref().is_some_and(|l| l.base() == bytes)) {
+    // (The workbook kept open, else the one read as it was drawn, which is kept open now.)
+    let kept = LIVE.with(|l| l.borrow().as_ref().is_some_and(|l| l.base() == bytes))
+        || READ.with(|r| {
+            r.borrow()
+                .as_ref()
+                .is_some_and(|(b, _)| b.as_slice() == bytes)
+        });
+    if !owed || !kept {
         return Ok(None);
     }
-    let Some(mut live) = LIVE.with(|l| l.borrow_mut().take()) else {
-        return Ok(None);
+    let mut live = live_of(bytes)?;
+    let out = match most {
+        Some(most) => live_owed(&mut live, name, excel, u64::from(most)),
+        None => live_drawn(&mut live, name, excel, Default::default(), None),
     };
-    let out = live_drawn(&mut live, name, excel, Default::default(), None);
     LIVE.with(|l| *l.borrow_mut() = Some(live));
     let mut out = out?;
     out["live"] = true.into();
@@ -3652,6 +3750,169 @@ mod tests {
     }
 
     #[test]
+    fn a_large_sheet_is_drawn_first_with_the_rows_shown_and_given_the_others_in_parts() {
+        use ras_workbook::RangeRef;
+        const ROWS: u32 = 5000;
+        let mut b = book::Book::new_book();
+        let cols = ["A", "B", "C", "D", "E", "F", "G"];
+        for (i, col) in cols.iter().enumerate() {
+            let list: Vec<Vec<book::Val>> = (0..ROWS)
+                .map(|r| vec![book::Val::Num(f64::from(r * 10) + i as f64)])
+                .collect();
+            let range = RangeRef::parse(&format!("{col}1:{col}{ROWS}")).unwrap();
+            b.set_values(0, range, &list).unwrap();
+        }
+        let formulas: Vec<Vec<book::Val>> = (1..=ROWS)
+            .map(|r| vec![book::Val::Text(format!("=A{r}+B{r}"))])
+            .collect();
+        let all_h = RangeRef::parse(&format!("H1:H{ROWS}")).unwrap();
+        b.set_formulas(0, all_h, &formulas, false).unwrap();
+        let bytes = b.to_bytes().unwrap();
+        // The cells of a sheet of the page's data or of a patch, by their place.
+        type Cells = std::collections::BTreeMap<(u64, u64), Json>;
+        let put = |into: &mut Cells, list: &[Json]| {
+            for c in list {
+                into.insert(
+                    (c["r"].as_u64().unwrap(), c["c"].as_u64().unwrap()),
+                    c.clone(),
+                );
+            }
+        };
+        let patch_cells = |text: &str| -> (Json, Vec<Json>, Vec<(u64, u64)>) {
+            let mut lines = text.split('\n');
+            let out: Json = serde_json::from_str(lines.next().unwrap()).unwrap();
+            let sheet = &out["patch"]["sheets"][0];
+            let cells = match sheet["cellsText"].as_u64() {
+                Some(at) => serde_json::from_str(lines.nth(at as usize).unwrap()).unwrap(),
+                None => sheet["cells"].as_array().cloned().unwrap_or_default(),
+            };
+            let gone = sheet["gone"]
+                .as_array()
+                .map(|g| {
+                    g.iter()
+                        .map(|p| (p[0].as_u64().unwrap(), p[1].as_u64().unwrap()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (out, cells, gone)
+        };
+        let first = view_page_first(&bytes, "b.xlsx", Some(true), None)
+            .ok()
+            .unwrap();
+        let index: Json = serde_json::from_str(&first[1]).unwrap();
+        assert_eq!(index[0]["later"], true, "{index}");
+        let data: Json = serde_json::from_str(&first[0]).unwrap();
+        let mut have = Cells::new();
+        put(&mut have, data["sheets"][0]["cells"].as_array().unwrap());
+        // The rows a window shows, not all of them; the sheet as large as it is.
+        let last = have.keys().map(|k| k.0).max().unwrap();
+        assert!((100..400).contains(&last), "{last}");
+        assert_eq!(data["sheets"][0]["rows"], ROWS);
+        // The others a part at a time, the last without `more`.
+        let parts = std::cell::Cell::new(0);
+        let taken = |have: &mut Cells, most: u32| -> bool {
+            let Some(text) = more_live(&bytes, "b.xlsx", Some(true), Some(most))
+                .ok()
+                .unwrap()
+            else {
+                return false;
+            };
+            let (out, cells, gone) = patch_cells(&text);
+            assert_eq!(out["patch"]["rest"], true);
+            for g in gone {
+                have.remove(&g);
+            }
+            put(have, &cells);
+            parts.set(parts.get() + 1);
+            out["patch"]["more"] == true
+        };
+        while taken(&mut have, 8000) {}
+        assert!(parts.get() >= 4, "{}", parts.get());
+        assert!(
+            more_live(&bytes, "b.xlsx", Some(true), Some(8000))
+                .ok()
+                .unwrap()
+                .is_none()
+        );
+        let whole: Json = serde_json::from_str(
+            &view_page_data(&bytes, "b.xlsx", None, "", true, Some(true))
+                .ok()
+                .unwrap(),
+        )
+        .unwrap();
+        let mut all = Cells::new();
+        put(&mut all, whole["sheets"][0]["cells"].as_array().unwrap());
+        assert_eq!(have.len(), all.len());
+        assert!(
+            have == all,
+            "the cells given in parts are not those of the sheet drawn whole"
+        );
+
+        // Rows inserted at the top while some are still to be given: the page moves those it
+        // has, the others come where they are now.
+        let first = view_page_first(&bytes, "b.xlsx", Some(true), None)
+            .ok()
+            .unwrap();
+        let data: Json = serde_json::from_str(&first[0]).unwrap();
+        let mut have = Cells::new();
+        put(&mut have, data["sheets"][0]["cells"].as_array().unwrap());
+        assert!(taken(&mut have, 8000));
+        let near = r#"{"sheet":"Sheet1","rows":[[0,127]]}"#;
+        let edited = edit_live(
+            &bytes,
+            r#"[{"op":"insert","range":"A1:A3","shift":"down"}]"#,
+            "b.xlsx",
+            Some(true),
+            Some(near.to_string()),
+        )
+        .ok()
+        .unwrap();
+        let (out, cells, gone) = patch_cells(&edited);
+        assert_eq!(out["patch"]["more"], true, "{out}");
+        let shift = &out["patch"]["sheets"][0]["shift"][0];
+        assert_eq!(shift["at"], 0, "{out}");
+        // (As the page moves the cells it has: those of column A down by 3.)
+        let moved: Cells = have
+            .into_iter()
+            .map(|((r, c), mut cell)| {
+                if c == 0 {
+                    cell["r"] = (r + 3).into();
+                    ((r + 3, c), cell)
+                } else {
+                    ((r, c), cell)
+                }
+            })
+            .collect();
+        let mut have = moved;
+        for g in gone {
+            have.remove(&g);
+        }
+        put(&mut have, &cells);
+        while taken(&mut have, 8000) {}
+        let now = live_bytes(&bytes).ok().unwrap();
+        let whole: Json = serde_json::from_str(
+            &view_page_data(&now, "b.xlsx", None, "", true, Some(true))
+                .ok()
+                .unwrap(),
+        )
+        .unwrap();
+        let mut all = Cells::new();
+        put(&mut all, whole["sheets"][0]["cells"].as_array().unwrap());
+        let differ: Vec<_> = all
+            .iter()
+            .filter(|(k, v)| have.get(k) != Some(v))
+            .map(|(k, _)| *k)
+            .take(5)
+            .collect();
+        assert!(
+            differ.is_empty() && have.len() == all.len(),
+            "{differ:?} {} {}",
+            have.len(),
+            all.len()
+        );
+    }
+
+    #[test]
     fn many_cells_that_changed_are_given_as_text_and_those_far_from_the_rows_shown_later() {
         use ras_workbook::RangeRef;
         const ROWS: u32 = 6000;
@@ -3713,7 +3974,7 @@ mod tests {
         assert_eq!(cells.len() as u32, ROWS);
         assert_eq!(shown(&cells, 5999), "17997");
         assert!(
-            more_live(&bytes, "b.xlsx", Some(true))
+            more_live(&bytes, "b.xlsx", Some(true), None)
                 .ok()
                 .unwrap()
                 .is_none()
@@ -3727,7 +3988,7 @@ mod tests {
         assert_eq!(shown(&cells, 3010), "12040");
         assert_eq!(shown(&cells, 128), Json::Null);
         // Then the others, when asked for: once.
-        let rest = more_live(&bytes, "b.xlsx", Some(true))
+        let rest = more_live(&bytes, "b.xlsx", Some(true), None)
             .ok()
             .unwrap()
             .unwrap();
@@ -3741,7 +4002,7 @@ mod tests {
         assert_eq!(shown(&cells, 5999), "23996");
         assert_eq!(shown(&cells, 100), Json::Null);
         assert!(
-            more_live(&bytes, "b.xlsx", Some(true))
+            more_live(&bytes, "b.xlsx", Some(true), None)
                 .ok()
                 .unwrap()
                 .is_none()
@@ -3763,7 +4024,7 @@ mod tests {
         assert_eq!(cells.len() as u32, ROWS - 128 - 64 + 1);
         assert_eq!(shown(&cells, 5999), "29995");
         assert!(
-            more_live(&bytes, "b.xlsx", Some(true))
+            more_live(&bytes, "b.xlsx", Some(true), None)
                 .ok()
                 .unwrap()
                 .is_none()
@@ -3794,7 +4055,7 @@ mod tests {
         assert_eq!(out["patch"]["more"], true, "{out}");
         assert_eq!(shown(&cells, 100), "500");
         let (_, cells, _) = read(
-            &more_live(&bytes, "b.xlsx", Some(true))
+            &more_live(&bytes, "b.xlsx", Some(true), None)
                 .ok()
                 .unwrap()
                 .unwrap(),

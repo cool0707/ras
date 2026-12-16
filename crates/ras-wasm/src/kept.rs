@@ -203,6 +203,32 @@ fn take_far(b: &book::Book, changes: &mut Changes, near: &Near) -> Vec<(usize, R
     far
 }
 
+/// Takes out of `owed` its first ranges, at most `most` cells of them (at least a row), the
+/// rows of a range cut where they reach it.
+fn owed_part(owed: &mut Vec<(usize, RangeRef)>, most: u64) -> Vec<(usize, RangeRef)> {
+    let mut out = Vec::new();
+    let mut left = most.max(1);
+    while left > 0 && !owed.is_empty() {
+        let (si, r) = owed[0];
+        if r.count() <= left {
+            left -= r.count();
+            out.push(owed.remove(0));
+            continue;
+        }
+        let width = u64::from(r.end.col - r.start.col) + 1;
+        let rows = u32::try_from((left / width).max(1)).unwrap_or(u32::MAX);
+        let to = r.start.row.saturating_add(rows - 1).min(r.end.row);
+        out.push((si, RangeRef::new(r.start, CellRef::new(to, r.end.col))));
+        if to < r.end.row {
+            owed[0].1 = RangeRef::new(CellRef::new(to + 1, r.start.col), r.end);
+        } else {
+            owed.remove(0);
+        }
+        break;
+    }
+    out
+}
+
 /// The sheets a page drew of a workbook, and what they were drawn with: the file of the
 /// workbook drawn, the rows and columns, the state of the controls (a program's); and what
 /// changed that was not given in part ([`Drawn::patch`]), to give when the workbook is given
@@ -246,9 +272,20 @@ impl Drawn {
         mut changes: Changes,
         near: Option<&Near>,
     ) -> Result<Option<Json>, JsError> {
-        self.owe(&mut changes);
-        if let Some(near) = near {
-            self.owed = take_far(b, &mut changes, near);
+        match near {
+            // (The cells owed stay so, where the edit moved them: the page asks for them once it
+            // has drawn these. Those of a large sheet drawn in part, given with the edit, would
+            // have it drawn again whole.)
+            Some(near) => {
+                let mut held = Changes {
+                    cells: std::mem::take(&mut self.owed),
+                    ..Default::default()
+                };
+                held.moved_by(&changes.moves);
+                self.owed = held.cells;
+                self.owed.extend(take_far(b, &mut changes, near));
+            }
+            None => self.owe(&mut changes),
         }
         match self.patch(b, limits, changes, None, &[]) {
             Ok(Some(mut patch)) => {
@@ -258,6 +295,36 @@ impl Drawn {
                 Ok(Some(patch))
             }
             // (Given whole: with the cells left.)
+            Ok(None) => Ok(None),
+            Err(e) => {
+                self.owed.clear();
+                Err(e)
+            }
+        }
+    }
+
+    /// Of the cells the page was not given yet ([`Drawn::owed`]), at most `most` (rows of them,
+    /// in their order), as a patch with `"more": true` when some are left
+    /// ([`Drawn::patch`]: None when the page is to be given the workbook whole again).
+    pub fn patch_owed(
+        &mut self,
+        b: &mut book::Book,
+        limits: (u32, u32),
+        most: u64,
+    ) -> Result<Option<Json>, JsError> {
+        let cells = owed_part(&mut self.owed, most);
+        let changes = Changes {
+            cells,
+            ..Default::default()
+        };
+        let controls = self.controls.clone();
+        match self.patch(b, limits, changes, controls, &[]) {
+            Ok(Some(mut patch)) => {
+                if !self.owed.is_empty() {
+                    patch["more"] = true.into();
+                }
+                Ok(Some(patch))
+            }
             Ok(None) => Ok(None),
             Err(e) => {
                 self.owed.clear();

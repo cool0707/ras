@@ -73,11 +73,12 @@ const TIME_FORMAT: &str = "h:mm:ss";
 /// The number format a Japanese Excel shows a cell by, and says its `NumberFormatLocal` is.
 pub fn local_format(code: &str) -> &str {
     // The system's long date and time (`[$-F800]`, `[$-F400]`), as Japanese Windows has them.
-    let system = code.get(..8).map(str::to_ascii_uppercase);
-    match system.as_deref() {
-        Some("[$-F800]") => return "yyyy\"年\"m\"月\"d\"日\"",
-        Some("[$-F400]") => return "h:mm:ss",
-        _ => {}
+    let system = code.get(..8).unwrap_or_default();
+    if system.eq_ignore_ascii_case("[$-F800]") {
+        return "yyyy\"年\"m\"月\"d\"日\"";
+    }
+    if system.eq_ignore_ascii_case("[$-F400]") {
+        return "h:mm:ss";
     }
     match code {
         DATE_FORMAT => "yyyy/m/d",
@@ -89,11 +90,26 @@ pub fn local_format(code: &str) -> &str {
 
 /// The number format of a style, as the file has it ("General" without one).
 fn style_format_code(style: &umya_spreadsheet::Style) -> String {
+    format_code(style).to_string()
+}
+
+/// [`style_format_code`], as the style has it.
+fn format_code(style: &umya_spreadsheet::Style) -> &str {
     style
         .number_format()
-        .map(|f| f.format_code().to_string())
+        .map(|f| f.format_code())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "General".into())
+        .unwrap_or("General")
+}
+
+/// The style of the cell stored at `at` (`None`: no cell is, the row's or the column's is the
+/// cell's: [`Book::style_at`]).
+fn stored_style(
+    file: &umya_spreadsheet::Workbook,
+    si: usize,
+    at: CellRef,
+) -> Option<&umya_spreadsheet::Style> {
+    file.sheet(si).ok()?.cell(coord(at)).map(|c| c.style())
 }
 
 /// The number format of a style as a Japanese Excel shows it: a built-in format as Japanese
@@ -102,19 +118,56 @@ fn style_format_code(style: &umya_spreadsheet::Style) -> String {
 /// file has it (`"$"#,##0.00_);[Red]\("$"#,##0.00\)` for id 8 of a workbook made in the United
 /// States): `NumberingFormat::is_built_in`.
 fn style_shown_code(style: &umya_spreadsheet::Style) -> String {
+    shown_code(style).to_string()
+}
+
+/// [`style_shown_code`], as the style has it (a cell's is worked out for each cell drawn).
+fn shown_code(style: &umya_spreadsheet::Style) -> &str {
     if let Some(code) = style
         .number_format()
         .filter(|f| f.is_built_in())
         .map(|f| f.number_format_id())
         .and_then(local_builtin)
     {
-        return code.to_string();
-    }
-    let code = style_format_code(style);
-    if code == "General" {
         return code;
     }
-    local_format(&code).to_string()
+    match style.number_format().map(|f| f.format_code()) {
+        Some(code) if !code.is_empty() && code != "General" => local_format(code),
+        _ => "General",
+    }
+}
+
+/// The number formats parsed, by their codes. (Looked up for each cell drawn: a few codes, short,
+/// hashed as FNV-1a does.)
+type Formats = HashMap<String, NumberFormat, std::hash::BuildHasherDefault<CodeHasher>>;
+
+#[derive(Default)]
+struct CodeHasher(u64);
+
+impl std::hash::Hasher for CodeHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        };
+        for b in bytes {
+            h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The number format of `code`, parsed once.
+fn format_in<'a>(formats: &'a mut Formats, code: &str) -> &'a NumberFormat {
+    if !formats.contains_key(code) {
+        formats.insert(code.to_string(), NumberFormat::parse(code));
+    }
+    &formats[code]
 }
 
 /// The built-in number formats (a `numFmtId` without a `numFmt` of the file) whose code a
@@ -446,7 +499,7 @@ pub struct Book {
     last_order: Option<live::Order>,
     names: Names,
     /// Number formats parsed so far.
-    formats: HashMap<String, NumberFormat>,
+    formats: Formats,
     /// While `rebuild`: the graph was built again already, for a formula entered in manual
     /// calculation (the formulas still wait to be calculated).
     graph_built: bool,
@@ -620,7 +673,7 @@ impl Book {
             shifted: Vec::new(),
             last_order: None,
             names: Names::default(),
-            formats: HashMap::new(),
+            formats: Formats::default(),
             graph_built: false,
             loops_found: false,
             advanced: HashMap::new(),
@@ -1752,27 +1805,29 @@ impl Book {
 
     /// The number format a Japanese Excel shows the cell by: a built-in format as Japanese Excel
     /// has it (`local_builtin`), the others as `local_format` spells them.
-    fn shown_format_code(&self, si: usize, at: CellRef) -> String {
-        let Ok(ws) = self.file.sheet(si) else {
-            return "General".into();
-        };
-        match ws.cell(coord(at)) {
-            Some(c) => style_shown_code(c.style()),
-            None => style_shown_code(&self.style_at(si, at)),
+    fn shown_format_code(&self, si: usize, at: CellRef) -> std::borrow::Cow<'_, str> {
+        match stored_style(&self.file, si, at) {
+            Some(st) => shown_code(st).into(),
+            None => style_shown_code(&self.style_at(si, at)).into(),
         }
     }
 
     fn format(&mut self, code: &str) -> &NumberFormat {
-        if !self.formats.contains_key(code) {
-            self.formats
-                .insert(code.to_string(), NumberFormat::parse(code));
-        }
-        &self.formats[code]
+        format_in(&mut self.formats, code)
     }
 
     fn is_date_format(&mut self, si: usize, at: CellRef) -> bool {
-        let code = self.number_format_code(si, at);
-        code != "General" && self.format(&code).is_date()
+        // (`number_format_code`, borrowed of the cell beside the formats worked out: asked of
+        // each number read.)
+        let owned;
+        let code = match stored_style(&self.file, si, at) {
+            Some(st) => format_code(st),
+            None => {
+                owned = style_format_code(&self.style_at(si, at));
+                &owned
+            }
+        };
+        code != "General" && format_in(&mut self.formats, code).is_date()
     }
 
     /// Whether `Range.Value` of a number in the cell is a `Date`: its format shows a year, a
@@ -1901,7 +1956,15 @@ impl Book {
 
     /// What the cell shows and the color its number format gives it (`[Red]`).
     fn formatted(&mut self, si: usize, at: CellRef, value: &Value) -> gridcraft_numfmt::Formatted {
-        let code = self.shown_format_code(si, at);
+        // (`shown_format_code`, borrowed of the cell beside the formats worked out.)
+        let owned;
+        let code = match stored_style(&self.file, si, at) {
+            Some(st) => shown_code(st),
+            None => {
+                owned = style_shown_code(&self.style_at(si, at));
+                &owned
+            }
+        };
         match value {
             Value::Empty => gridcraft_numfmt::Formatted::default(),
             Value::Error(CellError::Circ) => gridcraft_numfmt::Formatted {
@@ -1915,10 +1978,11 @@ impl Book {
                     ..Default::default()
                 }
             }
-            _ => {
-                let sys = self.date_system;
-                gridcraft_numfmt::format_value(value, self.format(&code), sys)
-            }
+            _ => gridcraft_numfmt::format_value(
+                value,
+                format_in(&mut self.formats, code),
+                self.date_system,
+            ),
         }
     }
 
@@ -2278,11 +2342,15 @@ impl Book {
             r = Some(r.map_or(RangeRef::cell(*at), |x| x.union(&RangeRef::cell(*at))));
         }
         // Formatted cells count too, as in Excel.
-        if let Ok(ws) = self.file.sheet(si) {
-            for (col, row, _) in ws.cells() {
-                let at = at_of(col, row);
-                r = Some(r.map_or(RangeRef::cell(at), |x| x.union(&RangeRef::cell(at))));
-            }
+        // (Their bounds: the first and the last of each row.)
+        if let Some((c0, r0, c1, r1)) = self
+            .file
+            .sheet(si)
+            .ok()
+            .and_then(|ws| ws.cell_collection().bounds_where(|_| true))
+        {
+            let all = RangeRef::new(at_of(c0, r0), at_of(c1, r1));
+            r = Some(r.map_or(all, |x| x.union(&all)));
         }
         r
     }

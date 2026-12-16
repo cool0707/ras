@@ -900,6 +900,16 @@ async function startSession() {
     // runs, instead of being made again of the whole workbook (most of what enabling the
     // macros of a large workbook took). `kept`: the page, the print of what it drew, its sheet.
     let kept: { frame: Window; print: string; sheet: string | null } | null = null;
+    // (The rows left out of a large sheet drawn first, given now: the page then has what the
+    // worker drew.)
+    if (filling && filling.rows && filling.book === opened) {
+        while (moreRows());
+        filling.rows = false;
+        if (!filling.names.length) {
+            clearTimeout(filling.timer);
+            filling = null;
+        }
+    }
     const d = drawn;
     if (spare && spare.of === opened && spare.bytes === opened.bytes && spare.digits === digitsTold && d && d.frame && pageShown(d) && !filling && !prepared) {
         const print = viewPrint(opened.bytes);
@@ -1373,14 +1383,22 @@ function releaseLater() {
 let prepared: { bytes: Uint8Array; data: string; index: SheetIndex } | null = null;
 
 /** The sheets of the data of a page: their names, whether they are visible and still to be read. */
-type SheetIndex = { name: string; pending?: boolean; visible?: string }[];
+type SheetIndex = { name: string; pending?: boolean; visible?: string; later?: boolean }[];
 
 /**
  * The sheets of the workbook drawn first (`viewPageFirst`) still to be read (`pending` on the
  * page), read one at a time once it is drawn and posted to it (`{ type: "sheets", ... }`), the
  * page staying usable in between. Left when the workbook changes.
+ *
+ * Before them, `rows`: the cells of the rows of a large sheet drawn first that it left out
+ * (`later` in its index: it drew those shown first), given a part at a time (`moreLive`, a patch
+ * the page takes whatever it is doing). Of the workbook `book`: what is typed into it meanwhile
+ * is given with them (and those cells, where the edits moved them).
  */
-let filling: { bytes: Uint8Array; names: string[]; timer: number } | null = null;
+let filling: { bytes: Uint8Array; names: string[]; timer: number; rows: boolean; book: OpenBook } | null = null;
+
+/** The cells (as places, rows by columns) of the rows left out given at a time (`filling.rows`): some tens of milliseconds. */
+const ROWS_STEP = 20_000;
 
 function fillLater(first = false) {
     const f = filling;
@@ -1395,6 +1413,14 @@ function fillStep() {
     if (!f) return;
     f.timer = 0;
     const d = drawn;
+    if (f.rows) {
+        if (!book || book !== f.book || session || !d || !d.ready || !d.frame) {
+            filling = null;
+            return;
+        }
+        if (moreRows()) return fillLater();
+        f.rows = false;
+    }
     if (!book || book.bytes !== f.bytes || session || !d || !d.ready || !d.frame) {
         filling = null;
         return;
@@ -1470,10 +1496,24 @@ function learnStep(deadline: IdleDeadline | null) {
     learnNext();
 }
 
-/** The sheets of `index` still to be read (`pending`), read once the page is drawn: the visible ones first, in the order of their tabs. */
+/**
+ * Of the rows of a large sheet left out when it was drawn, or of the cells an edit changed far
+ * from those shown (`moreLive`), a part given to the page: whether there are more.
+ */
+function moreRows(): boolean {
+    if (!book || session) return false;
+    const rest = moreLive(book.bytes, book.name, true, ROWS_STEP);
+    if (rest === undefined) return false;
+    const out = readPatch<{ patch?: Patch & { more?: boolean }; data?: boolean }>(rest, (o) => o.patch);
+    showLive(out);
+    return !!out.patch?.more;
+}
+
+/** The sheets of `index` still to be read (`pending`), read once the page is drawn: the visible ones first, in the order of their tabs; before them, the rows left out of the sheet drawn first (`later`). */
 function startFilling(index: SheetIndex) {
     const pending = index.filter((x) => x.pending);
-    if (book && pending.length) filling = { bytes: book.bytes, names: [...pending.filter((x) => x.visible === "visible"), ...pending.filter((x) => x.visible !== "visible")].map((x) => x.name), timer: 0 };
+    const rows = index.some((x) => x.later);
+    if (book && (pending.length || rows)) filling = { bytes: book.bytes, names: [...pending.filter((x) => x.visible === "visible"), ...pending.filter((x) => x.visible !== "visible")].map((x) => x.name), timer: 0, rows, book };
 }
 
 /**
@@ -1977,9 +2017,13 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
     if (m.type === "more") {
         // (The cells the last edit changed far from the rows shown, now that those near them
         // are drawn. Nothing when they were given with what changed since.)
-        if (!book || session) return;
-        const rest = moreLive(book.bytes, book.name, true);
-        if (rest !== undefined) showLive(readPatch<{ patch?: Patch; data?: boolean }>(rest, (o) => o.patch));
+        // (A part at a time, the others after it: `filling.rows`.)
+        if (!moreRows() || !book) return;
+        if (filling) {
+            filling.rows = true;
+            filling.book = book;
+        } else filling = { bytes: book.bytes, names: [], timer: 0, rows: true, book };
+        fillLater();
         return;
     }
     if (m.type === "redraw") {
