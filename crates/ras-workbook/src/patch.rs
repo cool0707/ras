@@ -593,6 +593,9 @@ pub struct ObjectChange {
     /// The adjust values of a preset shape (`a:avLst` of its `prstGeom`: `adj`, `adj1`, ...),
     /// as its 調整ハンドル change them; the others it has stay.
     pub adjust: Option<Vec<(String, i64)>>,
+    /// The paths of a freeform (`a:custGeom`) in place of those it has, as 頂点の編集 changes
+    /// them (in EMU of each path's box).
+    pub freeform: Option<Vec<umya_spreadsheet::structs::drawing::spreadsheet::FreeformPath>>,
     /// Its place among the objects drawn over one another.
     pub order: Option<Order>,
     pub delete: bool,
@@ -1175,6 +1178,68 @@ fn shape_id_of(o: &Json) -> Option<ShapeId> {
 
 /// Where an object goes: `range` (over its cells), or `at` (a cell) with `dx`, `dy`, `width`,
 /// `height` (pixels). None when the edit gives neither.
+/// The paths of a freeform as an `object` edit gives them (`paths`: `[{ w, h, c: [["M", x, y],
+/// ["L", x, y], ["C", x1, y1, x2, y2, x, y], ["Z"]] }]`, in pixels of the shape's box), in EMU.
+fn freeform_paths(
+    v: Option<&Json>,
+) -> Result<Option<Vec<umya_spreadsheet::structs::drawing::spreadsheet::FreeformPath>>> {
+    use umya_spreadsheet::structs::drawing::spreadsheet::{FreeformPath, PathSegment};
+    let Some(v) = v.filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let wrong = || {
+        ras_i18n::tr!(
+            "`paths` は図形のパス（[{\"w\": 幅, \"h\": 高さ, \"c\": [[\"M\", x, y], [\"L\", x, y], [\"C\", x1, y1, x2, y2, x, y], [\"Z\"]]}]、ピクセル）で指定してください",
+            "`paths` takes the paths of the shape ([{\"w\": width, \"h\": height, \"c\": [[\"M\", x, y], [\"L\", x, y], [\"C\", x1, y1, x2, y2, x, y], [\"Z\"]]}], in pixels)"
+        )
+    };
+    let emu = |v: &Json| -> Option<i64> {
+        v.as_f64()
+            .filter(|x| x.is_finite() && x.abs() <= 1e6)
+            .map(|x| (x * 9525.0).round() as i64)
+    };
+    let mut out = Vec::new();
+    for p in v
+        .as_array()
+        .filter(|a| !a.is_empty() && a.len() <= 64)
+        .ok_or_else(wrong)?
+    {
+        let (Some(width), Some(height)) = (p.get("w").and_then(emu), p.get("h").and_then(emu))
+        else {
+            return Err(wrong().into());
+        };
+        let list = p
+            .get("c")
+            .and_then(Json::as_array)
+            .filter(|c| !c.is_empty() && c.len() <= 100_000)
+            .ok_or_else(wrong)?;
+        let mut segments = Vec::new();
+        for c in list {
+            let c = c.as_array().ok_or_else(wrong)?;
+            let n: Option<Vec<i64>> = c.iter().skip(1).map(emu).collect();
+            let n = n.ok_or_else(wrong)?;
+            segments.push(match (c.first().and_then(Json::as_str), n.as_slice()) {
+                (Some("M"), &[x, y]) => PathSegment::MoveTo(x, y),
+                (Some("L"), &[x, y]) => PathSegment::LineTo(x, y),
+                (Some("C"), &[x1, y1, x2, y2, x, y]) => {
+                    PathSegment::CubicTo([(x1, y1), (x2, y2), (x, y)])
+                }
+                (Some("Z"), []) => PathSegment::Close,
+                _ => return Err(wrong().into()),
+            });
+        }
+        if !matches!(segments.first(), Some(PathSegment::MoveTo(..))) {
+            return Err(wrong().into());
+        }
+        out.push(FreeformPath {
+            width,
+            height,
+            segments,
+        });
+    }
+    Ok(Some(out))
+}
+
 fn place_of(o: &Json) -> Result<Option<Place>> {
     if o.get("range").is_some() {
         return Ok(Some(Place::Cells(range_of(o, "range")?)));
@@ -1986,6 +2051,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     flip_h: o.get("flipH").and_then(Json::as_bool),
                     flip_v: o.get("flipV").and_then(Json::as_bool),
                     adjust,
+                    freeform: freeform_paths(o.get("paths"))?,
                     order,
                     delete: o.get("delete").and_then(Json::as_bool).unwrap_or(false),
                     link: match o.get("link") {

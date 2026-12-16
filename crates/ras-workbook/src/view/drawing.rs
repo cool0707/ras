@@ -257,6 +257,8 @@ pub struct Obj {
     pub form: Option<serde_json::Value>,
     /// The adjust handles of a preset shape (`adjust_of`), for the grid's 調整ハンドル.
     pub adjust: Option<serde_json::Value>,
+    /// The paths of a freeform (`freeform_of`), for the grid's 頂点の編集.
+    pub freeform: Option<serde_json::Value>,
     /// The fill and line of a shape or a picture as they are drawn (`paint_of`), for the grid's
     /// 図形の書式設定: `fill`, `line` ("#RRGGBB", null for none), `lineWidth` (points), and the
     /// effects drawn: `shadow` (color, transparency, blur, angle, distance), `glow` (color,
@@ -515,6 +517,7 @@ fn anchor_object(
                 flip: (false, false),
                 form: None,
                 adjust: None,
+                freeform: None,
                 paint: None,
                 text_box: None,
                 props: Some(props_of(a, obj)),
@@ -540,6 +543,7 @@ fn anchor_object(
                 flip: (false, false),
                 form: None,
                 adjust: None,
+                freeform: None,
                 paint: None,
                 text_box: None,
                 props: Some(props_of(a, obj)),
@@ -585,6 +589,7 @@ fn anchor_object(
             adjust: matches!(obj.name(), "sp" | "cxnSp")
                 .then(|| adjust_of(obj))
                 .flatten(),
+            freeform: (obj.name() == "sp").then(|| freeform_of(obj)).flatten(),
             paint: matches!(obj.name(), "sp" | "cxnSp" | "pic").then(|| paint_of(ctx, obj)),
             text_box: (obj.name() == "sp").then(|| text_box_of(ctx, obj)),
             props: Some(props_of(a, obj)),
@@ -657,6 +662,66 @@ pub(crate) fn adjust_of(sp: Element<'_>) -> Option<serde_json::Value> {
     o.insert("prst".into(), serde_json::json!(prst));
     o.insert("adj".into(), serde_json::Value::Object(adj));
     Some(def)
+}
+
+/// The paths of a freeform (a shape of `custGeom`) whose points are numbers, for 頂点の編集:
+/// `[{ w, h, fill, stroke, c: [["M", x, y], ["L", x, y], ["C", x1, y1, x2, y2, x, y], ["Z"]] }]`
+/// in the units of each path's box (a quadratic curve as the cubic one it is). None for other
+/// shapes, and for a path of arcs or of points its guides give.
+pub(crate) fn freeform_of(sp: Element<'_>) -> Option<serde_json::Value> {
+    let g = sp.child("spPr")?.child("custGeom")?;
+    let num = |e: Element<'_>, k: &str| e.attr(k)?.trim().parse::<f64>().ok();
+    let mut out = Vec::new();
+    for path in g.child("pathLst")?.children("path") {
+        let (w, h) = (num(path, "w").unwrap_or(0.0), num(path, "h").unwrap_or(0.0));
+        let pts = |e: Element<'_>| -> Option<Vec<(f64, f64)>> {
+            e.children("pt")
+                .map(|p| Some((num(p, "x")?, num(p, "y")?)))
+                .collect()
+        };
+        let mut c = Vec::new();
+        let mut last = (0.0, 0.0);
+        for s in path.elements() {
+            let p = pts(s)?;
+            match (s.name(), p.as_slice()) {
+                ("moveTo", &[q]) | ("lnTo", &[q]) => {
+                    let op = if s.name() == "moveTo" { "M" } else { "L" };
+                    c.push(serde_json::json!([op, q.0, q.1]));
+                    last = q;
+                }
+                ("cubicBezTo", &[a, b, q]) => {
+                    c.push(serde_json::json!(["C", a.0, a.1, b.0, b.1, q.0, q.1]));
+                    last = q;
+                }
+                ("quadBezTo", &[a, q]) => {
+                    let third = |p: f64, a: f64| p + (a - p) * 2.0 / 3.0;
+                    c.push(serde_json::json!([
+                        "C",
+                        third(last.0, a.0),
+                        third(last.1, a.1),
+                        third(q.0, a.0),
+                        third(q.1, a.1),
+                        q.0,
+                        q.1
+                    ]));
+                    last = q;
+                }
+                ("close", []) => c.push(serde_json::json!(["Z"])),
+                _ => return None,
+            }
+        }
+        if c.first().is_none_or(|m| m[0] != "M") {
+            return None;
+        }
+        out.push(serde_json::json!({
+            "w": w,
+            "h": h,
+            "fill": path.attr("fill").unwrap_or("norm"),
+            "stroke": path.flag("stroke", true),
+            "c": c,
+        }));
+    }
+    (!out.is_empty()).then_some(serde_json::Value::Array(out))
 }
 
 /// The text of a shape: its paragraphs, one a line.

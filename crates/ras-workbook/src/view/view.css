@@ -352,6 +352,19 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 /* A line selected: no frame, a handle at each end. */
 .objframe.line { outline: 0; box-shadow: none; }
 .objhandle.end { width: calc(12px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); margin: calc(-6px * var(--pz, 1)) 0 0 calc(-6px * var(--pz, 1)); cursor: crosshair; }
+/* 頂点の編集: the outline of a freeform, its points (squares) and the control points of the one
+   selected (circles); while one is dragged, the shape as it was is faint. */
+.objframe.points { outline: 0; box-shadow: none; }
+.objframe.points svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.objframe.points path { fill: none; vector-effect: non-scaling-stroke; }
+.objframe.points path.outline { stroke: #c00000; stroke-width: 1px; }
+.objframe.points path.ctl { stroke: #555; stroke-width: 1px; }
+.objframe.points path.hit { stroke: transparent; stroke-width: 9px; pointer-events: stroke; cursor: pointer; }
+.ptvertex, .ptcontrol { position: absolute; z-index: 2; pointer-events: auto; box-sizing: border-box; width: calc(8px * var(--pz, 1)); height: calc(8px * var(--pz, 1)); margin: calc(-4px * var(--pz, 1)) 0 0 calc(-4px * var(--pz, 1)); cursor: move; }
+.ptvertex { background: #000; border: calc(1px * var(--pz, 1)) solid #fff; }
+.ptvertex.on { background: #fff; border-color: #000; }
+.ptcontrol { background: #fff; border: calc(1px * var(--pz, 1)) solid #000; border-radius: 50%; }
+.obj.pointsdrag > :not(.objframe) { opacity: .35; }
 /* The text of a shape being typed in it. */
 .obj.typing { cursor: text; }
 .stedit { position: absolute; inset: 0; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; font: 11pt "Yu Gothic", Meiryo, sans-serif; line-height: 1.2; }
@@ -386,11 +399,13 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 /* A shape being put: itself, see-through in the color of a new shape (Excel's). */
 .objghost.preview { border: 0; overflow: visible; }
 .objghost.preview svg { left: 0; top: 0; }
-.objghost.preview path.fill { fill: rgba(68, 114, 196, .55); stroke: none; }
-.objghost.preview path.line { fill: none; stroke: rgba(68, 114, 196, .7); stroke-width: calc(1.5px * var(--pz, 1)); }
+.objghost.preview svg, .objghost.free svg { opacity: .5; }
+.objghost.preview path.fill { fill: var(--new-fill, #4472c4); stroke: var(--new-line, #0a111d); stroke-width: calc(1.33px * var(--pz, 1)); }
+.objghost.preview path.line { fill: none; stroke: var(--new-line, #0a111d); stroke-width: calc(1.33px * var(--pz, 1)); }
+.objghost.preview.conn path.line { stroke: var(--new-conn, #4472c4); stroke-width: calc(1px * var(--pz, 1)); }
 .objghost.free { left: 0; top: 0; width: 0; height: 0; border: 0; overflow: visible; }
 .objghost.free svg { left: 0; top: 0; }
-.objghost.free path { fill: none; stroke: rgba(68, 114, 196, .8); stroke-width: calc(1.5px * var(--pz, 1)); }
+.objghost.free path { fill: none; stroke: var(--new-line, #0a111d); stroke-width: calc(1.33px * var(--pz, 1)); }
 .objghost line { stroke: var(--accent); stroke-width: calc(1.5px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }
 body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .shape { position: absolute; box-sizing: border-box; }

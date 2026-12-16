@@ -94,6 +94,8 @@
     // The object (a shape, a control) selected, and the cell of the active cell.
     let selected = null;
     let selectedObj = null;
+    // The points of a freeform being edited (頂点の編集: `editPoints`).
+    let pointsEdit = null;
     // The other objects selected with it (Ctrl or Shift and a click), as Excel selects several.
     let others = [];
     let activeTd = null;
@@ -123,6 +125,7 @@
     let clip = saved.clip || null;
 
     function clearSelection() {
+        pointsEdit = null;
         for (const box of [selected, ...others.map((o) => o.box)]) unmark(box);
         selected = null;
         selectedObj = null;
@@ -300,6 +303,7 @@
         if (!box) return;
         box.classList.remove("on");
         box.classList.remove("framed");
+        box.classList.remove("pointsdrag");
         for (const f of box.querySelectorAll(".objframe")) f.remove();
     }
     function showObjectName() {

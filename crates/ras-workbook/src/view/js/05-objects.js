@@ -20,6 +20,9 @@
     let objDrag = null;
     // A click that ends drawing or dragging is not one on the object or the cell under it.
     let swallowClick = false;
+    // The mouse went down drawing: the click (and double-click) after it are not on what is
+    // under it (another shape, a cell) either.
+    let pressDrawing = false;
     // The objects that can be moved, sized and deleted here: not the controls (they are drawn
     // from the sheet's controls and their VML shapes too).
     // A form control too, by its shape (not an ActiveX control, nor an embedded object, which
@@ -113,6 +116,15 @@
         const rest = found.slice(1);
         rest.forEach((obj, i) => selectObject(obj.box, obj, i > 0));
         selectObject(found[0].box, found[0], rest.length > 0);
+        // (Its points being edited: the edit goes on, the point selected still so.)
+        if (p.points !== undefined && !rest.length) {
+            editPoints(found[0]);
+            if (pointsEdit && p.points && pointsEdit.paths[p.points[0]] && pointsEdit.paths[p.points[0]].segs[p.points[1]]) {
+                pointsEdit.sel = p.points;
+                unmark(found[0].box);
+                mark(found[0].box, found[0]);
+            }
+        }
     }
 
     function startDrawing(kind) {
@@ -120,6 +132,9 @@
         if (entry) commit(null);
         drawingShape = { kind };
         document.body.classList.add("drawing");
+        // Drawn in the colors of the shape it puts (those of the workbook's theme).
+        const colors = (data && data.newShape) || {};
+        for (const [name, value] of [["--new-fill", colors.fill], ["--new-line", colors.line], ["--new-conn", colors.connector]]) if (value) document.body.style.setProperty(name, value);
         loadPreviews();
         const hint = {
             curve: T("曲線: 曲線が通る点をクリックしていきます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Curve: click the points it goes through (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
@@ -191,7 +206,7 @@
     }
     function makeGhost(line, kind) {
         const def = kind ? previewOf(kind) : null;
-        const g = view.layer.appendChild(el("div", `objghost${def ? " preview" : line ? " line" : ""}`));
+        const g = view.layer.appendChild(el("div", `objghost${def ? " preview" : line ? " line" : ""}${def && line ? " conn" : ""}`));
         g.def = def;
         return g;
     }
@@ -203,7 +218,10 @@
             if (!drawingShape || !view) return;
             e.preventDefault();
             e.stopPropagation();
+            pressDrawing = true;
             if (e.button !== 0) {
+                // (Its menu is not that of the object or the cell under it.)
+                swallowClick = true;
                 stopDrawing();
                 return;
             }
@@ -219,16 +237,16 @@
         },
         true,
     );
-    $("grid").addEventListener(
-        "click",
-        (e) => {
-            if (!swallowClick) return;
-            swallowClick = false;
-            e.preventDefault();
-            e.stopPropagation();
-        },
-        true,
-    );
+    for (const type of ["click", "dblclick", "contextmenu"])
+        $("grid").addEventListener(
+            type,
+            (e) => {
+                if (!swallowClick && !drawingShape) return;
+                e.preventDefault();
+                e.stopPropagation();
+            },
+            true,
+        );
     document.addEventListener("mousemove", (e) => {
         if (drawingShape && drawingShape.points) {
             freeformMove(drawingShape, ...sheetPoint(e));
@@ -256,6 +274,11 @@
         if (objDrag) dragObject(e);
     });
     document.addEventListener("mouseup", (e) => {
+        if (pressDrawing) {
+            pressDrawing = false;
+            swallowClick = true;
+            setTimeout(() => (swallowClick = false));
+        }
         if (drawingShape && drawingShape.points) {
             freeformUp(drawingShape);
             return;
@@ -366,6 +389,292 @@
         if (w < 1 && h < 1) return;
         pickAfter(null);
         postEdit([{ op: "shape", sheet: view.sheet.name, shape: "freeform", ...anchorOf(x0, y0), width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), points, closed, smooth: d.kind === "curve" }]);
+    }
+
+    // ---- 頂点の編集: the points of a freeform (`obj.freeform`: its paths, in the units of each
+    // path's box) dragged, its curves' control points with them, points added and deleted (Ctrl+
+    // click, or the menu), as Excel edits them. `pointsEdit`: { obj, paths: [{ fill, stroke, segs:
+    // [{ op: "M" | "L" | "C" | "Z", pts: [[x, y], ...] (px of the shape's box) }] }], sel: [path,
+    // seg] (the point selected) }. Each change is put at once; the edit goes on after it.
+    const canEditPoints = (obj) => !!obj && !!obj.freeform && movable(obj) && !obj.rot;
+    function editPoints(obj) {
+        if (!canEditPoints(obj) || !obj.box || !editable || busy) return;
+        if (!isSelected(obj) || others.length) selectObject(obj.box, obj);
+        const [w, h] = [obj.box.offsetWidth, obj.box.offsetHeight];
+        const flip = ([x, y]) => [obj.flipH ? w - x : x, obj.flipV ? h - y : y];
+        const paths = obj.freeform.map((p) => {
+            const [sx, sy] = [w / (p.w || w * EMU_PX), h / (p.h || h * EMU_PX)];
+            const segs = p.c.map(([op, ...n]) => {
+                const pts = [];
+                for (let i = 0; i + 1 < n.length; i += 2) pts.push(flip([n[i] * sx, n[i + 1] * sy]));
+                return { op, pts };
+            });
+            return { fill: p.fill, stroke: p.stroke, segs };
+        });
+        pointsEdit = { obj, paths, sel: null };
+        unmark(obj.box);
+        mark(obj.box, obj);
+    }
+    function endPoints() {
+        if (!pointsEdit) return;
+        const obj = pointsEdit.obj;
+        pointsEdit = null;
+        if (obj.box && isSelected(obj)) {
+            unmark(obj.box);
+            mark(obj.box, obj);
+        }
+    }
+    // The end point of a segment (none for a close).
+    const segEnd = (seg) => (seg.op === "Z" ? null : seg.pts[seg.pts.length - 1]);
+    // The segment that closes a path where it began (its end on its first point): its point is
+    // the first one's.
+    function closing(path) {
+        const segs = path.segs;
+        const z = segs.length - 1;
+        if (z < 2 || segs[z].op !== "Z") return -1;
+        const [a, b] = [segEnd(segs[0]), segEnd(segs[z - 1])];
+        return Math.abs(a[0] - b[0]) < 0.01 && Math.abs(a[1] - b[1]) < 0.01 ? z - 1 : -1;
+    }
+    // The points of a path that are its vertices (`[seg index]`), not the one closing it.
+    function vertices(path) {
+        const shut = closing(path);
+        const out = [];
+        path.segs.forEach((seg, i) => {
+            if (seg.op !== "Z" && i !== shut) out.push(i);
+        });
+        return out;
+    }
+    // The control points of a vertex: [[seg, index in its pts]] of the curve coming in and of the
+    // one going out.
+    function controlsOf(path, i) {
+        const segs = path.segs;
+        const out = [];
+        const shut = closing(path);
+        const into = i === 0 && shut >= 0 ? shut : i;
+        if (segs[into].op === "C") out.push([into, 1]);
+        if (segs[i + 1] && segs[i + 1].op === "C") out.push([i + 1, 0]);
+        return out;
+    }
+    // The outline of the paths (px of the shape's box).
+    function pointsPath(paths) {
+        const f = (v) => Math.round(v * 100) / 100;
+        return paths
+            .map((p) => p.segs.map((s) => (s.op === "Z" ? "Z" : s.op + s.pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(" "))).join(""))
+            .join("");
+    }
+    // The edit's handles in the frame of the shape: its outline, a square at each vertex, and the
+    // control points of the vertex selected.
+    function drawPoints(frame) {
+        const pe = pointsEdit;
+        frame.classList.add("points");
+        frame.textContent = "";
+        const svg = frame.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"));
+        const d = pointsPath(pe.paths);
+        let lines = "";
+        if (pe.sel) {
+            const path = pe.paths[pe.sel[0]];
+            const at = segEnd(path.segs[pe.sel[1]]);
+            for (const [s, k] of controlsOf(path, pe.sel[1])) {
+                const c = path.segs[s].pts[k];
+                lines += `M${at[0]} ${at[1]}L${c[0]} ${c[1]}`;
+            }
+        }
+        svg.innerHTML = `<path class="hit" d="${d}"/><path class="outline" d="${d}"/><path class="ctl" d="${lines}"/>`;
+        svg.querySelector(".hit").addEventListener("mousedown", (e) => {
+            if (e.button !== 0 || !e.ctrlKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            addPoint(pointInFrame(e, frame));
+        });
+        svg.querySelector(".hit").addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const at = pointInFrame(e, frame);
+            showMenu(e.clientX, e.clientY, [[T("頂点の追加", "Add Point"), () => addPoint(at), "Ctrl+クリック"], null, [T("頂点編集の終了", "Exit Edit Point"), endPoints, "Esc"]]);
+        });
+        pe.paths.forEach((path, p) => {
+            for (const i of vertices(path)) {
+                const [x, y] = segEnd(path.segs[i]);
+                const v = frame.appendChild(el("div", "ptvertex"));
+                if (pe.sel && pe.sel[0] === p && pe.sel[1] === i) v.classList.add("on");
+                Object.assign(v.style, { left: `${x}px`, top: `${y}px` });
+                v.title = T("頂点（ドラッグで移動、Ctrl+クリックで削除）", "Point (drag to move it; Ctrl+click to delete it)");
+                v.addEventListener("mousedown", (e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.ctrlKey) {
+                        deletePoint(p, i);
+                        return;
+                    }
+                    pe.sel = [p, i];
+                    dragPoint(e, frame, (dx, dy) => movePoint(path, i, dx, dy));
+                });
+                v.addEventListener("contextmenu", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    showMenu(e.clientX, e.clientY, [[T("頂点の削除", "Delete Point"), () => deletePoint(p, i), "Ctrl+クリック"], null, [T("頂点編集の終了", "Exit Edit Point"), endPoints, "Esc"]]);
+                });
+            }
+        });
+        if (pe.sel) {
+            const path = pe.paths[pe.sel[0]];
+            for (const [s, k] of controlsOf(path, pe.sel[1])) {
+                const [x, y] = path.segs[s].pts[k];
+                const c = frame.appendChild(el("div", "ptcontrol"));
+                Object.assign(c.style, { left: `${x}px`, top: `${y}px` });
+                c.title = T("曲線の方向（ドラッグで変更）", "Direction of the curve (drag to change it)");
+                c.addEventListener("mousedown", (e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dragPoint(e, frame, (dx, dy) => {
+                        const q = path.segs[s].pts[k];
+                        path.segs[s].pts[k] = [q[0] + dx, q[1] + dy];
+                    });
+                });
+            }
+        }
+    }
+    // Where the mouse is in the frame (px of the shape's box).
+    function pointInFrame(e, frame) {
+        const r = frame.getBoundingClientRect();
+        const z = Z();
+        return [(e.clientX - r.left) / z, (e.clientY - r.top) / z];
+    }
+    // A vertex moved by (dx, dy): its control points with it (and the end of a path closed on it).
+    function movePoint(path, i, dx, dy) {
+        const shift = (s, k) => {
+            const q = path.segs[s].pts[k];
+            path.segs[s].pts[k] = [q[0] + dx, q[1] + dy];
+        };
+        // (What goes with it found before it moves: a path closed on it is so no more after.)
+        const [controls, shut] = [controlsOf(path, i), closing(path)];
+        shift(i, path.segs[i].pts.length - 1);
+        for (const [s, k] of controls) shift(s, k);
+        if (i === 0 && shut >= 0) shift(shut, path.segs[shut].pts.length - 1);
+    }
+    // A handle dragged: `move(dx, dy)` changes the paths as the mouse goes; put when it is let go.
+    function dragPoint(e, frame, move) {
+        const pe = pointsEdit;
+        let [x, y] = [e.clientX, e.clientY];
+        let moved = false;
+        const shown = pe.obj.box;
+        const onMove = (m) => {
+            const z = Z();
+            const [dx, dy] = [(m.clientX - x) / z, (m.clientY - y) / z];
+            if (!moved && Math.abs(m.clientX - e.clientX) < 3 && Math.abs(m.clientY - e.clientY) < 3) return;
+            [x, y] = [m.clientX, m.clientY];
+            moved = true;
+            move(dx, dy);
+            shown.classList.add("pointsdrag");
+            drawPoints(frame);
+        };
+        const onUp = () => {
+            document.removeEventListener("mousemove", onMove, true);
+            document.removeEventListener("mouseup", onUp, true);
+            swallowClick = true;
+            setTimeout(() => (swallowClick = false));
+            if (moved) putPoints();
+            else drawPoints(frame);
+        };
+        document.addEventListener("mousemove", onMove, true);
+        document.addEventListener("mouseup", onUp, true);
+        drawPoints(frame);
+    }
+    function deletePoint(p, i) {
+        const pe = pointsEdit;
+        const path = pe.paths[p];
+        const closed = path.segs[path.segs.length - 1].op === "Z";
+        if (vertices(path).length <= (closed ? 3 : 2)) return;
+        const segs = path.segs;
+        const shut = closing(path);
+        if (i === 0) {
+            // The first: the next one begins the path (and a path closed on it, closed on that).
+            const next = segEnd(segs[1]);
+            segs.splice(0, 2, { op: "M", pts: [next] });
+            if (shut >= 0) {
+                const last = segs[shut - 1];
+                last.pts[last.pts.length - 1] = next.slice();
+            }
+        } else {
+            // (Between two curves: one curve, leaving as the first did and coming in as the
+            // second.)
+            if (segs[i].op === "C" && segs[i + 1] && segs[i + 1].op === "C") segs[i + 1].pts[0] = segs[i].pts[0];
+            segs.splice(i, 1);
+        }
+        pe.sel = null;
+        putPoints();
+    }
+    // A vertex added where the path was clicked (`at`): on the segment nearest it, split there.
+    function addPoint(at) {
+        const pe = pointsEdit;
+        let best = null;
+        pe.paths.forEach((path, p) => {
+            let from = null;
+            let start = null;
+            path.segs.forEach((seg, i) => {
+                if (seg.op === "M") {
+                    from = start = seg.pts[0];
+                    return;
+                }
+                const to = seg.op === "Z" ? start : segEnd(seg);
+                for (let k = 0; k <= 32; k++) {
+                    const t = k / 32;
+                    const q = seg.op === "C" ? bezierAt(from, ...seg.pts, t) : [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+                    const dist = Math.hypot(q[0] - at[0], q[1] - at[1]);
+                    if (!best || dist < best.dist) best = { dist, p, i, t, from, q };
+                }
+                from = to;
+            });
+        });
+        if (!best || best.t <= 0 || best.t >= 1) return;
+        const segs = pe.paths[best.p].segs;
+        const seg = segs[best.i];
+        if (seg.op === "C") {
+            // (de Casteljau: the curve split at t, the same curve in two.)
+            const [p0, [c1, c2, p3], t] = [best.from, seg.pts, best.t];
+            const lerp = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            const [a, b, c] = [lerp(p0, c1), lerp(c1, c2), lerp(c2, p3)];
+            const [ab, bc] = [lerp(a, b), lerp(b, c)];
+            const m = lerp(ab, bc);
+            segs.splice(best.i, 1, { op: "C", pts: [a, ab, m] }, { op: "C", pts: [bc, c, p3] });
+        } else segs.splice(best.i, 0, { op: "L", pts: [best.q] });
+        pe.sel = [best.p, best.i];
+        putPoints();
+    }
+    function bezierAt(p0, c1, c2, p3, t) {
+        const u = 1 - t;
+        const [a, b, c, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+        return [a * p0[0] + b * c1[0] + c * c2[0] + d * p3[0], a * p0[1] + b * c1[1] + c * c2[1] + d * p3[1]];
+    }
+    // The paths edited put in the workbook: the shape's box made that of its outline (as Excel
+    // makes it), the points in it.
+    function putPoints() {
+        const pe = pointsEdit;
+        const obj = pe.obj;
+        if (!view || busy || !obj.box) return;
+        let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+        const take = ([x, y]) => {
+            [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+        };
+        for (const path of pe.paths) {
+            let from = null;
+            for (const seg of path.segs) {
+                if (seg.op === "C") for (let k = 1; k <= 24; k++) take(bezierAt(from, ...seg.pts, k / 24));
+                else if (seg.op !== "Z") take(segEnd(seg));
+                if (seg.op !== "Z") from = segEnd(seg);
+            }
+        }
+        const b = boxOfObject(obj.box);
+        const [w, h] = [Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0))];
+        const r = (v) => Math.round(v * 100) / 100;
+        // (A flipped shape keeps its flip: its points flipped back in its new box.)
+        const back = ([x, y]) => [r(obj.flipH ? w - (x - x0) : x - x0), r(obj.flipV ? h - (y - y0) : y - y0)];
+        const paths = pe.paths.map((path) => ({ w, h, c: path.segs.map((s) => [s.op, ...s.pts.flatMap(back)]) }));
+        pickAfter(keyOf(obj));
+        remember({ pickObj: { ...saved.pickObj, points: pe.sel } });
+        if (!postEdit([{ op: "object", sheet: view.sheet.name, ...target(obj), ...anchorOf(Math.max(0, b.x + x0), Math.max(0, b.y + y0)), width: w, height: h, paths }])) endPoints();
     }
 
     // A shape put where it was drawn: a line keeps its direction (flipped as Excel writes it); a
@@ -620,6 +929,10 @@
         if (!movable(obj)) return;
         box.classList.add("framed");
         const frame = box.appendChild(el("div", "objframe"));
+        if (pointsEdit && pointsEdit.obj === obj) {
+            drawPoints(frame);
+            return;
+        }
         if (obj.rot) frame.style.transform = `rotate(${obj.rot}deg)`;
         // A line (a connector): a handle at each of its ends, as Excel has them, and no frame.
         if (isLine(obj)) {

@@ -598,6 +598,7 @@ impl Controls {
             flip: (false, false),
             form,
             adjust: None,
+            freeform: None,
             paint: None,
             text_box: None,
             // An ActiveX control's プロパティ: as the sheet says them, else its VML shape.
