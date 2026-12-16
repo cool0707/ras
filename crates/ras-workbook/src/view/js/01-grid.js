@@ -1756,8 +1756,9 @@
         const label = box.appendChild(el("button", "pct", "100%"));
         label.id = "zoomlabel";
         label.type = "button";
-        label.title = T("100% に戻す", "Reset to 100%");
-        label.addEventListener("click", () => setZoom(100));
+        label.title = T("ズーム", "Zoom");
+        // (The dialog of 表示 > ズーム, as Excel's.)
+        label.addEventListener("click", () => askZoom());
         for (const b of box.querySelectorAll("button, input")) b.addEventListener("mouseup", () => setTimeout(focusGrid));
     })();
     // Ctrl+wheel, as in Excel.

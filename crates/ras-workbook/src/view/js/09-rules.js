@@ -1235,10 +1235,68 @@
         setZoom(Math.min(((g.clientWidth - left * Z()) / b.w) * 100, ((g.clientHeight - head * Z()) / b.h) * 100, 400), false);
         reveal(sel.r1, sel.c1);
     }
-    function openZoomBox(anchor) {
-        const pop = openPop(anchor, "zooms");
-        pop.appendChild(el("div", "phead", T("倍率", "Magnification")));
-        for (const pct of [200, 100, 75, 50, 25]) popItem(pop, `${pct}%`, () => setZoom(pct)).classList.toggle("on", Math.round(Z() * 100) === pct);
-        popItem(pop, T("選択範囲に合わせる", "Fit selection"), zoomToSelection);
+    // "ズーム", as Excel's: the magnifications it offers, the selection's, or any from 10% to
+    // 400% by 1%.
+    function askZoom() {
+        if (!view) return;
+        const now = Math.round(Z() * 100);
+        const form = openDialog(T("ズーム", "Zoom"), "zoomdlg");
+        form.noValidate = true;
+        form.appendChild(el("div", "sub", T("倍率", "Magnification")));
+        const pick = (text, checked) => {
+            const line = form.appendChild(el("label", "radio"));
+            const radio = line.appendChild(el("input"));
+            radio.type = "radio";
+            radio.name = "zoom";
+            radio.checked = checked;
+            line.appendChild(document.createTextNode(text));
+            return [line, radio];
+        };
+        const PRESETS = [200, 100, 75, 50, 25];
+        const presets = PRESETS.map((pct) => [pct, pick(`${pct}%`, pct === now)[1]]);
+        const [fitLine, fit] = pick(T("選択範囲をズーム", "Fit selection"), false);
+        fit.disabled = !sel || sel.kind !== "cells";
+        fitLine.classList.toggle("off", fit.disabled);
+        const [customLine, custom] = pick(T("指定:", "Custom:"), !PRESETS.includes(now));
+        customLine.classList.add("custom");
+        const input = customLine.appendChild(el("input"));
+        input.type = "number";
+        input.min = "10";
+        input.max = "400";
+        input.step = "1";
+        input.value = String(now);
+        customLine.appendChild(document.createTextNode("%"));
+        // (Typing in the box chooses it.)
+        input.addEventListener("focus", () => (custom.checked = true));
+        input.addEventListener("input", () => {
+            custom.checked = true;
+            input.setCustomValidity("");
+        });
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            if (custom.checked) {
+                const pct = Number(input.value);
+                if (!Number.isInteger(pct) || pct < 10 || pct > 400) {
+                    input.setCustomValidity(T("10 から 400 までの整数を入力してください。", "Enter a whole number from 10 to 400."));
+                    input.reportValidity();
+                    return;
+                }
+                closeDialog();
+                setZoom(pct);
+                return;
+            }
+            closeDialog();
+            if (fit.checked) return zoomToSelection();
+            const hit = presets.find(([, r]) => r.checked);
+            if (hit) setZoom(hit[0]);
+        });
+        if (custom.checked) {
+            input.focus();
+            input.select();
+        } else {
+            const on = presets.find(([, r]) => r.checked);
+            if (on) on[1].focus();
+        }
     }
 

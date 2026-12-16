@@ -1269,6 +1269,12 @@ body.pbdragging.nwse, body.pbdragging.nwse * { cursor: nwse-resize !important; }
 body.pbdragging.nesw, body.pbdragging.nesw * { cursor: nesw-resize !important; }
 body.pbdragging { user-select: none; }
 .pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
+/* 表示 > ズーム: the magnification typed beside 指定. */
+.dlg.zoomdlg { min-width: 220px; }
+.dlg.zoomdlg .sub { margin-bottom: 4px; color: var(--muted-fg); font-size: 12px; font-weight: 500; }
+.dlg.zoomdlg label.radio.off { color: var(--muted-fg); }
+.dlg.zoomdlg label.radio { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.dlg.zoomdlg label.radio.custom input[type="number"] { width: 64px; margin: 0 2px 0 4px; }
 /* A check box of the ribbon (表示 > 目盛線). */
 #ribbon .rsep { align-self: stretch; width: 1px; margin: 2px 3px 4px; background: var(--sep); }
 #ribbon .rtext { display: inline-flex; align-items: center; height: 24px; padding: 0 4px; color: var(--fg); white-space: nowrap; }
