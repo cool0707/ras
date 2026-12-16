@@ -574,7 +574,6 @@
         });
     };
     $("grid").addEventListener("scroll", more, { passive: true });
-    $("grid").addEventListener("scroll", repin, { passive: true });
     $("grid").addEventListener("scroll", liftSelection, { passive: true });
     $("grid").addEventListener("scroll", followOutline, { passive: true });
     window.addEventListener("resize", more);
