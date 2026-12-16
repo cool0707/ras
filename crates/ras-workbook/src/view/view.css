@@ -828,6 +828,12 @@ td .threadmark.done { background: #9a9aa0; }
 .tthread .tdate { color: var(--muted-fg); font-size: 11px; }
 .tthread .ttext { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tthread .treply { margin-top: 4px; }
+.tmention { color: #0f6cbd; font-weight: 600; }
+.treply { position: relative; }
+.tpeople { position: absolute; z-index: 2; left: 0; right: 0; padding: 4px; max-height: 220px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-lg); }
+.tpeople .tperson { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: var(--r-sm); cursor: pointer; }
+.tpeople .tperson.on, .tpeople .tperson:hover { background: var(--hover); }
+.tpeople .tavatar { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 10px; }
 .tthread .treply textarea { display: block; width: 100%; box-sizing: border-box; min-height: 28px; padding: 4px 6px; resize: none; border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: inherit; }
 .tthread .treply textarea:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .tthread .tfoot { display: none; align-items: center; gap: 4px; margin-top: 4px; }

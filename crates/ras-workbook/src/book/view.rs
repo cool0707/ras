@@ -1566,6 +1566,20 @@ impl Book {
         out["printArea"] = json!(self.print_area(si));
         // スレッド形式のコメント (校閲 > 新しいコメント).
         out["threads"] = self.threads(si).unwrap_or(Json::Null);
+        // The people a comment can mention (@): those of the workbook, and the user of the
+        // computer who writes.
+        let mut people = self
+            .threads_of(si)
+            .people()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        let me = crate::threads::default_author();
+        if !people.contains(&me) {
+            people.push(me.clone());
+        }
+        out["people"] = json!(people);
+        out["me"] = json!(me);
         Ok(SheetDrawn {
             sheet: out,
             reach,

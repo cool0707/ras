@@ -9,7 +9,10 @@ use umya_spreadsheet::structs::office2019::person::Person as FilePerson;
 use umya_spreadsheet::structs::office2019::threaded_comment::ThreadedComment;
 
 use super::*;
-use crate::threads::{Change, Entry, Person, Threads, default_author, is_placeholder, now};
+use crate::threads::{
+    Change, Entry, Mention, Person, Threads, default_author, is_placeholder, now,
+};
+use umya_spreadsheet::structs::office2019::threaded_comment::Mention as FileMention;
 
 fn at_of(c: &ThreadedComment) -> CellRef {
     CellRef::new(
@@ -35,7 +38,16 @@ impl Book {
                         date: c.d_t().to_string(),
                         text: c.text().to_string(),
                         done: c.done(),
-                        rest: String::new(),
+                        mentions: c
+                            .mentions()
+                            .iter()
+                            .map(|m| Mention {
+                                person: m.person_id.clone(),
+                                id: m.id.clone(),
+                                start: m.start_index,
+                                length: m.length,
+                            })
+                            .collect(),
                     })
                     .collect()
             })
@@ -136,18 +148,18 @@ impl Book {
                 });
             }
         }
-        // The comments: those gone taken away, those changed written again (what the file
-        // keeps of the others stays: their mentions), the new ones added.
+        // The comments: those gone taken away, those changed written again with their
+        // mentions, the new ones added.
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
         let list = ws.threaded_comments_mut();
         list.retain(|c| t.entries.iter().any(|e| e.id == c.id()));
         for e in &t.entries {
             match list.iter_mut().find(|c| c.id() == e.id) {
                 Some(c) => {
-                    if c.text() != e.text {
+                    if c.text() != e.text || c.mentions() != file_mentions(e) {
+                        // (Its mentions were of the text it had.)
                         c.set_text(e.text.clone());
-                        // (The mentions were of the text it had.)
-                        c.mentions_mut().clear();
+                        *c.mentions_mut() = file_mentions(e);
                     }
                     if c.done() != e.done {
                         c.set_done(e.done);
@@ -162,6 +174,7 @@ impl Book {
                     c.set_person_id(e.person.clone());
                     c.set_parent_id(e.parent.clone());
                     c.set_text(e.text.clone());
+                    *c.mentions_mut() = file_mentions(e);
                     c.set_done(e.done);
                     list.push(c);
                 }
@@ -182,6 +195,18 @@ impl Book {
         }
         Ok(())
     }
+}
+
+fn file_mentions(e: &Entry) -> Vec<FileMention> {
+    e.mentions
+        .iter()
+        .map(|m| FileMention {
+            person_id: m.person.clone(),
+            id: m.id.clone(),
+            start_index: m.start,
+            length: m.length,
+        })
+        .collect()
 }
 
 fn note_cell(c: &umya_spreadsheet::Comment) -> CellRef {
@@ -245,5 +270,39 @@ mod tests {
         let third = Book::open_bytes(&again.to_bytes().unwrap()).unwrap();
         assert_eq!(third.threads(0).unwrap(), json!([]));
         assert_eq!(third.notes_of(0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn mentions_are_kept_in_the_saved_workbook() {
+        let mut b = Book::new_book();
+        let c3 = CellRef::new(2, 2);
+        let said = crate::threads::Said {
+            text: "@佐藤 花子 確認お願いします".into(),
+            mentions: vec!["佐藤 花子".into()],
+        };
+        b.change_thread(0, c3, &Change::Add(said), Some("田中"), None)
+            .unwrap();
+        let mut again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        let t = again.threads(0).unwrap();
+        assert_eq!(
+            t[0]["mentions"],
+            json!([{ "name": "佐藤 花子", "start": 0, "length": 6 }])
+        );
+        // A reply leaves the comment's mentions as they are.
+        again
+            .change_thread(
+                0,
+                c3,
+                &Change::Reply("了解".into()),
+                Some("佐藤 花子"),
+                None,
+            )
+            .unwrap();
+        let third = Book::open_bytes(&again.to_bytes().unwrap()).unwrap();
+        let t = third.threads(0).unwrap();
+        assert_eq!(t[0]["mentions"][0]["name"], "佐藤 花子");
+        assert_eq!(t[0]["replies"][0]["mentions"], json!([]));
+        // (The person mentioned is one of the authors, as the one who replied.)
+        assert_eq!(third.threads_of(0).persons.len(), 2);
     }
 }

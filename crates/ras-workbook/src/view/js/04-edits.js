@@ -986,19 +986,79 @@
         b.addEventListener("click", act);
         return b;
     }
-    // A box to write a comment in: its 投稿 (or Ctrl+Enter) gives `post` the text, its キャンセル
-    // (or Esc) calls `cancel`. (Its keys are its own, not the grid's.)
-    function threadBox(into, placeholder, value, post, cancel) {
+    // The text of a comment with the people it mentions (`@name`) marked, as Excel shows them.
+    function mentionText(into, text, mentions) {
+        let at = 0;
+        for (const m of (mentions || []).slice().sort((a, b) => a.start - b.start)) {
+            if (m.start < at || m.start + m.length > text.length) continue;
+            if (m.start > at) into.appendChild(document.createTextNode(text.slice(at, m.start)));
+            const span = into.appendChild(el("span", "tmention", text.slice(m.start, m.start + m.length)));
+            span.title = m.name;
+            at = m.start + m.length;
+        }
+        if (at < text.length) into.appendChild(document.createTextNode(text.slice(at)));
+        return into;
+    }
+    // The names a text mentions of those picked: each whose `@name` is still in it.
+    const mentionsIn = (text, names) => [...new Set(names)].filter((n) => n && text.includes(`@${n}`));
+    // A box to write a comment in: its 投稿 (or Ctrl+Enter) gives `post` the text and the names
+    // of the people it mentions, its キャンセル (or Esc) calls `cancel`. "@" lists the people of
+    // the workbook to mention (↑↓ and Enter or Tab pick one, as in Excel; what follows the "@"
+    // narrows the list). (Its keys are its own, not the grid's.)
+    function threadBox(into, placeholder, value, post, cancel, mentioned) {
         const wrap = into.appendChild(el("div", "treply"));
         const text = wrap.appendChild(el("textarea"));
         text.rows = 1;
         text.placeholder = placeholder;
         text.value = value || "";
         text.spellcheck = false;
+        // The people picked (those the text had mentioned, when it is written again).
+        const picked = [...(mentioned || [])];
+        const list = wrap.appendChild(el("div", "tpeople"));
+        list.hidden = true;
+        let found = [];
+        let pick = 0;
+        // The "@" being typed before the caret, and what follows it.
+        const typing = () => {
+            const before = text.value.slice(0, text.selectionStart);
+            const m = /(^|[\s(（、。,])@([^\s@]*)$/.exec(before);
+            return m ? { from: before.length - m[2].length - 1, query: m[2] } : null;
+        };
+        const showPeople = () => {
+            const at = typing();
+            const people = (view && view.sheet.people) || [];
+            found = at ? people.filter((n) => n.toLowerCase().includes(at.query.toLowerCase())).slice(0, 8) : [];
+            list.textContent = "";
+            list.hidden = !found.length;
+            list.style.top = `${text.offsetTop + text.offsetHeight + 2}px`;
+            pick = Math.min(pick, Math.max(found.length - 1, 0));
+            found.forEach((name, i) => {
+                const row = list.appendChild(el("div", `tperson${i === pick ? " on" : ""}`));
+                row.appendChild(authorMark(name));
+                row.appendChild(el("span", null, name));
+                row.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    choose(name);
+                });
+            });
+        };
+        const choose = (name) => {
+            const at = typing();
+            if (!at) return;
+            const end = text.selectionStart;
+            const put = `@${name} `;
+            text.value = text.value.slice(0, at.from) + put + text.value.slice(end);
+            const caret = at.from + put.length;
+            text.setSelectionRange(caret, caret);
+            picked.push(name);
+            list.hidden = true;
+            found = [];
+            typed();
+        };
         const foot = wrap.appendChild(el("div", "tfoot"));
-        foot.appendChild(el("span", "thint", T("ヒント: Ctrl+Enter を押して投稿します。", "Tip: Press Ctrl+Enter to post.")));
+        foot.appendChild(el("span", "thint", T("ヒント: Ctrl+Enter を押して投稿します。@ でメンションします。", "Tip: Press Ctrl+Enter to post. Type @ to mention someone.")));
         const send = threadButton(foot, "send", T("投稿する（Ctrl+Enter）", "Post (Ctrl+Enter)"), () => {
-            if (text.value.trim() !== "") post(text.value);
+            if (text.value.trim() !== "") post(text.value, mentionsIn(text.value, picked));
         });
         send.classList.add("primary");
         threadButton(foot, "close", T("キャンセル", "Cancel"), () => cancel(text));
@@ -1009,11 +1069,36 @@
             text.style.height = "auto";
             if (text.scrollHeight) text.style.height = `${Math.min(text.scrollHeight + 2, 160)}px`;
         };
-        text.addEventListener("input", typed);
+        text.addEventListener("input", () => {
+            typed();
+            pick = 0;
+            showPeople();
+        });
         text.addEventListener("focus", typed);
+        text.addEventListener("blur", () => (list.hidden = true));
+        text.addEventListener("click", showPeople);
         text.addEventListener("keydown", (e) => {
             e.stopPropagation();
             if (e.isComposing) return;
+            if (!list.hidden && found.length) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    pick = (pick + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+                    showPeople();
+                    return;
+                }
+                if ((e.key === "Enter" && !(e.ctrlKey || e.metaKey)) || e.key === "Tab") {
+                    e.preventDefault();
+                    choose(found[pick]);
+                    return;
+                }
+                if (e.key === "Escape") {
+                    e.preventDefault();
+                    list.hidden = true;
+                    found = [];
+                    return;
+                }
+            }
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 send.click();
@@ -1064,7 +1149,7 @@
             head.appendChild(el("b", null, name));
             if (i === 0) head.appendChild(el("span", "tcell", a1));
             main.appendChild(el("div", "tdate", threadDate(entry.date)));
-            const text = main.appendChild(el("div", "ttext", entry.text));
+            const text = mentionText(main.appendChild(el("div", "ttext")), entry.text, entry.mentions);
             if (!editable) return;
             const tools = head.appendChild(el("span", "ttools"));
             threadButton(tools, "edit", T("コメントの編集", "Edit comment"), () => {
@@ -1074,13 +1159,15 @@
                     box.parentNode.remove();
                     text.hidden = false;
                 };
-                const box = threadBox(main, "", entry.text, (value) => (value === entry.text ? back() : post(i === 0 ? { text: value } : { text: value, replyIndex: i })), back);
+                const had = (entry.mentions || []).map((m) => m.name);
+                const same = (value, mentions) => value === entry.text && mentions.join("\n") === mentionsIn(entry.text, had).join("\n");
+                const box = threadBox(main, "", entry.text, (value, mentions) => (same(value, mentions) ? back() : post(i === 0 ? { text: value, mentions } : { text: value, mentions, replyIndex: i })), back, had);
                 box.focus();
                 box.setSelectionRange(box.value.length, box.value.length);
             });
             if (i > 0) threadButton(tools, "trash", T("返信の削除", "Delete reply"), () => post({ off: true, replyIndex: i }));
         });
-        if (editable) threadBox(card, T("返信", "Reply"), "", (value) => post({ reply: value }), leaveBox);
+        if (editable) threadBox(card, T("返信", "Reply"), "", (value, mentions) => post({ reply: value, mentions }), leaveBox);
         return card;
     }
     // The first comment of a thread, written on the cell `key` ("Sheet!A1").
@@ -1089,7 +1176,7 @@
         const card = into.appendChild(el("div", "tthread new"));
         const head = card.appendChild(el("div", "tchead"));
         head.appendChild(el("span", "tstate", T(`新しいコメント（${address(r, c)}）`, `New comment (${address(r, c)})`)));
-        threadBox(card, T("会話を始める", "Start a conversation"), "", (value) => postEdit([{ op: "comment", sheet, range: address(r, c), text: value }]), () => {
+        threadBox(card, T("会話を始める", "Start a conversation"), "", (value, mentions) => postEdit([{ op: "comment", sheet, range: address(r, c), text: value, mentions }]), () => {
             newComment = null;
             placeCard();
             if (paneMode() === "comments") renderPane();
