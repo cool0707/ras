@@ -31,7 +31,7 @@
         const box = view.fillbox;
         box.hidden = !b;
         box.classList.add("moving");
-        if (b) Object.assign(box.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + 1}px`, height: `${b.h + 1}px` });
+        if (b) Object.assign(box.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + SPX()}px`, height: `${b.h + SPX()}px` });
         pinTo(box, pinOf(view, b));
         document.body.classList.toggle("copying", m.copy);
     }
@@ -153,7 +153,7 @@
         f.to = fillTarget(e);
         const b = boxOf(f.to[0], f.to[1], f.to[2], f.to[3]);
         view.fillbox.hidden = !b;
-        if (b) Object.assign(view.fillbox.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + 1}px`, height: `${b.h + 1}px` });
+        if (b) Object.assign(view.fillbox.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + SPX()}px`, height: `${b.h + SPX()}px` });
         pinTo(view.fillbox, pinOf(view, b));
         const text = b ? fillPreview(f, f.to) : null;
         if (text === null) {

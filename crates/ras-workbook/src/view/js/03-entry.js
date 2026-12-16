@@ -578,8 +578,8 @@
         if (style) box.style.font = cssFont(style);
         if (style && rich) box.style.color = style.color;
         // As wide and as tall as what is typed, the cell at least.
-        box.style.width = `${b.w + 1}px`;
-        box.style.width = `${Math.max(b.w + 1, box.scrollWidth + 10)}px`;
+        box.style.width = `${b.w + SPX()}px`;
+        box.style.width = `${Math.max(b.w + SPX(), box.scrollWidth + 10)}px`;
         // What is typed stands where the cell shows it (at the bottom, unless the cell says
         // otherwise): it does not move when it is entered.
         box.style.paddingTop = "0px";
@@ -589,7 +589,7 @@
         const room = b.h - textH;
         const pad = room <= 0 || valign === "top" ? 0 : valign === "middle" ? room / 2 : room;
         box.style.paddingTop = `${pad}px`;
-        box.style.height = `${pad > 0 ? b.h + 1 : Math.max(b.h + 1, textH + 2)}px`;
+        box.style.height = `${pad > 0 ? b.h + SPX() : Math.max(b.h + SPX(), textH + 2)}px`;
         // (Not filled from while typed into: the fill handle is not there.)
         view.fillh.hidden = true;
         // What is typed past the cell runs over the right (bottom) side of its border, as Excel
