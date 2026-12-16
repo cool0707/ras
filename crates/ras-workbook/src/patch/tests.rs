@@ -4876,6 +4876,49 @@ fn conditional_formats_of_excel_2010_written() {
             .any(|x| x["ic"].as_str().is_some_and(|k| k.starts_with("3Stars:"))),
         "{data}"
     );
+    // アイコンを個別に指定: in the extLst alone, each icon of its set, listed and drawn as such.
+    let custom = edit(
+        r##"{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"3Arrows","customIcons":[["3TrafficLights1",0],["NoIcons",0],["3Stars",2]]}"##,
+    );
+    let doc = part(&custom, SHEET1);
+    assert!(
+        doc.contains(r#"<x14:iconSet iconSet="3Arrows" custom="1">"#)
+            && doc.contains(r#"<x14:cfIcon iconSet="3TrafficLights1" iconId="0"/><x14:cfIcon iconSet="NoIcons" iconId="0"/><x14:cfIcon iconSet="3Stars" iconId="2"/></x14:iconSet>"#)
+            && !doc.contains(r#"<cfRule type="iconSet""#),
+        "{doc}"
+    );
+    let listed = rules(&custom);
+    assert_eq!(
+        (&listed[0]["customIcons"], &listed[0]["editable"]),
+        (
+            &json!([["3TrafficLights1", 0], ["NoIcons", 0], ["3Stars", 2]]),
+            &json!(true)
+        )
+    );
+    let data = view(&custom);
+    assert!(
+        data["sheets"][0]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["ic"].as_str().is_some_and(|k| k.starts_with("3Stars:2"))),
+        "{data}"
+    );
+    for wrong in [
+        r#"[["3Stars",0]]"#,
+        r#"[["3Stars",0],["3Stars",1],["3Stars",3]]"#,
+    ] {
+        let o = format!(
+            r#"{{"op":"conditional","range":"B2:B5","type":"iconSet","icons":"3Arrows","customIcons":{wrong}}}"#
+        );
+        assert!(
+            parse_ops(&serde_json::from_str(&o).unwrap(), Some("Data"))
+                .map_err(|e| e.to_string())
+                .and_then(|ops| apply(BOOK, &ops).map(|_| ()))
+                .is_err(),
+            "{wrong}"
+        );
+    }
     // Triangles and boxes too; an icon set of Excel 2007 stays in the sheet's rules.
     for set in ["3Triangles", "5Boxes"] {
         let out = edit(&format!(

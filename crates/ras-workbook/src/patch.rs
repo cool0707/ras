@@ -2764,6 +2764,17 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
         period: text("period").unwrap_or_default(),
         colors,
         icons: text("icons").unwrap_or_default(),
+        custom_icons: match o.get("customIcons") {
+            None | Some(Json::Null) => Vec::new(),
+            Some(Json::Array(list)) => list
+                .iter()
+                .map(|i| match i.as_array().map(Vec::as_slice) {
+                    Some([Json::String(set), id]) if id.as_u64().is_some() => Ok((set.clone(), id.as_u64().unwrap_or(0) as usize)),
+                    _ => Err(ras_i18n::tr!("`customIcons` の要素は [\"3TrafficLights1\", 0] のように、アイコン セットとその中の番号（小さい方から 0）で指定してください", "Write each element of `customIcons` like [\"3TrafficLights1\", 0]: an icon set and the icon's number in it (from 0, the least)").into()),
+                })
+                .collect::<Result<_>>()?,
+            Some(_) => return Err(ras_i18n::tr!("`customIcons` は配列で指定してください", "`customIcons` must be an array").into()),
+        },
         reverse: flag("reverse"),
         icon_only: flag("iconOnly"),
         bar_only: flag("barOnly"),

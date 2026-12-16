@@ -219,9 +219,11 @@ impl CondRule {
         !matches!(self.kind.as_str(), "dataBar" | "colorScale" | "iconSet")
     }
 
-    /// Whether it is written in the sheet's `extLst` alone (an icon set of Excel 2010).
+    /// Whether it is written in the sheet's `extLst` alone (an icon set of Excel 2010, or of
+    /// icons chosen one by one).
     pub(crate) fn x14_only(&self) -> bool {
-        self.kind == "iconSet" && X14_ICONS.contains(&self.icons.as_str())
+        self.kind == "iconSet"
+            && (X14_ICONS.contains(&self.icons.as_str()) || !self.custom_icons.is_empty())
     }
 
     /// Whether it has its half in the sheet's `extLst` (a data bar, as Excel 2010 writes it).
@@ -345,6 +347,35 @@ impl CondRule {
                 ));
             }
             _ => {}
+        }
+        if !self.custom_icons.is_empty() {
+            let n = ICON_SETS
+                .iter()
+                .find(|(s, _)| *s == self.icons)
+                .map_or(3, |(_, n)| *n);
+            if self.kind != "iconSet" {
+                return Err(ras_i18n::tr!(
+                    "`customIcons` はアイコン セットだけに指定できます",
+                    "`customIcons` can be given only for icon sets"
+                )
+                .into());
+            }
+            if self.custom_icons.len() != n {
+                return Err(ras_i18n::trf!(
+                    "アイコン セット `{}` の `customIcons` は {n} つです",
+                    "`customIcons` of the icon set `{}` are {n}",
+                    self.icons
+                ));
+            }
+            for (set, id) in &self.custom_icons {
+                let of = ICON_SETS.iter().find(|(s, _)| s == set).map(|(_, n)| *n);
+                if set != "NoIcons" && of.is_none_or(|count| *id >= count) {
+                    return Err(ras_i18n::trf!(
+                        "`customIcons` の [\"{set}\", {id}] はアイコンではありません",
+                        "[\"{set}\", {id}] of `customIcons` is not an icon"
+                    ));
+                }
+            }
         }
         if !self.thresholds.is_empty() {
             let t = &self.thresholds;

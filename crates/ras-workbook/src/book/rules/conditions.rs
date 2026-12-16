@@ -234,12 +234,22 @@ fn x14_rule(rule: &CondRule, id: &str, priority: Option<i32>) -> Result<Conditio
         if rule.reverse {
             set.set_reverse(true);
         }
+        // "アイコンを個別に指定": the icon of each step, from the least.
+        if !rule.custom_icons.is_empty() {
+            set.set_custom(true);
+        }
         let t = match rule.thresholds.as_slice() {
             [] => icon_steps(icon_count(&rule.icons)),
             t => t.to_vec(),
         };
         for v in &t {
             set.add_cfvo_collection(cfvo(v, &v.kind, true));
+        }
+        for (of, id) in &rule.custom_icons {
+            let mut icon = umya_spreadsheet::structs::CfIcon::default();
+            icon.set_icon_set(of.clone());
+            icon.set_icon_id(*id as u32);
+            set.add_cf_icon_collection(icon);
         }
         x.set_icon_set(set);
     }

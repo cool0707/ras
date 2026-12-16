@@ -685,6 +685,64 @@
         };
     }
 
+    // The icon of a line of an icon set chosen one by one, as Excel's list under it: every icon
+    // of every set (each once, by its look), and "セルのアイコンなし". `then([set, index])`.
+    function pickOneIcon(b, then) {
+        const was = dialog.querySelector(".condonelist");
+        if (was) {
+            was.remove();
+            return;
+        }
+        const list = dialog.appendChild(el("div", "condiconlist condonelist"));
+        list.setAttribute("role", "listbox");
+        const seen = new Set();
+        const close = () => {
+            list.remove();
+            document.removeEventListener("mousedown", outside, true);
+            b.focus();
+        };
+        const outside = (e) => {
+            if (!list.contains(e.target) && !b.contains(e.target)) close();
+        };
+        const grid = list.appendChild(el("div", "oneicons"));
+        for (const [set] of COND_ICONS) {
+            (data.iconSets[set] || []).forEach((svg, i) => {
+                // (The same icon in another set: once.)
+                if (seen.has(svg)) return;
+                seen.add(svg);
+                const o = grid.appendChild(el("button", "opt"));
+                o.type = "button";
+                o.setAttribute("role", "option");
+                o.innerHTML = iconSvg(set, i);
+                o.dataset.value = `${set}:${i}`;
+                o.addEventListener("click", () => {
+                    close();
+                    then([set, i]);
+                });
+            });
+        }
+        const none = list.appendChild(el("button", "opt noicon", T("セルのアイコンなし", "No Cell Icon")));
+        none.type = "button";
+        none.dataset.value = "NoIcons:0";
+        none.addEventListener("click", () => {
+            close();
+            then(["NoIcons", 0]);
+        });
+        list.addEventListener("keydown", (e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") {
+                e.preventDefault();
+                close();
+            }
+        });
+        const r = b.getBoundingClientRect();
+        list.style.left = `${r.left}px`;
+        list.style.top = `${r.bottom + list.offsetHeight > window.innerHeight - 4 ? Math.max(4, r.top - list.offsetHeight) : r.bottom}px`;
+        document.addEventListener("mousedown", outside, true);
+        const first = list.querySelector(".opt");
+        if (first) first.focus();
+    }
+
     // "アイコン スタイル" as Excel's: a list of the icon sets that shows their icons (from the
     // least). The button's `value` is the set chosen; `change` when another is chosen.
     function iconPicker(where, value) {
@@ -1206,6 +1264,16 @@
                 rev.type = "button";
                 rev.dataset.act = "reverse";
                 let reversed = !!scaleGiven("iconSet", "reverse", false);
+                // "アイコンを個別に指定" (the icon of a line chosen from all the icons): the icons
+                // from the least, [set, index] (["NoIcons", 0]: none), as the file keeps them;
+                // null: those of the style. (Reversed, they are reversed; another style chosen,
+                // they go.)
+                let custom = scaleGiven("iconSet", "customIcons", null);
+                if (custom) {
+                    custom = custom.map((x) => x.slice());
+                    if (reversed) custom.reverse();
+                    reversed = false;
+                }
                 const line = lineOf(box);
                 const sl = line.appendChild(el("label"));
                 sl.appendChild(el("span", "lbl", T("アイコン スタイル:", "Icon Style:")));
@@ -1222,8 +1290,17 @@
                     const n = data.iconSets[s.value].length;
                     if (rows.length) points = [points[0]].concat(rows.map((r) => r.now()).reverse());
                     if (!points || points.length !== n) points = Array.from({ length: n }, (_, i) => ({ type: "percent", value: String(Math.round((i * 100) / n)), gte: true }));
+                    if (custom && custom.length !== n) custom = null;
                     // The icon of the k-th line (the greatest first).
-                    const icon = (k) => iconSvg(s.value, reversed ? k : n - 1 - k);
+                    const icon = (k) => {
+                        if (!custom) return iconSvg(s.value, reversed ? k : n - 1 - k);
+                        const [set, i] = custom[n - 1 - k];
+                        return set === "NoIcons" ? `<span class="ic none">${T("なし", "None")}</span>` : iconSvg(set, i);
+                    };
+                    // (The style: "ユーザー設定" while icons are chosen one by one, as Excel says.)
+                    s.classList.toggle("custom", !!custom);
+                    s.innerHTML = `${custom ? `<span class="icons customname">${T("ユーザー設定", "Custom")}</span>` : iconsHtml(s.value)}<span class="chev"></span>`;
+                    s.title = custom ? T("ユーザー設定", "Custom") : iconName(s.value);
                     rev.setAttribute("aria-pressed", String(reversed));
                     grid.textContent = "";
                     for (const h of [T("アイコン", "Icon"), "", "", T("値", "Values"), T("種類", "Type")]) grid.appendChild(el("span", "head", h));
@@ -1238,7 +1315,19 @@
                     };
                     // The greatest first, as Excel lists them.
                     for (let k = 0; k < n; k++) {
-                        grid.appendChild(el("span", "icon")).innerHTML = icon(k);
+                        const pick = grid.appendChild(el("button", "icon"));
+                        pick.type = "button";
+                        pick.innerHTML = `${icon(k)}<span class="chev"></span>`;
+                        pick.title = T("アイコンを選ぶ", "Choose the icon");
+                        pick.addEventListener("click", () =>
+                            pickOneIcon(pick, (one) => {
+                                // (From the icons shown: those of the style, in their order.)
+                                if (!custom) custom = Array.from({ length: n }, (_, i) => [s.value, reversed ? n - 1 - i : i]);
+                                reversed = false;
+                                custom[n - 1 - k] = one;
+                                draw();
+                            }),
+                        );
                         texts.push(grid.appendChild(el("span", "what", k === 0 ? T("値が", "when value is") : "")));
                         if (k === n - 1) {
                             texts[k].classList.add("last");
@@ -1261,9 +1350,13 @@
                     }
                     relabel();
                 };
-                s.addEventListener("change", draw);
+                s.addEventListener("change", () => {
+                    custom = null;
+                    draw();
+                });
                 rev.addEventListener("click", () => {
-                    reversed = !reversed;
+                    if (custom) custom.reverse();
+                    else reversed = !reversed;
                     draw();
                 });
                 draw();
@@ -1274,7 +1367,8 @@
                         const read = rows.map((r) => r.read());
                         if (read.includes(null)) return null;
                         const r = { type: "iconSet", icons: s.value, thresholds: [points[0]].concat(read.reverse()) };
-                        if (reversed) r.reverse = true;
+                        if (custom) r.customIcons = custom.map((x) => x.slice());
+                        else if (reversed) r.reverse = true;
                         if (only.checked) r.iconOnly = true;
                         return r;
                     },
