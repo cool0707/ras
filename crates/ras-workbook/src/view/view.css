@@ -1043,9 +1043,12 @@ body.panesizing { cursor: col-resize; user-select: none; }
 :is(#pane, .pfmt) .ptext { display: block; width: 100%; padding: 4px 8px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-sm); font: inherit; resize: vertical; }
 :is(#pane, .pfmt) .pbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 /* 塗りつぶし (グラデーション) > 分岐点: the gradient, a tab under each stop (the one picked marked). */
-:is(#pane, .pfmt) .pgradbar { position: relative; height: 14px; margin: 8px 6px 22px; border: 1px solid var(--input); border-radius: 2px; }
-:is(#pane, .pfmt) .pgradbar .pgradstop { position: absolute; top: 16px; width: 10px; height: 12px; margin-left: -5px; padding: 0; border: 1px solid var(--muted-fg); border-radius: 1px; cursor: pointer; }
-:is(#pane, .pfmt) .pgradbar .pgradstop.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+:is(#pane, .pfmt) .pgradbar { position: relative; height: 14px; margin: 8px 9px 30px; border: 1px solid var(--input); border-radius: 2px; }
+/* (As Figma's: a swatch in a white frame, its small triangle pointing up at the bar; the one picked framed in the accent.) */
+:is(#pane, .pfmt) .pgradbar .pgradstop { position: absolute; top: 21px; box-sizing: content-box; width: 12px; height: 12px; margin-left: -8px; padding: 0; border: 2px solid #fff; border-radius: 3px; filter: drop-shadow(0 0 .5px rgba(0, 0, 0, .55)) drop-shadow(0 1px 1.5px rgba(0, 0, 0, .2)); cursor: pointer; }
+:is(#pane, .pfmt) .pgradbar .pgradstop::before { content: ""; position: absolute; left: 50%; top: -7px; margin-left: -4px; border: 4px solid transparent; border-top: 0; border-bottom: 5px solid #fff; }
+:is(#pane, .pfmt) .pgradbar .pgradstop.on { border-color: var(--primary); }
+:is(#pane, .pfmt) .pgradbar .pgradstop.on::before { border-bottom-color: var(--primary); }
 :is(#pane, .pfmt) .pbtns button, :is(#pane, .pfmt) .pcolor { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-sm); font: inherit; cursor: pointer; transition: background-color .12s; }
 :is(#pane, .pfmt) .pbtns button:hover, :is(#pane, .pfmt) .pcolor:hover { background: var(--hover); }
 :is(#pane, .pfmt) .pcolor { padding: 0 8px; gap: 8px; }
