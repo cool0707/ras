@@ -66,6 +66,24 @@ impl Book {
         Threads { entries, persons }
     }
 
+    /// The people a comment can mention (@): those of the workbook (its persons), and the user of
+    /// the computer who writes (`me`): `{ "people": [...], "me": "..." }`.
+    pub fn people(&self) -> Json {
+        let mut people: Vec<String> = self
+            .file
+            .persons()
+            .iter()
+            .map(|p| p.display_name.clone())
+            .collect();
+        people.sort_unstable();
+        people.dedup();
+        let me = crate::threads::default_author();
+        if !people.contains(&me) {
+            people.push(me.clone());
+        }
+        serde_json::json!({ "people": people, "me": me })
+    }
+
     /// The threads of sheet `si` (`Threads::json`).
     pub fn threads(&self, si: usize) -> Result<Json> {
         self.check_sheet(si)?;

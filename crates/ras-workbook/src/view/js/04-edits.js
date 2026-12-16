@@ -1026,7 +1026,7 @@
         };
         const showPeople = () => {
             const at = typing();
-            const people = (view && view.sheet.people) || [];
+            const people = (data.people && data.people.people) || [];
             found = at ? people.filter((n) => n.toLowerCase().includes(at.query.toLowerCase())).slice(0, 8) : [];
             list.textContent = "";
             list.hidden = !found.length;
