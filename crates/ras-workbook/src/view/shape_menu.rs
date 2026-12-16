@@ -461,9 +461,59 @@ pub(crate) fn shape_menu() -> &'static str {
     })
 }
 
+/// The definitions of the preset shapes (their adjust values, guides and paths, as
+/// `previews.zip` has them: `tools/make_handles.py`), which the page draws a shape being put
+/// with: JSON compressed with zlib, in base64 (the page reads it with `DecompressionStream`
+/// when a shape is first drawn).
+pub(crate) fn shape_previews() -> &'static str {
+    static P: OnceLock<String> = OnceLock::new();
+    P.get_or_init(|| {
+        let read = || -> Option<String> {
+            let mut zip =
+                zip::ZipArchive::new(std::io::Cursor::new(&include_bytes!("previews.zip")[..]))
+                    .ok()?;
+            let mut json = Vec::new();
+            std::io::Read::read_to_end(&mut zip.by_name("previews.json").ok()?, &mut json).ok()?;
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+            std::io::Write::write_all(&mut z, &json).ok()?;
+            Some(super::drawing::base64(&z.finish().ok()?))
+        };
+        read().unwrap_or_default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_previews_are_there_for_every_preset_of_the_menu() {
+        use base64::Engine as _;
+        let packed = base64::engine::general_purpose::STANDARD
+            .decode(shape_previews())
+            .unwrap();
+        let mut json = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::ZlibDecoder::new(&packed[..]), &mut json)
+            .unwrap();
+        let defs: Json = serde_json::from_str(&json).unwrap();
+        for kind in GROUPS.iter().flat_map(|g| g.1.iter()) {
+            if OWN.iter().any(|o| o.0 == *kind) {
+                continue;
+            }
+            assert!(
+                defs[kind]["path"].as_array().is_some_and(|p| !p.is_empty()),
+                "{kind}"
+            );
+        }
+        for prst in [
+            "line",
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3",
+        ] {
+            assert!(defs[prst]["path"].is_array(), "{prst}");
+        }
+    }
 
     #[test]
     fn every_kind_of_the_menu_has_a_name_and_an_icon_and_can_be_put() {

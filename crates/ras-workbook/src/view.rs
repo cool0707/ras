@@ -941,8 +941,9 @@ pub fn page_parts(file: &str) -> (String, String) {
          <script id=\"ras-data\" type=\"application/json\">"
     );
     let shapes = embedded(shape_menu::shape_menu());
+    let previews = shape_menu::shape_previews();
     let tail = format!(
-        "</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>window.SHAPE_MENU = {shapes};</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
+        "</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>window.SHAPE_MENU = {shapes};window.SHAPE_PREVIEWS = \"{previews}\";</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
     );
     (head, tail)
 }

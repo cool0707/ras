@@ -120,6 +120,7 @@
         if (entry) commit(null);
         drawingShape = { kind };
         document.body.classList.add("drawing");
+        loadPreviews();
         const hint = {
             curve: T("曲線: 曲線が通る点をクリックしていきます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Curve: click the points it goes through (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
             freeform: T("フリーフォーム: クリックで直線の角を、ドラッグで自由な線を描きます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Freeform: click for the corners of straight lines, drag to draw freely (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
@@ -144,17 +145,54 @@
         for (const [, list] of SHAPE_GROUPS) for (const [k, name] of list) if (k === kind) return name;
         return kind;
     }
-    // A dashed box (with a line across, for a line) where the object will be.
+    // The definitions of the preset shapes (the page's SHAPE_PREVIEWS: adjust values, guides and
+    // paths, compressed), read when a shape is first drawn; null until then, and where the
+    // browser cannot read them (a dashed box is drawn then).
+    let previewDefs = null;
+    let previewLoad = null;
+    function loadPreviews() {
+        if (previewLoad) return previewLoad;
+        previewLoad = (async () => {
+            if (!window.SHAPE_PREVIEWS || typeof DecompressionStream !== "function") return;
+            const bytes = Uint8Array.from(atob(window.SHAPE_PREVIEWS), (c) => c.charCodeAt(0));
+            const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).text();
+            previewDefs = JSON.parse(text);
+        })().catch(() => {});
+        return previewLoad;
+    }
+    // The preset a kind is drawn with while it is put (the text boxes a rectangle, the
+    // connectors theirs); null for what has none (a control).
+    function previewOf(kind) {
+        if (!previewDefs || isControlKind(kind)) return null;
+        const prst =
+            { textBox: "rect", verticalTextBox: "rect", arrow: "straightConnector1", doubleArrow: "straightConnector1", elbowConnector: "bentConnector3", elbowArrow: "bentConnector3", elbowDoubleArrow: "bentConnector3", curvedConnector: "curvedConnector3", curvedArrow: "curvedConnector3", curvedDoubleArrow: "curvedConnector3" }[kind] || kind;
+        return previewDefs[prst] || null;
+    }
+    // Where the object will be: the shape itself, see-through, as Excel draws one being put (a
+    // line from where the mouse went down to where it is); else a dashed box (with a line across,
+    // for a line).
     function ghostAt(g, x0, y0, x1, y1, line) {
         const [x, y, w, h] = [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
         Object.assign(g.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+        if (g.def) {
+            const def = g.def;
+            const adj = adjustValues(def);
+            // (A line drawn right to left, bottom to top: flipped, as it is put.)
+            const [fx, fy] = line ? [x1 < x0, y1 < y0] : [false, false];
+            const flip = fx || fy ? ` transform="translate(${fx ? w : 0} ${fy ? h : 0}) scale(${fx ? -1 : 1} ${fy ? -1 : 1})"` : "";
+            const paths = def.path.map((p) => `<path class="${line || p.fill === "none" ? "line" : "fill"}" d="${shapeOutline({ ...def, path: [p] }, adj, w, h)}"/>`).join("");
+            g.innerHTML = `<svg width="${w}" height="${h}"><g${flip}>${paths}</g></svg>`;
+            return;
+        }
         if (line) {
             const down = (x1 >= x0) === (y1 >= y0);
             g.innerHTML = `<svg width="${w + 2}" height="${h + 2}"><line x1="1" y1="${down ? 1 : h + 1}" x2="${w + 1}" y2="${down ? h + 1 : 1}"/></svg>`;
         }
     }
-    function makeGhost(line) {
-        const g = view.layer.appendChild(el("div", `objghost${line ? " line" : ""}`));
+    function makeGhost(line, kind) {
+        const def = kind ? previewOf(kind) : null;
+        const g = view.layer.appendChild(el("div", `objghost${def ? " preview" : line ? " line" : ""}`));
+        g.def = def;
         return g;
     }
 
@@ -176,7 +214,7 @@
             }
             drawingShape.start = [x, y];
             drawingShape.now = [x, y];
-            drawingShape.ghost = makeGhost(LINES.has(drawingShape.kind));
+            drawingShape.ghost = makeGhost(LINES.has(drawingShape.kind), drawingShape.kind);
             ghostAt(drawingShape.ghost, x, y, x, y, LINES.has(drawingShape.kind));
         },
         true,

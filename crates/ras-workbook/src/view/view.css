@@ -383,9 +383,14 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objghost { position: absolute; z-index: 6; box-sizing: border-box; border: calc(1px * var(--pz, 1)) dashed var(--accent); pointer-events: none; }
 .objghost.line { border: 0; overflow: visible; }
 .objghost svg { position: absolute; left: calc(-1px * var(--pz, 1)); top: calc(-1px * var(--pz, 1)); overflow: visible; }
+/* A shape being put: itself, see-through in the color of a new shape (Excel's). */
+.objghost.preview { border: 0; overflow: visible; }
+.objghost.preview svg { left: 0; top: 0; }
+.objghost.preview path.fill { fill: rgba(68, 114, 196, .55); stroke: none; }
+.objghost.preview path.line { fill: none; stroke: rgba(68, 114, 196, .7); stroke-width: calc(1.5px * var(--pz, 1)); }
 .objghost.free { left: 0; top: 0; width: 0; height: 0; border: 0; overflow: visible; }
 .objghost.free svg { left: 0; top: 0; }
-.objghost.free path { fill: none; stroke: var(--accent); stroke-width: calc(1.5px * var(--pz, 1)); }
+.objghost.free path { fill: none; stroke: rgba(68, 114, 196, .8); stroke-width: calc(1.5px * var(--pz, 1)); }
 .objghost line { stroke: var(--accent); stroke-width: calc(1.5px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }
 body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .shape { position: absolute; box-sizing: border-box; }

@@ -22,6 +22,13 @@ A handle moves `x`/`y` (ahXY: the guide, its least and greatest value) or
 commands are M (moveTo), L (lnTo), A (arcTo: wR hR stAng swAng), Q
 (quadBezTo), C (cubicBezTo) and Z (close).
 
+It also makes previews.zip (previews.json): every preset's adjust values,
+guides and paths (no handles), which the page draws a shape being put with
+(挿入 > 図形, see-through as Excel draws it while it is dragged). That one
+can be made from spreadsheet-core's copy of the definitions too
+(src/drawingml/presets.zip, preset_shapes.xml), which has no handles: then
+handles.zip is left as it is.
+
     python3 crates/ras-workbook/tools/make_handles.py presetShapeDefinitions.xml
 
 The zip is the same for the same definitions (fixed date, sorted keys).
@@ -33,6 +40,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "src" / "view" / "handles.zip"
+PREVIEWS = OUT.with_name("previews.zip")
 
 
 def local(tag):
@@ -109,12 +117,28 @@ def main():
             "ah": [handle(h) for h in ah],
             "path": [path(p) for p in kid(shape, "pathLst")],
         }
+    previews = {
+        local(shape.tag): {
+            "av": guides(kid(shape, "avLst")),
+            "gd": guides(kid(shape, "gdLst")),
+            "path": [path(p) for p in kid(shape, "pathLst")],
+        }
+        for shape in root
+    }
+    write(PREVIEWS, "previews.json", previews)
+    if shapes:
+        write(OUT, "handles.json", shapes)
+    else:
+        print(f"{OUT}: left as it is (the definitions have no handles)")
+
+
+def write(out, name, shapes):
     text = json.dumps(shapes, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    with zipfile.ZipFile(OUT, "w") as z:
-        info = zipfile.ZipInfo("handles.json", date_time=(1980, 1, 1, 0, 0, 0))
+    with zipfile.ZipFile(out, "w") as z:
+        info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
         info.compress_type = zipfile.ZIP_DEFLATED
         z.writestr(info, text)
-    print(f"{OUT}: {len(shapes)} presets")
+    print(f"{out}: {len(shapes)} presets")
 
 
 if __name__ == "__main__":
