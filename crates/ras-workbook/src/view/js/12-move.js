@@ -1,4 +1,7 @@
-    // ---- the selection's border dragged: the cells moved there (Ctrl: copied), as in Excel
+    // ---- the selection's border dragged: the cells moved there (Ctrl: copied), as in Excel;
+    // with Shift, put in between the cells where the gray I-beam is (the edge of the cell under
+    // the mouse nearest to it), those there going down (right) to make room: 切り取ったセルの挿入
+    // (the cells left close up after them), with Ctrl コピーしたセルの挿入
 
     let moving = null;
     // The pointer on the border of the cells selected (not on the fill handle).
@@ -27,12 +30,31 @@
             m.to = [Math.max(0, Math.min(s.maxRows - 1 - (m.r2 - m.r1), hit.r - m.dr)), Math.max(0, Math.min(s.maxCols - 1 - (m.c2 - m.c1), hit.c - m.dc))];
         }
         m.copy = e.ctrlKey || e.metaKey;
-        const b = boxOf(m.to[0], m.to[1], m.to[0] + m.r2 - m.r1, m.to[1] + m.c2 - m.c1);
+        m.insert = e.shiftKey ? insertPlace(e, hit, m) || m.insert : null;
         const box = view.fillbox;
-        box.hidden = !b;
         box.classList.add("moving");
-        if (b) Object.assign(box.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + SPX()}px`, height: `${b.h + SPX()}px` });
-        pinTo(box, pinOf(view, b));
+        if (m.insert) {
+            // The I-beam: along the edge the cells go in at, as long as them.
+            const { down, r, c } = m.insert;
+            const [h, w] = [m.r2 - m.r1, m.c2 - m.c1];
+            const b = down ? boxOf(Math.max(r - 1, 0), c, Math.max(r - 1, 0), c + w) : boxOf(r, Math.max(c - 1, 0), r + h, Math.max(c - 1, 0));
+            box.hidden = !b;
+            box.classList.add("inserting");
+            box.classList.toggle("across", !down);
+            if (b) {
+                const t = 5 * SPX();
+                const edge = down ? (r === 0 ? b.y : b.y + b.h) : c === 0 ? b.x : b.x + b.w;
+                if (down) Object.assign(box.style, { left: `${b.x}px`, top: `${edge - t / 2}px`, width: `${b.w + SPX()}px`, height: `${t}px` });
+                else Object.assign(box.style, { left: `${edge - t / 2}px`, top: `${b.y}px`, width: `${t}px`, height: `${b.h + SPX()}px` });
+            }
+            pinTo(box, pinOf(view, b));
+        } else {
+            box.classList.remove("inserting", "across");
+            const b = boxOf(m.to[0], m.to[1], m.to[0] + m.r2 - m.r1, m.to[1] + m.c2 - m.c1);
+            box.hidden = !b;
+            if (b) Object.assign(box.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w + SPX()}px`, height: `${b.h + SPX()}px` });
+            pinTo(box, pinOf(view, b));
+        }
         document.body.classList.toggle("copying", m.copy);
     }
     function endMove() {
@@ -41,7 +63,8 @@
         document.body.classList.remove("copying");
         if (!view) return;
         view.fillbox.hidden = true;
-        view.fillbox.classList.remove("moving");
+        view.fillbox.classList.remove("moving", "inserting", "across");
+        if (m.insert) return insertMoved(m);
         const [r, c] = m.to;
         if (r === m.r1 && c === m.c1) return;
         const sheet = view.sheet.name;
@@ -63,6 +86,65 @@
             }
         if (filled && !m.copy) askReplace(go);
         else go();
+    }
+    // Where cells dragged with Shift go in: the edge of the cell under the mouse nearest to it
+    // (its top or bottom: in between the rows, those below going down; its left or right: in
+    // between the columns, those right going right), the cells as wide (high) as those dragged
+    // from where the mouse holds them. { down, r, c }: the cell the first of them goes to.
+    function insertPlace(e, hit, m) {
+        if (!hit || hit.kind !== "cells") return null;
+        const td = tdAt(hit.r, hit.c);
+        if (!td) return null;
+        const b = td.getBoundingClientRect();
+        const d = { top: e.clientY - b.top, bottom: b.bottom - e.clientY, left: e.clientX - b.left, right: b.right - e.clientX };
+        const near = Object.keys(d).reduce((a, k) => (d[k] < d[a] ? k : a));
+        const s = view.sheet;
+        const clamp = (x, hi) => Math.max(0, Math.min(hi, x));
+        if (near === "top" || near === "bottom") return { down: true, r: hit.r + (near === "bottom" ? 1 : 0), c: clamp(hit.c - m.dc, s.maxCols - 1 - (m.c2 - m.c1)) };
+        return { down: false, r: clamp(hit.r - m.dr, s.maxRows - 1 - (m.r2 - m.r1)), c: hit.c + (near === "right" ? 1 : 0) };
+    }
+    // The cells dragged with Shift put in: room made where they go (insert, the cells there
+    // going down or right), the cells moved (copied) into it, and where they were closed up
+    // (delete, the cells after them coming up or left), one edit as Excel makes it.
+    function insertMoved(m) {
+        const { down, r, c } = m.insert;
+        const [h, w] = [m.r2 - m.r1, m.c2 - m.c1];
+        const sheet = view.sheet.name;
+        const text = (r1, c1, r2, c2) => (r1 === r2 && c1 === c2 ? address(r1, c1) : `${address(r1, c1)}:${address(r2, c2)}`);
+        // The cells dragged, after the room made for them: down (right) as far, when they are
+        // in the same columns (rows) below (right of) it. Partly in them: Excel cannot either.
+        let [r1, c1] = [m.r1, m.c1];
+        const [lo, hi, at, from, size] = down ? [c, c + w, r, m.r1, h] : [r, r + h, c, m.c1, w];
+        const [mlo, mhi] = down ? [m.c1, m.c2] : [m.r1, m.r2];
+        const crosses = mlo <= hi && mhi >= lo;
+        const same = mlo === lo && mhi === hi;
+        // (Along the cells themselves, or at their edges: they stay where they are.)
+        if (same && at > from && at <= from + size) return;
+        if (same && !m.copy && (at === from || at === from + size + 1)) return;
+        if (crosses && !same && (at <= from + size || !m.copy)) {
+            showError(T("この操作は、一部だけが重なるセルには使用できません。", "This operation cannot be done on cells that partly overlap."));
+            return;
+        }
+        if (same && at <= from) {
+            if (down) r1 += h + 1;
+            else c1 += w + 1;
+        }
+        const dragged = text(r1, c1, r1 + h, c1 + w);
+        const ops = [
+            { op: "insert", sheet, range: text(r, c, r + h, c + w), shift: down ? "down" : "right" },
+            { op: m.copy ? "copy" : "move", sheet, from: dragged, fromSheet: sheet, to: address(r, c) },
+        ];
+        let [tr, tc] = [r, c];
+        if (!m.copy) {
+            ops.push({ op: "delete", sheet, range: dragged, shift: down ? "up" : "left" });
+            // (Where they went, after the cells closed up: up (left) as far, past them.)
+            if (same && from < at) {
+                if (down) tr -= h + 1;
+                else tc -= w + 1;
+            }
+        }
+        setSel(areaSel(tr, tc, tr + h, tc + w), false);
+        postEdit(ops);
     }
     function askReplace(then) {
         closeDialog();

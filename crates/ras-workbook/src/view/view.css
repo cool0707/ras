@@ -929,6 +929,8 @@ body.dropping::after { content: ""; position: fixed; inset: 4px; border: 2px das
 table.mv td { cursor: move; }
 body.copying, body.copying td { cursor: copy; }
 .fillbox.moving { border: calc(3px * var(--pz, 1)) solid #8a8a8a; border-style: solid; }
+/* Shift and the border dragged: the gray I-beam where the cells go in between. */
+.fillbox.moving.inserting { border: 0; background: #8a8a8a; }
 .dlg.tabledlg label:first-of-type { display: block; }
 .dlg.tabledlg label input[type="text"] { display: block; width: 280px; margin-top: 4px; }
 .dlg.linkdlg { width: 420px; }
