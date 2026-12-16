@@ -16,6 +16,7 @@ mod controls;
 pub(crate) mod default_names;
 pub mod drawing;
 mod emf;
+mod shape_menu;
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod xml;
@@ -939,8 +940,10 @@ pub fn page_parts(file: &str) -> (String, String) {
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"circ\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
          <script id=\"ras-data\" type=\"application/json\">"
     );
+    let shapes = embedded(shape_menu::shape_menu());
+    let previews = shape_menu::shape_previews();
     let tail = format!(
-        "</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
+        "</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>window.SHAPE_MENU = {shapes};window.SHAPE_PREVIEWS = \"{previews}\";</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
     );
     (head, tail)
 }

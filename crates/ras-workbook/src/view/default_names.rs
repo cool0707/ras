@@ -456,6 +456,15 @@ pub(crate) fn added(kind: &str) -> Option<(&'static str, &'static str, &'static 
     Some((if kind == "textBox" { "rect" } else { "" }, o.1, o.2))
 }
 
+/// The names of a shape of the preset geometry `prst` (any of [`SHAPES`] but the connector
+/// `lineInv`), in Japanese and in English.
+pub(crate) fn preset_names(prst: &str) -> Option<(&'static str, &'static str)> {
+    SHAPES
+        .iter()
+        .find(|s| s.0 == prst && prst != "lineInv")
+        .map(|s| (s.1, s.2))
+}
+
 /// The `msoAutoShapeType` of a shape of the preset geometry `prst` (1 to 111), as
 /// `Shape.AutoShapeType` reads it.
 pub(crate) fn auto_shape_type(prst: &str) -> Option<usize> {

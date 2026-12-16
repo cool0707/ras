@@ -307,6 +307,7 @@ impl Book {
                 place,
                 text,
                 flip,
+                path,
                 name,
                 id,
                 ..
@@ -317,12 +318,20 @@ impl Book {
                         "There is no shape `{kind}`"
                     )
                 })?;
-                let add = AddObject {
-                    object: NewObject::Shape {
+                let object = match path {
+                    Some(p) => NewObject::Freeform {
+                        points: p.points.clone(),
+                        closed: p.closed,
+                        smooth: p.smooth,
+                    },
+                    None => NewObject::Shape {
                         kind: kind.clone(),
                         text: text.clone(),
                         flip: *flip,
                     },
+                };
+                let add = AddObject {
+                    object,
                     place: Some(place_of(place)),
                     name: name
                         .clone()

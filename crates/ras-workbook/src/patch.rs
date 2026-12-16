@@ -103,6 +103,15 @@ type Result<T> = std::result::Result<T, String>;
 /// The most cells one entry (`set`, `values`, `copy`, `fill`) writes.
 const MAX_CELLS: u64 = 200_000;
 
+/// The path of a freeform: its points (px from the top left of the box they were drawn in),
+/// joined by straight lines or (`smooth`) a curve; `closed`: back to the first point, filled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeformPath {
+    pub points: Vec<(f64, f64)>,
+    pub closed: bool,
+    pub smooth: bool,
+}
+
 /// One edit, as the grid asks for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -294,15 +303,17 @@ pub enum Op {
         text: Option<String>,
         author: String,
     },
-    /// A shape put on the sheet (挿入 > 図形; `kind` one of `drawing::SHAPES`: `rect`, `ellipse`,
-    /// ..., `textBox`, `line`, `arrow`), saying `text`. `flip`: a line drawn right to left,
-    /// bottom to top.
+    /// A shape put on the sheet (挿入 > 図形; `kind` a preset geometry (`rect`, `ellipse`, ...) or
+    /// one of `drawing::SHAPES`: `textBox`, `verticalTextBox`, `line`, `arrow`, the other
+    /// connectors, `freeform`), saying `text`. `flip`: a line drawn right to left, bottom to top.
+    /// `path`: a freeform's (曲線, フリーフォーム, フリーハンド).
     Shape {
         sheet: String,
         kind: String,
         place: Place,
         text: String,
         flip: (bool, bool),
+        path: Option<FreeformPath>,
         /// Its name and id (None: as Excel names and numbers a new one; the id where the
         /// drawing has it already too).
         name: Option<String>,
@@ -1666,14 +1677,42 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             },
             "shape" => {
                 let kind = text("shape").unwrap_or_else(|| "rect".to_string());
-                if !drawing::SHAPES.iter().any(|(k, _)| *k == kind) && drawing::preset_name(&kind).is_none() {
+                if drawing::shape_base(&kind).is_none() {
                     let all: Vec<&str> = drawing::SHAPES.iter().map(|(k, _)| *k).collect();
-                    return Err(ras_i18n::trf!("図形 `{kind}` はありません（{}）", "There is no shape `{kind}` ({})", all.join(" / ")));
+                    return Err(ras_i18n::trf!(
+                        "図形 `{kind}` はありません（{}、または rect・ellipse などのプリセットの図形）",
+                        "There is no shape `{kind}` ({}, or a preset shape such as rect or ellipse)",
+                        all.join(" / ")
+                    ));
                 }
                 let flag = |key: &str| o.get(key).and_then(Json::as_bool).unwrap_or(false);
+                let path = if kind == "freeform" {
+                    let points: Option<Vec<(f64, f64)>> = o.get("points").and_then(Json::as_array).and_then(|list| {
+                        list.iter()
+                            .map(|p| {
+                                let x = p.get(0)?.as_f64()?;
+                                let y = p.get(1)?.as_f64()?;
+                                (x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0 && x <= drawing::MAX_SIZE && y <= drawing::MAX_SIZE).then_some((x, y))
+                            })
+                            .collect()
+                    });
+                    match points {
+                        Some(points) if points.len() >= 2 => Some(FreeformPath { points, closed: flag("closed"), smooth: flag("smooth") }),
+                        _ => {
+                            return Err(ras_i18n::tr!(
+                                "フリーフォームの `points` には、2 つ以上の点 [x, y]（ピクセル、0 以上）を書いてください",
+                                "A freeform's `points` must be 2 or more points [x, y] (pixels, 0 or more)"
+                            )
+                            .into());
+                        }
+                    }
+                } else {
+                    None
+                };
                 Op::Shape {
                     sheet,
                     kind,
+                    path,
                     place: place_of(o)?.ok_or(ras_i18n::tr!("図形の位置 `at`（セル）か `range` がありません", "The position of the shape, `at` (a cell) or `range`, is missing"))?,
                     text: text("text").unwrap_or_default(),
                     flip: (flag("flipH"), flag("flipV")),

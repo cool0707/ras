@@ -8,10 +8,12 @@ use crate::book::view::Sizes;
 /// The largest box of an object (px).
 pub(super) const MAX_SIZE: f64 = 100_000.0;
 
-/// The shapes that can be put on a sheet: the preset geometry, and the name Excel gives a new
-/// one (followed by its number). `textBox` is a rectangle with `txBox`; `line` and `arrow` are
-/// connectors.
-pub(super) const SHAPES: [(&str, &str); 24] = [
+/// The shapes that can be put on a sheet besides the preset geometries (`rect`, `ellipse`, ...
+/// of [`preset_name`]): the kind, and the name Excel gives a new one (followed by its number).
+/// `textBox` is a rectangle with `txBox` (`verticalTextBox` with its text written down);
+/// `freeform` a shape of the path drawn (曲線, フリーフォーム, フリーハンド); the others are the
+/// connectors of 挿入 > 図形 > 線 (spreadsheet-core's `CONNECTORS`).
+pub(super) const SHAPES: [(&str, &str); 33] = [
     ("rect", "正方形/長方形"),
     ("roundRect", "四角形: 角を丸くする"),
     ("ellipse", "楕円"),
@@ -34,8 +36,17 @@ pub(super) const SHAPES: [(&str, &str); 24] = [
     ("wedgeRoundRectCallout", "吹き出し: 角を丸めた四角形"),
     ("wedgeEllipseCallout", "吹き出し: 円形"),
     ("textBox", "テキスト ボックス"),
+    ("verticalTextBox", "テキスト ボックス"),
+    ("freeform", "フリーフォーム: 図形"),
     ("line", "直線コネクタ"),
     ("arrow", "直線矢印コネクタ"),
+    ("doubleArrow", "直線矢印コネクタ"),
+    ("elbowConnector", "コネクタ: カギ線"),
+    ("elbowArrow", "コネクタ: カギ線"),
+    ("elbowDoubleArrow", "コネクタ: カギ線"),
+    ("curvedConnector", "コネクタ: 曲線"),
+    ("curvedArrow", "コネクタ: 曲線"),
+    ("curvedDoubleArrow", "コネクタ: 曲線"),
 ];
 
 // ---------------------------------------------------------------------------- where it goes
@@ -50,12 +61,10 @@ thread_local! {
 
 // ---------------------------------------------------------------------------- shapes
 
-/// The name Excel gives a shape of the preset geometry `prst` (one of the 111 of
-/// `Shapes.AddShape`), followed by its number.
+/// The name Excel gives a shape of the preset geometry `prst` (those of `Shapes.AddShape`
+/// and of 挿入 > 図形), followed by its number.
 pub(super) fn preset_name(prst: &str) -> Option<&'static str> {
-    crate::view::default_names::auto_shape_type(prst)
-        .and_then(|t| crate::view::default_names::added(&t.to_string()))
-        .map(|(_, ja, _)| ja)
+    crate::view::default_names::preset_names(prst).map(|(ja, _)| ja)
 }
 
 /// The name Excel gives a new shape of `kind` (one of `SHAPES`, or another preset geometry of

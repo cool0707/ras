@@ -456,6 +456,12 @@
             askGoTo();
             return;
         }
+        // A freeform being drawn: Enter ends it.
+        if (drawingShape && drawingShape.points && key === "Enter") {
+            e.preventDefault();
+            finishFreeform(false);
+            return;
+        }
         // A shape being drawn: Esc stops.
         if (drawingShape && key === "Escape") {
             e.preventDefault();

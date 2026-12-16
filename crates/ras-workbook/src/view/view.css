@@ -383,6 +383,14 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objghost { position: absolute; z-index: 6; box-sizing: border-box; border: calc(1px * var(--pz, 1)) dashed var(--accent); pointer-events: none; }
 .objghost.line { border: 0; overflow: visible; }
 .objghost svg { position: absolute; left: calc(-1px * var(--pz, 1)); top: calc(-1px * var(--pz, 1)); overflow: visible; }
+/* A shape being put: itself, see-through in the color of a new shape (Excel's). */
+.objghost.preview { border: 0; overflow: visible; }
+.objghost.preview svg { left: 0; top: 0; }
+.objghost.preview path.fill { fill: rgba(68, 114, 196, .55); stroke: none; }
+.objghost.preview path.line { fill: none; stroke: rgba(68, 114, 196, .7); stroke-width: calc(1.5px * var(--pz, 1)); }
+.objghost.free { left: 0; top: 0; width: 0; height: 0; border: 0; overflow: visible; }
+.objghost.free svg { left: 0; top: 0; }
+.objghost.free path { fill: none; stroke: rgba(68, 114, 196, .8); stroke-width: calc(1.5px * var(--pz, 1)); }
 .objghost line { stroke: var(--accent); stroke-width: calc(1.5px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }
 body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .shape { position: absolute; box-sizing: border-box; }
@@ -496,9 +504,12 @@ body.busy, body.busy td, body.busy th { cursor: progress; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
 .menu button:disabled { color: var(--disabled-fg); cursor: default; }
 .menu hr { margin: 4px -4px; border: 0; border-top: 1px solid var(--border); }
-.menu.shapes { width: 240px; padding: 4px 8px; }
+/* 挿入 > 図形: Excel's gallery, 12 shapes a row, its groups under lines (scrolled when it is taller than the window). */
+.menu.shapes { width: 316px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px 8px; }
+.menu.shapes .phead { padding: 8px 4px 4px; }
+.menu.shapes .shaperow + .phead { margin-top: 4px; border-top: 1px solid var(--border); }
 .menu.shapes .shaperow { display: flex; flex-wrap: wrap; gap: 0; margin-bottom: 4px; }
-.menu.shapes .shapebtn { display: inline-flex; width: 28px; height: 28px; padding: 4px; gap: 0; justify-content: center; align-items: center; border: 0; border-radius: var(--r-sm); color: var(--shape-icon); }
+.menu.shapes .shapebtn { display: inline-flex; width: 24px; height: 24px; min-height: 0; padding: 2px; gap: 0; justify-content: center; align-items: center; border: 0; border-radius: var(--r-sm); color: var(--shape-icon); }
 .menu .pnote { padding: 4px 12px 8px; color: var(--muted-fg); font-size: 12px; }
 .dlgback { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .2); }
 .dlg { min-width: 200px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); color: var(--fg); }
@@ -1071,6 +1082,19 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .menu button.hassub.open { background: var(--hover); }
 .menu.sub { min-width: 0; max-height: calc(100vh - 8px); overflow-y: auto; }
 .menu .subhead { padding: 8px 12px 4px; color: var(--muted-fg); font-weight: 600; font-size: 12px; }
+/* 挿入 > グラフ (グラフの種類の変更): the groups with their pictures, each a gallery of tiles. */
+.menu.charts { min-width: 0; width: 176px; }
+.menu.charts > button.hassub { gap: 8px; padding: 4px 12px 4px 6px; }
+.menu.charts .chpic { display: inline-flex; flex: none; }
+.menu.charts .chpic svg { display: block; }
+.menu.charts > button.hassub > .chpic { padding: 1px; border: 1px solid var(--border); border-radius: var(--r-sm); background: #fff; }
+.menu.charts button.cur > span { font-weight: 600; }
+.menu.charttiles { display: grid; grid-template-columns: repeat(3, 96px); gap: 4px; min-width: 0; padding: 6px; }
+.menu.charttiles button.charttile { flex-direction: column; justify-content: flex-start; align-items: center; gap: 4px; width: 96px; min-height: 0; padding: 6px 4px; border: 1px solid transparent; border-radius: var(--r-md); text-align: center; }
+.menu.charttiles .charttile .chpic { padding: 2px; border: 1px solid var(--border); border-radius: var(--r-sm); background: #fff; }
+.menu.charttiles .charttile span:not(.chpic) { flex: none; font-size: 11px; line-height: 14px; white-space: normal; overflow-wrap: anywhere; }
+.menu.charttiles button.charttile:hover { border-color: var(--input); }
+.menu.charttiles button.charttile.cur { border-color: var(--accent); background: var(--accent-tint); color: var(--accent-ink); }
 .menu.condmenu { min-width: 0; width: 224px; }
 .menu.condmenu .condgrid { display: grid; gap: 4px 12px; justify-content: start; justify-items: start; padding: 4px 8px; }
 .menu.condmenu button.condswatch { display: inline-flex; width: auto; min-width: 28px; height: 28px; padding: 2px; gap: 0; justify-content: center; align-items: center; border: 1px solid transparent; border-radius: var(--r-sm); }
