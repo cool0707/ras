@@ -1070,7 +1070,7 @@
     list.addEventListener("click", () => {
         const sheets = data.sheets.filter(hasTab);
         const r = list.getBoundingClientRect();
-        showMenu(r.left, r.top, sheets.map((sheet) => [sheet.visible === "visible" ? sheet.name : T(`${sheet.name}（非表示）`, `${sheet.name} (hidden)`), () => draw(sheet), ""]));
+        showMenu(r.left, r.top, sheets.map((sheet) => [sheet.visible === "visible" ? sheet.name : T(`${sheet.name}（非表示）`, `${sheet.name} (hidden)`), () => pointAway(sheet) || draw(sheet), ""]));
         if (!menu) return;
         menu.classList.add("sheetlist");
         sheets.forEach((sheet, i) => menu.children[i].classList.toggle("on", !!view && view.sheet === sheet));
@@ -1089,8 +1089,12 @@
         if (sheet.tabColor) {
             paintTab(b, sheet.tabColor);
         }
+        // (While a formula is typed: its references to that sheet's cells, pointAway.)
+        b.addEventListener("mousedown", (e) => {
+            if (entry && pointable()) e.preventDefault();
+        });
         b.addEventListener("click", () => {
-            if (!b.querySelector("input")) draw(b.sheet);
+            if (!b.querySelector("input") && !pointAway(b.sheet)) draw(b.sheet);
         });
         if (editable) {
             b.title = T("ダブルクリックで名前を変更", "Double-click to rename");

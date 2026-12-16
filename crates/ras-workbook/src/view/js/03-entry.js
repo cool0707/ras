@@ -714,6 +714,12 @@
 
     function endEntry() {
         const was = entry;
+        // (Typed while another sheet was shown to point at its cells: back to the sheet of the
+        // cell typed into.)
+        if (was && was.home && view && view.sheet !== was.home) {
+            draw(was.home);
+            return;
+        }
         entry = null;
         richComposing = null;
         red.classList.remove("on");
@@ -733,8 +739,14 @@
     // Enters what was typed: `how` is { move: [rows, columns] } (Enter, Tab), { fill: true }
     // (Ctrl+Enter: into every cell of the selection) or null (the cell is left by the mouse).
     function commit(how) {
-        const e = entry;
+        let e = entry;
         if (!e || !sel) return;
+        // (Entered while another sheet is shown: into the cell of its own sheet.)
+        if (e.home && view.sheet !== e.home) {
+            const b = entryInput();
+            showEntryOn(e.home, b.value, b.selectionStart, b.selectionStart);
+            e = entry;
+        }
         const box = entryInput();
         const text = box.value;
         // What the rule of the cell (データの入力規則) says of it, as Excel checks it: a value it
@@ -958,7 +970,8 @@
             const at = input.selectionStart;
             p = entry.point = { start: at, end: at };
         }
-        const text = structuredRef(anchor, cur, kind) || refText(anchor, cur, kind || "cells");
+        const away = awayPrefix();
+        const text = away ? away + refText(anchor, cur, kind || "cells") : structuredRef(anchor, cur, kind) || refText(anchor, cur, kind || "cells");
         input.setRangeText(text, p.start, p.end, "end");
         Object.assign(p, { end: p.start + text.length, anchor, cur, kind: kind || "cells" });
         if (entry.where === "cell") $("fx").textContent = input.value;
@@ -967,13 +980,55 @@
         showMode();
         updateAssist();
     }
+    // ---- a reference to a cell of another sheet, as Excel makes it: the tab of another sheet
+    // clicked while a formula is typed shows that sheet with the formula in the bar, the
+    // sheet's name put where the reference goes ("=SUM(Sheet2!"); its cells clicked (dragged,
+    // pointed at with the arrows) go in with it ("Sheet2!B3:C4"). Enter (Tab, Ctrl+Enter)
+    // enters the formula into the cell it was typed into, on its own sheet, which is shown
+    // again; Esc too goes back there. The tab of that sheet clicked: its cells again, without
+    // the sheet's name.
+
+    // The name of the sheet shown before a reference typed while another sheet is shown.
+    const awayPrefix = () => (entry && entry.home && view && view.sheet !== entry.home ? sheetPrefix(view.sheet.name) : "");
+    // The tab of `sheet` clicked: true when the formula being typed goes on with it shown.
+    function pointAway(sheet) {
+        if (!entry || !view || sheet === view.sheet || !pointable()) return false;
+        const input = entryInput();
+        const text = input.value;
+        if (!entry.home) entry.home = view.sheet;
+        // (The reference pointed at on the sheet left gives way to the name of this one.)
+        const p = entry.point || { start: input.selectionStart, end: input.selectionEnd };
+        const prefix = sheet === entry.home ? "" : sheetPrefix(sheet.name);
+        const value = text.slice(0, p.start) + prefix + text.slice(p.end);
+        showEntryOn(sheet, value, p.start, p.start + prefix.length);
+        if (prefix) entry.point = { start: p.start, end: p.start + prefix.length };
+        return true;
+    }
+    // `sheet` shown with the formula being typed in the bar (`value`, the caret from `start` to
+    // `end`); draw drops what is typed: it is put back.
+    function showEntryOn(sheet, value, start, end) {
+        const kept = entry;
+        draw(sheet);
+        entry = Object.assign(kept, { where: "bar", rich: false, point: null });
+        const fx = $("fx");
+        fx.textContent = "";
+        fx.appendChild(bar);
+        bar.value = value;
+        bar.focus();
+        bar.setSelectionRange(end, end);
+        document.body.classList.add("typing");
+        entryRefs();
+        showMode();
+        updateAssist();
+    }
+
     // The references of what is typed, as boxes in their colors; the one pointed at dashed.
     // (In the cell and in the bar, the references in the same colors.)
     function entryRefs() {
         if (!view || !entry) return;
         view.refs.textContent = "";
         const text = entryInput().value;
-        const refs = /^[=+-]/.test(text) ? colorRefs(view.sheet, text, references(text)) : [];
+        const refs = /^[=+-]/.test(text) ? colorRefs(view.sheet, text, references(text), entry.home) : [];
         const p = entry.point;
         const ref = p && refs.find((r) => r.start === p.start && r.end === p.end);
         if (ref && ref.box) ref.box.classList.add("pointing");

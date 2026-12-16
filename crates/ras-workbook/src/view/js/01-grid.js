@@ -177,13 +177,15 @@
     }
 
     // The colors of the references of a formula, and their boxes on the grid (those of this sheet).
-    function colorRefs(sheet, formula, refs) {
+    // (`home`: the sheet of the formula when another is shown, whose references without a
+    // sheet's name are not boxed.)
+    function colorRefs(sheet, formula, refs, home) {
         const colors = new Map();
         for (const ref of refs) {
             const key = `${ref.sheet || ""}!${ref.area.join(",")}`;
             if (!colors.has(key)) colors.set(key, REF_COLORS[colors.size % REF_COLORS.length]);
             ref.color = colors.get(key);
-            if (!ref.sheet || ref.sheet === sheet.name) ref.box = outline(ref.area, ref.color);
+            if ((!ref.sheet && (!home || home === sheet)) || ref.sheet === sheet.name) ref.box = outline(ref.area, ref.color);
         }
         return refs;
     }
