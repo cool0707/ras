@@ -1071,6 +1071,19 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .menu button.hassub.open { background: var(--hover); }
 .menu.sub { min-width: 0; max-height: calc(100vh - 8px); overflow-y: auto; }
 .menu .subhead { padding: 8px 12px 4px; color: var(--muted-fg); font-weight: 600; font-size: 12px; }
+/* 挿入 > グラフ (グラフの種類の変更): the groups with their pictures, each a gallery of tiles. */
+.menu.charts { min-width: 0; width: 176px; }
+.menu.charts > button.hassub { gap: 8px; padding: 4px 12px 4px 6px; }
+.menu.charts .chpic { display: inline-flex; flex: none; }
+.menu.charts .chpic svg { display: block; }
+.menu.charts > button.hassub > .chpic { padding: 1px; border: 1px solid var(--border); border-radius: var(--r-sm); background: #fff; }
+.menu.charts button.cur > span { font-weight: 600; }
+.menu.charttiles { display: grid; grid-template-columns: repeat(3, 96px); gap: 4px; min-width: 0; padding: 6px; }
+.menu.charttiles button.charttile { flex-direction: column; justify-content: flex-start; align-items: center; gap: 4px; width: 96px; min-height: 0; padding: 6px 4px; border: 1px solid transparent; border-radius: var(--r-md); text-align: center; }
+.menu.charttiles .charttile .chpic { padding: 2px; border: 1px solid var(--border); border-radius: var(--r-sm); background: #fff; }
+.menu.charttiles .charttile span:not(.chpic) { flex: none; font-size: 11px; line-height: 14px; white-space: normal; overflow-wrap: anywhere; }
+.menu.charttiles button.charttile:hover { border-color: var(--input); }
+.menu.charttiles button.charttile.cur { border-color: var(--accent); background: var(--accent-tint); color: var(--accent-ink); }
 .menu.condmenu { min-width: 0; width: 224px; }
 .menu.condmenu .condgrid { display: grid; gap: 4px 12px; justify-content: start; justify-items: start; padding: 4px 8px; }
 .menu.condmenu button.condswatch { display: inline-flex; width: auto; min-width: 28px; height: 28px; padding: 2px; gap: 0; justify-content: center; align-items: center; border: 1px solid transparent; border-radius: var(--r-sm); }

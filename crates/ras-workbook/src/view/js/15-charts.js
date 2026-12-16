@@ -31,15 +31,137 @@
         ],
         [T("レーダー", "Radar"), [["radar", T("レーダー", "Radar")], ["radarMarkers", T("マーカー付きレーダー", "Radar with Markers")], ["radarFilled", T("塗りつぶしレーダー", "Filled Radar")]]],
     ];
-    // The menu of the kinds: `pick(kind)` for the one chosen; `now`: the kind checked.
+    // A small picture of a kind of chart (as Excel's gallery draws them), `w` × `h` px: two
+    // series (three slices of a pie) in the colors of a new chart.
+    const CHART_COLORS = ["#4472C4", "#ED7D31", "#A5A5A5"];
+    function chartPicture(kind, w, h) {
+        const [A, B, G] = CHART_COLORS;
+        const n = (x) => +x.toFixed(2);
+        const pts = (list) => list.map(([x, y]) => `${n(x)},${n(y)}`).join(" ");
+        const rect = (x, y, rw, rh, fill) => `<rect x="${n(x)}" y="${n(y)}" width="${n(rw)}" height="${n(rh)}" fill="${fill}"/>`;
+        const line = (list, color) => `<polyline points="${pts(list)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>`;
+        const dots = (list, color) => list.map(([x, y]) => `<circle cx="${n(x)}" cy="${n(y)}" r="1.5" fill="${color}"/>`).join("");
+        const poly = (list, fill) => `<polygon points="${pts(list)}" fill="${fill}"/>`;
+        // A curve through the points (Catmull–Rom as cubic Béziers).
+        const smooth = (p, color) => {
+            let d = `M${n(p[0][0])} ${n(p[0][1])}`;
+            for (let i = 0; i < p.length - 1; i++) {
+                const [p0, p1, p2, p3] = [p[Math.max(0, i - 1)], p[i], p[i + 1], p[Math.min(p.length - 1, i + 2)]];
+                d += `C${n(p1[0] + (p2[0] - p0[0]) / 6)} ${n(p1[1] + (p2[1] - p0[1]) / 6)} ${n(p2[0] - (p3[0] - p1[0]) / 6)} ${n(p2[1] - (p3[1] - p1[1]) / 6)} ${n(p2[0])} ${n(p2[1])}`;
+            }
+            return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/>`;
+        };
+        const axes = `<path d="M3.5 2v19.5H30" fill="none" stroke="${G}" stroke-width=".8"/>`;
+        // The plot: x 4–30, y from 21 (0) up to 3 (18).
+        const base = 21;
+        const stacked = /Stacked(?!100)/.test(kind);
+        const full = /Stacked100/.test(kind);
+        // Two series of values; stacked, the second on the first; 100%: as shares of 18.
+        const tops = (a, b, scale) => {
+            if (full) return [a.map((v, i) => (v / (v + b[i])) * 18), a.map(() => 18)];
+            if (stacked) return [a.map((v) => v * scale), a.map((v, i) => (v + b[i]) * scale)];
+            return [a, b];
+        };
+        let body = "";
+        if (kind.startsWith("column") || kind.startsWith("bar")) {
+            const a = [9, 14, 11];
+            const b = [13, 8, 16];
+            const [ta, tb] = tops(a, b, 0.66);
+            // A bar of the category at `from` (its side along the axis) and `size` wide, from
+            // `low` to `high` of the values (columns up, bars to the right).
+            const bar = (from, size, low, high, color) => (kind.startsWith("bar") ? rect(4 + low * 1.4, base - (from + size) * 0.66, (high - low) * 1.4, size * 0.66, color) : rect(4 + from, base - high, size, high - low, color));
+            body = axes;
+            for (let i = 0; i < 3; i++) {
+                if (stacked || full) body += bar(2 + i * 9, 5, 0, ta[i], A) + bar(2 + i * 9, 5, ta[i], tb[i], B);
+                else body += bar(1 + i * 9, 3.5, 0, a[i], A) + bar(4.5 + i * 9, 3.5, 0, b[i], B);
+            }
+        } else if (kind.startsWith("line") || kind.startsWith("area")) {
+            const xs = [4.5, 13, 21.5, 29.5];
+            const area = kind.startsWith("area");
+            const a = area ? [8, 12, 10, 15] : [6, 10, 8, 13];
+            const b = area ? [5, 8, 5, 7] : [10, 6, 12, 9];
+            const [ta, tb] = tops(a, b, 0.8);
+            const pa = xs.map((x, i) => [x, base - ta[i]]);
+            const pb = xs.map((x, i) => [x, base - tb[i]]);
+            body = axes;
+            if (area) {
+                const down = [[xs[3], base], [xs[0], base]];
+                if (stacked || full) body += poly([...pb, ...pa.slice().reverse()], B) + poly([...pa, ...down], A);
+                else body += poly([...pa, ...down], A) + poly([...pb, ...down], B);
+            } else {
+                body += line(pa, A) + line(pb, B);
+                if (kind.includes("Markers")) body += dots(pa, A) + dots(pb, B);
+            }
+        } else if (kind === "pie" || kind === "doughnut") {
+            // Slices of 50%, 30% and 20% from 12 o'clock, clockwise.
+            const [cx, cy, r] = [16, 12, 9.5];
+            let at = 0;
+            for (const [share, color] of [[0.5, A], [0.3, B], [0.2, G]]) {
+                if (kind === "pie") {
+                    const p = (t) => [cx + r * Math.sin(t * 2 * Math.PI), cy - r * Math.cos(t * 2 * Math.PI)];
+                    const [x1, y1] = p(at);
+                    const [x2, y2] = p(at + share);
+                    body += `<path d="M${cx} ${cy}L${n(x1)} ${n(y1)}A${r} ${r} 0 ${share > 0.5 ? 1 : 0} 1 ${n(x2)} ${n(y2)}Z" fill="${color}" stroke="#fff" stroke-width=".6"/>`;
+                } else {
+                    const rr = 7;
+                    const c = 2 * Math.PI * rr;
+                    body += `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="none" stroke="${color}" stroke-width="5" stroke-dasharray="${n(share * c - 0.5)} ${n(c)}" stroke-dashoffset="${n(-at * c)}" transform="rotate(-90 ${cx} ${cy})"/>`;
+                }
+                at += share;
+            }
+        } else if (kind.startsWith("scatter")) {
+            const pa = [[6, 17], [10, 12], [15, 14], [20, 8], [27, 5]];
+            const pb = [[5, 12], [11, 15], [17, 10], [23, 13], [28, 9]];
+            body = axes;
+            if (kind === "scatter") body += dots(pa, A) + dots(pb, B);
+            else {
+                const draw = kind.startsWith("scatterSmooth") ? smooth : line;
+                body += draw(pa, A) + draw(pb, B);
+                if (!kind.endsWith("NoMarkers")) body += dots(pa, A) + dots(pb, B);
+            }
+        } else if (kind.startsWith("radar")) {
+            const [cx, cy, r] = [16, 12.5, 10];
+            const at = (k, v) => [cx + r * v * Math.sin((k * 2 * Math.PI) / 5), cy - r * v * Math.cos((k * 2 * Math.PI) / 5)];
+            const shape = (vs) => vs.map((v, k) => at(k, v));
+            const pa = shape([0.9, 0.6, 0.8, 0.5, 0.7]);
+            const pb = shape([0.5, 0.95, 0.45, 0.85, 0.6]);
+            body = `<polygon points="${pts(shape([1, 1, 1, 1, 1]))}" fill="none" stroke="${G}" stroke-width=".8"/>`;
+            body += [0, 1, 2, 3, 4].map((k) => `<path d="M${cx} ${cy}L${pts([at(k, 1)])}" stroke="${G}" stroke-width=".5"/>`).join("");
+            if (kind === "radarFilled") body += poly(pb, B) + poly(pa, A);
+            else {
+                body += line([...pa, pa[0]], A) + line([...pb, pb[0]], B);
+                if (kind === "radarMarkers") body += dots(pa, A) + dots(pb, B);
+            }
+        }
+        const span = el("span", "chpic");
+        span.innerHTML = `<svg viewBox="0 0 32 24" width="${w}" height="${h}" aria-hidden="true">${body}</svg>`;
+        return span;
+    }
+    // The menu of the kinds, as Excel's: an item of each group (with its picture) opens a
+    // gallery of its kinds, each a tile with its picture and name. `pick(kind)` for the one
+    // chosen; `now`: the kind marked (and its group).
     function chartMenu(pop, pick, now) {
         for (const [heading, kinds] of CHART_KINDS) {
-            pop.appendChild(el("div", "phead", heading));
-            for (const [kind, name] of kinds) {
-                const b = popItem(pop, name, () => pick(kind));
-                b.dataset.chart = kind;
-                if (kind === now) b.classList.add("on");
-            }
+            const b = subMenu(pop, heading, (sub) => {
+                sub.classList.add("charttiles");
+                for (const [kind, name] of kinds) {
+                    const t = sub.appendChild(el("button", "charttile"));
+                    t.type = "button";
+                    t.title = name;
+                    t.dataset.chart = kind;
+                    t.appendChild(chartPicture(kind, 64, 48));
+                    t.appendChild(el("span", null, name));
+                    if (kind === now) t.classList.add("cur");
+                    t.addEventListener("click", () => {
+                        closeMenu();
+                        focusGrid();
+                        pick(kind);
+                    });
+                }
+            });
+            b.dataset.charts = kinds[0][0];
+            b.insertBefore(chartPicture(kinds[0][0], 24, 18), b.firstChild);
+            if (kinds.some(([kind]) => kind === now)) b.classList.add("cur");
         }
     }
     // 挿入 > グラフ: of the cells selected (of one cell: the data around it), in the middle of
