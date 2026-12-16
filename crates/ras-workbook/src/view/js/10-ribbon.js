@@ -539,6 +539,7 @@
         forward: '<rect x="1.5" y="1.5" width="8" height="8" stroke-dasharray="1.5 1.5"/><rect x="6.5" y="6.5" width="8" height="8" fill="#dbe5f1"/>',
         backward: '<rect x="6.5" y="6.5" width="8" height="8" stroke-dasharray="1.5 1.5"/><rect x="1.5" y="1.5" width="8" height="8" fill="#dbe5f1"/>',
         rotate: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M12 1.5v3.2H8.8"/>',
+        editShape: '<path d="M2.5 13.5C3 6 9 12 13.5 2.5"/><rect x="1" y="12" width="3" height="3" fill="currentColor" stroke="none"/><rect x="12" y="1" width="3" height="3" fill="currentColor" stroke="none"/><rect x="6.5" y="7.5" width="3" height="3" style="fill: var(--surface)"/>',
         selectionPane: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M9.5 1.5v13M11 4.5h2M11 7h2M11 9.5h2"/><path d="M3.5 4.5 7 8.2l-1.6.3.9 2-1 .4-.9-2L3.5 10z" fill="currentColor" stroke="none"/>',
         align: '<path d="M2.5 1.5v13"/><rect x="2.5" y="3.5" width="9" height="3"/><rect x="2.5" y="9.5" width="6" height="3"/>',
         alignLeft: '<path d="M2.5 1.5v13"/><rect x="4.5" y="3.5" width="9" height="3"/><rect x="4.5" y="9.5" width="6" height="3"/>',
@@ -1653,6 +1654,19 @@
         panels.shapeFormat.tab.classList.add("context");
         // (What is chosen is done to each of the objects selected.)
         const onObjs = (changeOf) => () => editSelected(changeOf);
+        // 図形の挿入 > 図形の編集: 頂点の編集 (a freeform's).
+        group(shapeTab, T("図形の挿入", "Insert Shapes"));
+        button("editShape", {
+            icon: "editShape",
+            label: T("図形の編集", "Edit Shape"),
+            showLabel: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "editshape");
+                const obj = selectedObj;
+                const b = item(pop, T("頂点の編集", "Edit Points"), () => editPoints(obj));
+                b.disabled = !canEditPoints(obj) || others.length > 0;
+            },
+        });
         group(shapeTab, T("図形のスタイル", "Shape Styles"));
         const shapeColor = (key, iconName, label, none, more) => {
             const pick = (color) => {

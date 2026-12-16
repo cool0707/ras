@@ -2439,6 +2439,55 @@ fn objects_filled_lined_turned_and_reordered() {
         "{curve}"
     );
     assert!(shape(&free, "テキスト ボックス 4").contains(r#"vert="eaVert""#));
+    // 頂点の編集: the page gets the paths of a freeform (none for the text box); its points
+    // moved, the box with them.
+    let listed = view(&free)["sheets"][0]["objects"].clone();
+    let of = |name: &str| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == json!(name))
+            .unwrap()
+            .clone()
+    };
+    let path = &of("フリーフォーム: 図形 3")["freeform"][0];
+    assert_eq!(path["c"][0], json!(["M", 0.0, 0.0]), "{path}");
+    assert_eq!(path["c"][1][0], json!("C"), "{path}");
+    assert_eq!(path["stroke"], json!(true), "{path}");
+    assert!(of("テキスト ボックス 4").get("freeform").is_none());
+    let moved = apply(
+        &free,
+        &ops(r#"{"op":"object","name":"フリーフォーム: 図形 2","at":"A20","width":50,"height":40,"paths":[{"w":50,"h":40,"c":[["M",0,40],["L",25,0],["C",30,10,40,20,50,40],["Z"]]}]}"#),
+    )
+    .unwrap();
+    let edited = shape(&moved, "フリーフォーム: 図形 2");
+    assert!(
+        edited.contains(r#"<a:path w="476250" h="381000"><a:moveTo><a:pt x="0" y="381000"/></a:moveTo><a:lnTo><a:pt x="238125" y="0"/></a:lnTo><a:cubicBezTo><a:pt x="285750" y="95250"/><a:pt x="381000" y="190500"/><a:pt x="476250" y="381000"/></a:cubicBezTo><a:close/></a:path>"#),
+        "{edited}"
+    );
+    // Not a freeform, too many paths, not one beginning with a move: refused.
+    let refused = |name: &str, paths: &str| {
+        apply(
+            &free,
+            &ops(&format!(
+                r#"{{"op":"object","name":"{name}","paths":{paths}}}"#
+            )),
+        )
+        .unwrap_err()
+    };
+    let one = r#"[{"w":10,"h":10,"c":[["M",0,0],["L",10,10]]}]"#;
+    assert!(refused("テキスト ボックス 4", one).contains("フリーフォーム"));
+    let two = r#"[{"w":10,"h":10,"c":[["M",0,0]]},{"w":10,"h":10,"c":[["M",0,0]]}]"#;
+    assert!(refused("フリーフォーム: 図形 2", two).contains("paths"));
+    for wrong in [
+        r#"[{"w":10,"h":10,"c":[["L",0,0]]}]"#,
+        r#"[{"w":10,"h":10,"c":[["C",0,0]]}]"#,
+        "[]",
+        r#"{"w":1}"#,
+    ] {
+        assert!(parse_ops(&json!({"op":"object","name":"x","paths":serde_json::from_str::<serde_json::Value>(wrong).unwrap()}), Some("Data")).is_err(), "{wrong}");
+    }
     assert!(
         parse_ops(
             &json!({"op":"shape","shape":"freeform","at":"A1","points":[[0,0]]}),

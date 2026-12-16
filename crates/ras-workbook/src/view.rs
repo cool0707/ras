@@ -568,10 +568,22 @@ fn data_parted(
     // ブックの保護 (シート構成): `{ structure, password }`.
     let protection = crate::patch::book_protection(book.workbook());
     let circular = circular_of(book);
-    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images });
+    let shape_colors = new_shape_colors(&book.workbook().theme_colors());
+    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images, "newShape": shape_colors });
     // (Put in as they are: written into the object above, every cell would be copied.)
     data["sheets"] = Json::Array(sheets);
     Ok(data)
+}
+
+/// The colors of a shape put on a sheet of a workbook of the theme `theme` (as its style gives
+/// them: filled with accent1 and lined with it shaded, a line or a connector in accent1), for
+/// the page to draw it with as it is put: `{ fill, line, connector }`.
+fn new_shape_colors(theme: &std::collections::HashMap<String, String>) -> Json {
+    use umya_spreadsheet::drawingml::color::modified;
+    let accent = theme.get("accent1").map_or("4472C4", String::as_str);
+    let shaded = modified(accent, &[("shade".to_string(), 0.15)]);
+    let accent = format!("#{accent}");
+    json!({ "fill": accent, "line": shaded.unwrap_or_else(|| accent.clone()), "connector": accent })
 }
 
 /// The circular references of the workbook, for the status bar (循環参照: B1): `[sheet, cell]`

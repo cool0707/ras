@@ -462,6 +462,18 @@
             finishFreeform(false);
             return;
         }
+        // The points of a freeform being edited: Esc and Enter end it, Delete deletes the point
+        // selected.
+        if (pointsEdit && (key === "Escape" || key === "Enter")) {
+            e.preventDefault();
+            endPoints();
+            return;
+        }
+        if (pointsEdit && pointsEdit.sel && (key === "Delete" || key === "Backspace")) {
+            e.preventDefault();
+            deletePoint(...pointsEdit.sel);
+            return;
+        }
         // A shape being drawn: Esc stops.
         if (drawingShape && key === "Escape") {
             e.preventDefault();

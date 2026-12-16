@@ -153,6 +153,7 @@
         const items = [];
         if (movable(obj)) {
             if (obj.text !== undefined) items.push([T("テキストの編集", "Edit Text"), () => editObjectText(obj), "F2"]);
+            if (canEditPoints(obj)) items.push([T("頂点の編集", "Edit Points"), () => editPoints(obj), ""]);
             items.push([isActiveX(obj) ? T("プロパティ", "Properties") : isControl(obj) ? T("コントロールの書式設定", "Format Control") : T("図形の書式設定", "Format Shape"), () => openPane("format"), ""]);
             items.push([T("削除", "Delete"), () => deleteObject(obj), "Delete"]);
             if (!isControl(obj)) {

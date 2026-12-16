@@ -886,6 +886,18 @@ fn edit_failed(e: &EditError, sheet: &str, name: &str, change: &ObjectChange) ->
             "`{name}` にはマクロを登録できません",
             "A macro cannot be assigned to `{name}`"
         ),
+        EditError::NotShape if change.adjust.is_none() => ras_i18n::trf!(
+            "`{name}` は図形ではないため、頂点（`paths`）はありません",
+            "`{name}` is not a shape, so it has no points (`paths`)"
+        ),
+        EditError::NotFreeform => ras_i18n::trf!(
+            "`{name}` はフリーフォーム（custGeom）ではないため、頂点（`paths`）を編集できません",
+            "`{name}` is not a freeform (custGeom), so its points (`paths`) cannot be edited"
+        ),
+        EditError::PathCount => ras_i18n::trf!(
+            "`{name}` の `paths` は図形のパスと同じ数だけ、それぞれ \"M\" から始めて指定してください",
+            "Give as many `paths` as `{name}` has, each beginning with \"M\""
+        ),
         EditError::NotShape => ras_i18n::trf!(
             "`{name}` は図形ではないため、調整ハンドル（`adjust`）はありません",
             "`{name}` is not a shape, so it has no adjustment handles (`adjust`)"
@@ -1062,6 +1074,7 @@ fn control_edit(
         flip_h: None,
         flip_v: None,
         adjust: None,
+        freeform: None,
         order,
         delete,
         link,
@@ -1194,6 +1207,7 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         flip_h,
         flip_v,
         adjust,
+        freeform,
         order,
         delete,
         link: None,
@@ -1256,6 +1270,7 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         flip_h: *flip_h,
         flip_v: *flip_v,
         adjust: adjust.clone(),
+        path: freeform.clone(),
         order: order.map(order_of),
         delete: *delete,
         text_anchor: text_anchor.clone(),
