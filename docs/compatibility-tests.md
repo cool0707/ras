@@ -61,7 +61,7 @@ RAS on web（`web/` のアプリ）の数式の計算を、LibreOffice・ONLYOFF
 | text | 44 | 30 | 1,147 | 1,074（93.6%） |
 
 「LibreOffice は値で、RAS はエラー」の多くは、分析ツールの関数（IMSIN・BESSELJ・BIN2DEC・EFFECT など）に範囲を渡した配列数式です（`{=IMSIN(N1:N12)}`。RAS は `#VALUE!`）。
-Excel でもこれらの関数は範囲を配列として受け取らないことがあり、Excel での確認が要ります。
+Excel も同じく `#VALUE!` です（下の「Excel で確かめたもの」）。
 
 ### ONLYOFFICE
 
@@ -133,14 +133,23 @@ Excel で測った値（ibisOffice の表）と違うもの、または Excel �
 - PIVOTBY の `field_headers` 3 で、列の項目の見出しの行
 - `MAP(A1:A3,ISREF)` のように、関数の名前を LAMBDA の代わりに渡す式
 
-### Excel での確認が要るもの
+### Excel で確かめたもの
 
-- 分析ツールの関数に範囲を渡した配列数式（上の LibreOffice の節）
-- `BINOM.INV(125,0.4,1)` が 96、`CRITBINOM(100,0.5,1)` が 89（LibreOffice は試行回数そのもの）
-- `TIMEVALUE("4PM")`・`TIMEVALUE("12:00am")` が `#VALUE!`（`"4 PM"` は正しい）
-- `LCM(6,)` が 6（`LCM(6,0)` は 0）
-- FORECAST.ETS の値が ONLYOFFICE の期待値（Excel の値とされるもの）と 0.4〜0.8% 違う
-- 利払日の後の受渡日での ACCRINT（`ACCRINT(DATE(2008,3,1),DATE(2008,8,31),DATE(2010,5,1),0.1,1000,2,0)` が 215.83、ONLYOFFICE は 216.94。Microsoft のヘルプの例はどれも一致）
+以前「Excel での確認が要るもの」としていた項目を、Excel for the web（日本語）と Excel 2021（Windows、日本語）で確かめました（2026-12-18）。違ったものは cool0707/spreadsheet-core#44 で直しました。
+
+- **分析ツールの関数に範囲を渡す**（`BESSELJ(A1:A3,1)`・`IMSIN`・`BIN2DEC`・`EDATE`・`EFFECT`・`ISEVEN`・`WORKDAY`・`ERF`・`CONVERT` など）: 2 セル以上の範囲は配列にならず `#VALUE!` 1 つ、1 セルの範囲は計算、配列（`A1:A3+0`、`{1,2,3}`）は配列で返す。RAS はもとから同じ
+- **TIMEVALUE**: `"4PM"`・`"12:00am"`・`"4:00PM"`・`"12am"` は `#VALUE!`（`"4 PM"`・`"12:00 am"` は計算）。RAS はもとから同じ
+- **LCM と GCD**: `LCM(6,)` は 6 で同じ。最初の引数を省いた `LCM(,6)`・`GCD(,6)`・`LCM(,)` は `#N/A`（RAS は値を返していた。直した）
+- **BINOM.INV と CRITBINOM**: alpha と確率は 0 と 1 を含まない（`BINOM.INV(125,0.4,1)`・`(10,0.5,0)`・`(10,0,0.5)` は `#NUM!`）。`BINOM.INV(125,0.4,0.9999999999999999)` は 94: Excel は数式の中の 16 桁以上の数を 15 桁に**切り捨て**ます（RAS は四捨五入して 1 にしていた。セルへの入力・`--"…"`・VALUE も同じく切り捨てるよう直した）
+- **ACCRINT**: ONLYOFFICE の期待値 216.94 が Excel の値でした。Excel の計算はヘルプの説明と違い、`calc_method` が FALSE でも発行日からの利息に近い値を返し、初回利払日が受渡日より何期も後だと負になることもあります。ランダムな 2,400 通りを Excel 2021 で測って計算方法を割り出し、2,369 通りが一致します（残りは初回利払日が 29・30 日のときなどで、数日分の違い）。`ACCRINT(1,…)` は Excel 2021 が 0、Excel for the web が `#VALUE!` で、RAS は 0
+- **FORECAST.ETS**: Excel for the web（無料版）はどの値でも `#N/A` を返し、計算しません。Excel 2021 の値と RAS は 0.1〜2.6% 違います（平滑化の係数の推定が違う。`FORECAST.ETS.STAT` で Excel は 0.251/0.001/0.001、RAS は 0.678/0/0）。予測の関数なので直していません
+
+確かめる途中で見つかり、直したもの:
+
+- **ARRAYTOTEXT にエラーを 1 つ渡す**: `ARRAYTOTEXT(1/0)` や 1 セルの参照のエラーはそのエラー（RAS は文字列 `"{#DIV/0!}"`）。配列の中のエラーは文字列のまま
+- **数を文字列にするとき**（`&`・CONCAT・TEXTJOIN・ARRAYTOTEXT・VALUETOTEXT）: 15 桁で、16 桁目からがちょうど半分なら切り捨て（`(1E15-0.5)&""` は `999999999999999`）、20 文字までは小数で書く（`(2^53)&""` は `9007199254740990`、`(1.5E-10)&""` は `0.00000000015`、`(2/3*1E-4)&""` は `6.66666666666667E-05`）。複素数の関数と数式の表示は、半分なら切り上げ、21 文字まで小数（`=1E20` は `=100000000000000000000` と表示）。Excel 2021 と Excel for the web で 62 通りが同じでした
+
+そのほか、BESSELJ は Excel のほうが 1e-10 ほどずれていて、RAS のほうが正確です。
 
 ### RAS が Excel どおりのもの（そのソフトの期待値が違う）
 
