@@ -623,23 +623,7 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str, web: bool) -> Result<Pac
             others,
         )
         .map_err(err)?;
-        let written = parts
-            .modules
-            .iter()
-            .map(|m| (m.name.as_str(), m.source.as_str()))
-            .chain(
-                parts
-                    .document_code
-                    .iter()
-                    .map(|d| (d.code_name.as_str(), d.code.as_str())),
-            )
-            .chain(
-                parts
-                    .forms
-                    .iter()
-                    .map(|f| (f.name.as_str(), f.code.as_str())),
-            );
-        let modules = ras_plan::web::module_hashes(written);
+        let modules = ras_plan::web::module_hashes(parts.generated_code());
         let archive = ras_plan::web::web_archive(
             &files,
             &prog.config.project.name,

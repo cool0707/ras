@@ -1532,6 +1532,45 @@ fn pack_web_embeds_the_sources_and_unpack_web_takes_them_out() {
     assert!(out.contains("埋め込まれていません"), "{out}");
 }
 
+#[test]
+fn pack_web_records_the_document_modules_it_leaves_as_they_are() {
+    let base = temp_dir("web-documents");
+    let dir = base.join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    std::fs::create_dir_all(dir.join("objects")).unwrap();
+    std::fs::write(
+        dir.join("objects/Sheet1.ras"),
+        "@on(\"Worksheet.Activate\")\nfunction activated() {\n    this.cells(1, 1).value = 1;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/report.ras"),
+        "export function fill() {\n    Sheet1.cells(1, 1).value = 2;\n}\n",
+    )
+    .unwrap();
+    let book = dir.join("Book.xlsm");
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    // Only a standard module changes: the sheet's module is left as it was.
+    std::fs::write(
+        dir.join("src/report.ras"),
+        "export function fill() {\n    Sheet1.cells(1, 1).value = 3;\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["pack", "--web"]);
+    assert!(ok, "{out}");
+    let bytes = std::fs::read(&book).unwrap();
+    let (_, manifest) = ras_plan_read(&bytes);
+    assert!(manifest["modules"]["Sheet1"].is_string(), "{manifest}");
+    let unpacked = ras_ovba::unpack(&book).unwrap();
+    let f = ras_plan::web::freshness(&manifest, &unpacked);
+    assert_eq!(f["fresh"], true, "{f}");
+    assert_eq!(f["stale"], serde_json::json!([]), "{f}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The files and the manifest embedded in a workbook.
 fn ras_plan_read(bytes: &[u8]) -> (Vec<(String, Vec<u8>)>, serde_json::Value) {
     let embed = ras_ovba::read_web(bytes).unwrap().expect("embedded");
