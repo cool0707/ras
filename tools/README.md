@@ -7,6 +7,8 @@
 | [`excel-check/`](excel-check/README.md) | ユーザーフォーム（`ras pack` / `ras form pull`）の全プロパティと見た目 |
 | [`standin-check/`](standin-check/README.md) | Excel 互換レイヤー（Excel なしの実行）と Excel の動作の違い |
 
+[`compat-tests/`](compat-tests/README.md) は Excel を使わず、LibreOffice・ONLYOFFICE・ibisOffice のテストを RAS on web のエンジンで動かすもの（Linux で動く sh と Node。下の決まりの対象外）。
+
 ## 書き方の決まり
 
 - **PowerShell 7（`pwsh`）で書く。** Windows PowerShell 5.1 との互換は考えなくてよい（三項演算子・`??`・`ForEach-Object -Parallel` なども使える）。実行は `pwsh -File tools\<フォルダー>\<スクリプト>.ps1`。
