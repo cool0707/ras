@@ -2352,15 +2352,16 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
         });
     buttons.push({ label: t("ページの中のフォルダー", "The page's folder"), value: true }, { label: t("キャンセル", "Cancel"), value: false });
     const picked = await askWith<Picked | true | false>(
-        title || t("フォルダーの選択", "Choose a folder"),
+        title || t("フォルダーを選択", "Choose a folder"),
         directoryPicker
             ? t(
-                  "マクロがフォルダーを選ぼうとしています。［フォルダーを選ぶ…］でこのコンピューターのフォルダーを選ぶと、マクロはその中のファイル（サブフォルダーも）を読み、そこにファイルを書けます（ブラウザーが編集の許可を確かめます）。ファイルはマクロが読んだときに読み込みます。",
-                  "The macro asks for a folder. Choose one of this computer's with Choose a folder: the macro can read the files in it (and in its subfolders) and write files there (the browser asks for the permission to edit it). The files are read when the macro reads them.",
+                  "選択したフォルダー内のファイルを、サブフォルダーも含めて読み込みます。\n処理結果が、選択したフォルダー内に保存・上書きされる場合があります。\nフォルダーへのアクセス許可を求められた場合は「許可」を選択してください。",
+                  "The files in the folder you choose are read, those in its subfolders too.\nThe results may be saved in the folder you choose, replacing files there.\nIf you are asked for access to the folder, choose “Allow”.",
               )
-            : t(
-                  "マクロがフォルダーを選ぼうとしています。［フォルダーを選ぶ…］でこのコンピューターのフォルダーを選ぶと、マクロはその中のファイル（サブフォルダーも）を読めます。ファイルはマクロが読んだときに読み込みます。このブラウザーではフォルダーに書けないため、マクロがそこに書いたファイルは［ファイル］の［マクロが作ったファイル］からダウンロードしてください（Chrome・Edge では、そのフォルダーに書きます）。",
-                  "The macro asks for a folder. Choose one of this computer's with Choose a folder: the macro can read the files in it (and in its subfolders). They are read when the macro reads them. This browser cannot write into the folder: download the files the macro writes there from Files, Files the macros made (Chrome and Edge write them into the folder).",
+            : // (This browser cannot write into the folder: the results are downloaded.)
+              t(
+                  "選択したフォルダー内のファイルを、サブフォルダーも含めて読み込みます。\n処理結果は、［ファイル］の［マクロが作ったファイル］からダウンロードしてください。",
+                  "The files in the folder you choose are read, those in its subfolders too.\nDownload the results from Files, Files the macros made.",
               ),
         buttons,
         false,
