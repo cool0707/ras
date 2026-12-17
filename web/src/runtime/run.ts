@@ -118,9 +118,9 @@ export interface ChosenFile {
 
 /**
  * What the user chose in a folder dialog: a folder of theirs (`folder` its name, `files` the
- * files in it and its subfolders), or `true` for the page's own folder (`FILES_DIR`).
+ * files in it and its subfolders).
  */
-export type ChosenFolder = { folder: string; files: ChosenFile[] } | true;
+export type ChosenFolder = { folder: string; files: ChosenFile[] };
 
 /**
  * The program's file dialogs answered by the page (RAS on web): `GetOpenFilename`,
@@ -226,7 +226,6 @@ function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, ch
         const picked = host.open({ title: text(title), filter: text(filter), multiSelect: !!multiSelect, folder });
         if (picked === false) return false;
         fs.mkdirSync(FILES_DIR, { recursive: true });
-        if (picked === true) return toWin(FILES_DIR);
         if (!Array.isArray(picked)) {
             // A folder of the user's, with what is in it (the files are read when the program reads them).
             const top = baseName(picked.folder);

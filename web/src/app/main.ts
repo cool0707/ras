@@ -2291,7 +2291,7 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
 
 /**
  * A folder dialog of the program: a folder of the user's (with the files in it and its
- * subfolders, read only when the program reads them), the page's own folder (true), or false.
+ * subfolders, read only when the program reads them), or false.
  */
 async function chooseFolder(title: string | null): Promise<ChosenFolder | false> {
     const directoryPicker = (window as unknown as { showDirectoryPicker?: (o: unknown) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
@@ -2306,7 +2306,7 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
         await walkFolder(dir, dir.name, files);
         return { folder: dir.name, files, handle: dir };
     };
-    const buttons: Parameters<typeof askWith<Picked | true | false>>[2] = [
+    const buttons: Parameters<typeof askWith<Picked | false>>[2] = [
         {
             label: t("フォルダーを選ぶ…", "Choose a folder…"),
             value: false,
@@ -2350,8 +2350,8 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
                 return false;
             },
         });
-    buttons.push({ label: t("ページの中のフォルダー", "The page's folder"), value: true }, { label: t("キャンセル", "Cancel"), value: false });
-    const picked = await askWith<Picked | true | false>(
+    buttons.push({ label: t("キャンセル", "Cancel"), value: false });
+    const picked = await askWith<Picked | false>(
         title || t("フォルダーを選択", "Choose a folder"),
         directoryPicker
             ? t(
@@ -2366,7 +2366,7 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
         buttons,
         false,
     );
-    if (picked === false || picked === true) return picked;
+    if (picked === false) return false;
     if (picked.handle) {
         // Where the program sees it (as runtime/run.ts puts it): what it writes there is written into it.
         mount(`/files/${picked.folder}`, picked.handle);
