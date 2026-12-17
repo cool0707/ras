@@ -188,6 +188,8 @@ pub fn freshness(manifest: &Json, book: &ras_ovba::UnpackedBook) -> Json {
                 stale.push(m.name.clone());
             }
             (None, Some(_)) => stale.push(m.name.clone()),
+            // (The code of a form has no hash: forms RAS writes are not hand-written.)
+            (None, None) if is_generated_form(manifest, &m.name) => {}
             (None, None) => {
                 if crate::has_code(&m.source) {
                     handwritten.push(m.name.clone());
@@ -209,6 +211,21 @@ pub fn freshness(manifest: &Json, book: &ras_ovba::UnpackedBook) -> Json {
         "missing": missing,
         "handwritten": handwritten,
     })
+}
+
+/// Whether `name` is a form RAS writes from the embedded sources: one of `forms/` (its design
+/// `forms/<name>.form.json` is in the manifest's `files`), or the bundled form of the dialogs.
+fn is_generated_form(manifest: &Json, name: &str) -> bool {
+    if name.eq_ignore_ascii_case(ras_compiler::DIALOG_FORM) {
+        return true;
+    }
+    let design = format!("forms/{name}.form.json").to_lowercase();
+    manifest["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f.as_str())
+        .any(|f| f.to_lowercase() == design)
 }
 
 #[cfg(test)]
@@ -366,5 +383,26 @@ mod tests {
         assert_eq!(f["missing"], json!(["Main"]), "{f}");
         assert_eq!(f["handwritten"], json!(["Legacy"]), "{f}");
         assert_eq!(f["fresh"], false);
+    }
+
+    #[test]
+    fn forms_ras_writes_are_not_hand_written() {
+        use ras_ovba::ModuleKind::*;
+        // (The code of a form has no hash line.)
+        let form = "Private Sub UserForm_Click()
+End Sub
+";
+        let manifest =
+            json!({ "modules": {}, "files": ["forms/Entry.form.json", "forms/Entry.ras"] });
+        let f = freshness(
+            &manifest,
+            &unpacked(&[
+                ("Entry", Form, form),
+                ("RAS_Dialog", Form, form),
+                ("Other", Form, form),
+            ]),
+        );
+        assert_eq!(f["handwritten"], json!(["Other"]), "{f}");
+        assert_eq!(f["fresh"], true, "{f}");
     }
 }

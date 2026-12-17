@@ -5,7 +5,8 @@
 //
 // RAS on web (app/) runs the macros of workbooks from others: its page and its worker get a
 // Content-Security-Policy too. The worker, where the macros run, reaches nothing outside the
-// page (no network, no other scripts); the page's frames are of the same origin.
+// page (no network, no other scripts; workers only of its own script); the page's frames are of
+// the same origin.
 //
 // What is loaded is kept (the cache `ras-offline`), and given when the network cannot: the pages
 // open offline once they were opened (RAS on web installed as an app). The network comes first,
@@ -26,8 +27,9 @@ const APP_PAGE = [
     "base-uri 'self'",
     "form-action 'none'",
 ].join("; ");
-// (The run time evaluates the program's modules as Node would load them: 'unsafe-eval'.)
-const APP_WORKER = ["default-src 'none'", "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "connect-src 'none'", "worker-src 'none'"].join("; ");
+// (The run time evaluates the program's modules as Node would load them: 'unsafe-eval'. The
+// worker starts workers of its own script: another Excel the program starts.)
+const APP_WORKER = ["default-src 'none'", "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "connect-src 'none'", "worker-src 'self'"].join("; ");
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 

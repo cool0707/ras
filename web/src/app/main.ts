@@ -14,10 +14,13 @@ import init, { compile, editBook, editLive, forgetLive, keepParts, learnLive, li
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
-import type { PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
+import type { ChosenFolder, PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
+import { toWin } from "../runtime/winpath";
 import { $, answer, download, el, pick, showDialog } from "../ui";
 import { versioned } from "../versioned";
 import type { FromWorker, ToWorker } from "../worker";
+import { otherExcels } from "../excels";
+import { lastFolder, mayEdit, mount, remember as rememberFolder, unmountAll, writeBack } from "./folders";
 
 /** What `readWeb` tells of a workbook. */
 interface WebInfo {
@@ -572,7 +575,8 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     program = null;
     clearHistory();
     macroFiles.clear();
-    chosenFiles = [];
+    userFiles = [];
+    unmountAll();
     renderFiles();
     viewState = null;
     let web: WebInfo;
@@ -918,11 +922,13 @@ async function startSession() {
     }
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
     const worker = takeSpare(opened) ?? new Worker(versioned("app/worker.js"), { type: "module" });
+    const excels = otherExcels(worker, versioned("app/worker.js"), (text, stream) => print(text, stream));
     const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [], activating: 0 };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         s.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
             const m = e.data;
+            if (excels.handle(m)) return;
             if (m.type === "output") {
                 print(m.text, m.stream);
             } else if (m.type === "dialog") {
@@ -2125,20 +2131,34 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
 
 /** The files the program wrote (`SaveAs`, `SaveCopyAs`, `fs`…), by their path: the page's ［ファイル］ lists them to download. */
 const macroFiles = new Map<string, { name: string; bytes: Uint8Array }>();
-/** The files chosen in the program's last open file dialog. */
-let chosenFiles: Uint8Array[] = [];
+/** The user's files given to the program in its file dialogs, by their ids (`FileHost.read`): read when it reads them. */
+let userFiles: (File | FileSystemFileHandle)[] = [];
 
 function baseName(p: string): string {
     return p.split("/").pop() || p;
 }
 
-/** A file the program wrote: listed; downloaded at once when it was saved under a name the user chose to save as. */
+/**
+ * A file the program wrote: listed; downloaded at once when it was saved under a name the user
+ * chose to save as; written into the folder of the user's it is in (one chosen in a folder
+ * dialog, `folders.ts`), in the order written.
+ */
 function wrote(f: WrittenFile) {
     const name = baseName(f.path);
     macroFiles.set(f.path, { name, bytes: f.bytes });
     if (f.chosen) download(name, f.bytes, "application/octet-stream");
     renderFiles();
+    writing = writing.then(async () => {
+        const r = await writeBack(f.path, f.bytes);
+        if (r.result === "written") toast(t(`${toWin(f.path)} を書きました`, `Wrote ${toWin(f.path)}`));
+        else if (r.result === "denied")
+            toast(t(`「${r.folder}」に書く許可がありません。${name} は［ファイル］の［マクロが作ったファイル］からダウンロードしてください。`, `No permission to write into “${r.folder}”: download ${name} from Files, Files the macros made.`));
+        else if (r.result === "failed") toast(t(`「${r.folder}」に ${name} を書けませんでした: ${r.error}`, `Could not write ${name} into “${r.folder}”: ${r.error}`));
+    });
 }
+
+/** The files being written into the folders of the user's, one after another. */
+let writing: Promise<void> = Promise.resolve();
 
 /** (The ファイル menu lists them when it is opened.) */
 function renderFiles() {}
@@ -2150,7 +2170,7 @@ async function downloadFiles() {
     const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
     const i = await pick(
         t("マクロが作ったファイル（選ぶとダウンロードします）", "Files the macros made (choose one to download it)"),
-        list.map(([p, f]) => ({ label: f.name, description: size(f.bytes.length), detail: p })),
+        list.map(([p, f]) => ({ label: f.name, description: size(f.bytes.length), detail: toWin(p) })),
     );
     if (i === undefined) return;
     const [, f] = list[i];
@@ -2211,8 +2231,16 @@ function askWith<T>(title: string, prompt: string, buttons: { label: string; val
 /** A file dialog of the program (`GetOpenFilename`, `GetSaveAsFilename`, `FileDialog`), answered on `shared`. */
 async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { type: "files" }>) {
     if (m.ask === "read") {
-        const file = chosenFiles[m.index] ?? new Uint8Array(0);
-        answerBytes(shared, file.subarray(m.offset, m.offset + 65536));
+        let bytes = new Uint8Array(0);
+        try {
+            const given = userFiles[m.id];
+            const file = given instanceof File ? given : given ? await given.getFile() : null;
+            // (As much as the shared buffer holds at once.)
+            if (file) bytes = new Uint8Array(await file.slice(m.offset, m.offset + shared.byteLength - 8).arrayBuffer());
+        } catch {
+            // read as empty: the program sees the file end there
+        }
+        answerBytes(shared, bytes);
         return;
     }
     if (m.ask === "saveAs") {
@@ -2226,16 +2254,7 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
         return;
     }
     if (m.folder) {
-        const ok = await askWith(
-            m.title || t("フォルダーの選択", "Choose a folder"),
-            t("マクロがフォルダーを選ぼうとしています。ブラウザーではページの中のフォルダーを使います。マクロが作ったファイルは［ファイル］からダウンロードできます。", "The macro asks for a folder. In the browser it uses a folder in the page: the files the macro makes can be downloaded from Files."),
-            [
-                { label: "OK", value: true, primary: true },
-                { label: t("キャンセル", "Cancel"), value: false },
-            ],
-            false,
-        );
-        answer(shared, { value: ok });
+        answer(shared, { value: await chooseFolder(m.title) });
         return;
     }
     const input = el("input") as HTMLInputElement;
@@ -2267,8 +2286,102 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
         answer(shared, { value: false });
         return;
     }
-    chosenFiles = await Promise.all(picked.map(async (f) => new Uint8Array(await f.arrayBuffer())));
-    answer(shared, { value: picked.map((f, i) => ({ name: f.name, size: chosenFiles[i].length })) });
+    answer(shared, { value: picked.map((f) => ({ name: f.name, size: f.size, id: userFiles.push(f) - 1 })) });
+}
+
+/**
+ * A folder dialog of the program: a folder of the user's (with the files in it and its
+ * subfolders, read only when the program reads them), or false.
+ */
+async function chooseFolder(title: string | null): Promise<ChosenFolder | false> {
+    const directoryPicker = (window as unknown as { showDirectoryPicker?: (o: unknown) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
+    const input = el("input") as HTMLInputElement;
+    input.type = "file";
+    (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
+    type Picked = { folder: string; files: { path: string; file: File | FileSystemFileHandle; size: number }[]; handle?: FileSystemDirectoryHandle };
+    // The folder chosen last (Chrome, Edge): chosen again without the picker.
+    const last = directoryPicker ? await lastFolder() : null;
+    const take = async (dir: FileSystemDirectoryHandle): Promise<Picked> => {
+        const files: Picked["files"] = [];
+        await walkFolder(dir, dir.name, files);
+        return { folder: dir.name, files, handle: dir };
+    };
+    const buttons: Parameters<typeof askWith<Picked | false>>[2] = [
+        {
+            label: t("フォルダーを選択", "Choose a folder"),
+            value: false,
+            primary: true,
+            // (The browser's folder chooser needs the click: it is opened from it.)
+            act: (done) => {
+                if (directoryPicker) {
+                    // (Read and written: the files the macros write there are written into it.)
+                    directoryPicker({ id: "ras-macro-folder", mode: "readwrite", ...(last ? { startIn: last } : {}) }).then(
+                        async (dir) => done(await take(dir)),
+                        () => {
+                            // cancelled: the dialog stays
+                        },
+                    );
+                    return false;
+                }
+                input.onchange = () => {
+                    const list = [...(input.files || [])];
+                    if (!list.length) return;
+                    const rel = (f: File) => (f as File & { webkitRelativePath: string }).webkitRelativePath || f.name;
+                    done({ folder: rel(list[0]).split("/")[0], files: list.map((f) => ({ path: rel(f), file: f, size: f.size })) });
+                };
+                input.click();
+                return false;
+            },
+        },
+    ];
+    if (last)
+        buttons.push({
+            label: t(`前回のフォルダー（${last.name}）を選択`, `Choose the last folder (${last.name})`),
+            value: false,
+            // (Asked again on the click when the permission was not kept.)
+            act: (done) => {
+                mayEdit(last, true).then(
+                    async (ok) => {
+                        if (ok) done(await take(last));
+                        else toast(t(`「${last.name}」を使う許可がありません。［フォルダーを選択］で選んでください。`, `No permission to use “${last.name}”: choose it with Choose a folder.`));
+                    },
+                    () => toast(t(`「${last.name}」が見つかりません。［フォルダーを選択］で選んでください。`, `“${last.name}” is not found: choose it with Choose a folder.`)),
+                );
+                return false;
+            },
+        });
+    buttons.push({ label: t("キャンセル", "Cancel"), value: false });
+    const picked = await askWith<Picked | false>(
+        title || t("フォルダーを選択", "Choose a folder"),
+        directoryPicker
+            ? t(
+                  "選択したフォルダー内のファイルを、サブフォルダーも含めて読み込みます。\n処理結果が、選択したフォルダー内に保存・上書きされる場合があります。\nフォルダーへのアクセス許可を求められた場合は「許可」を選択してください。",
+                  "The files in the folder you choose are read, those in its subfolders too.\nThe results may be saved in the folder you choose, replacing files there.\nIf you are asked for access to the folder, choose “Allow”.",
+              )
+            : // (This browser cannot write into the folder: the results are downloaded.)
+              t(
+                  "選択したフォルダー内のファイルを、サブフォルダーも含めて読み込みます。\n処理結果は、［ファイル］の［マクロが作ったファイル］からダウンロードしてください。",
+                  "The files in the folder you choose are read, those in its subfolders too.\nDownload the results from Files, Files the macros made.",
+              ),
+        buttons,
+        false,
+    );
+    if (picked === false) return false;
+    if (picked.handle) {
+        // Where the program sees it (as runtime/run.ts puts it): what it writes there is written into it.
+        mount(`/files/${picked.folder}`, picked.handle);
+        void rememberFolder(picked.handle);
+    }
+    return { folder: picked.folder, files: picked.files.map((f) => ({ name: f.path, size: f.size, id: userFiles.push(f.file) - 1 })) };
+}
+
+/** The files of a folder chosen (`showDirectoryPicker`) and of its subfolders, with their paths from it (`folder/sub/name`). */
+async function walkFolder(dir: FileSystemDirectoryHandle, at: string, out: { path: string; file: File | FileSystemFileHandle; size: number }[]) {
+    for await (const entry of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+        const p = `${at}/${entry.name}`;
+        if (entry.kind === "directory") await walkFolder(entry as FileSystemDirectoryHandle, p, out);
+        else out.push({ path: p, file: entry as FileSystemFileHandle, size: (await (entry as FileSystemFileHandle).getFile()).size });
+    }
 }
 
 /** Hands the run (waiting on `shared`) bytes as they are: [0] 1 when given, [1] their length, then them. */

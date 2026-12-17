@@ -840,12 +840,19 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
             plan.report.drifted.join(", ")
         ));
     }
+    let parts = plan.pack_parts();
+    // The code the workbook holds after the write, for the sources for RAS on web.
+    let generated: Vec<(String, String)> = parts
+        .generated_code()
+        .map(|(n, c)| (n.to_string(), c.to_string()))
+        .collect();
     let ras_sync::plan::PackParts {
         mut modules,
         document_code,
         remove_modules,
         forms,
-    } = plan.pack_parts();
+        ..
+    } = parts;
     // With `pull-unmanaged = false`, the hand-written modules of `vba/` are written back
     // (spec §14.7, §14.9.2).
     let write_back = if cfg.sync.pull_unmanaged {
@@ -865,15 +872,16 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
     let web = if p.keep_web {
         ras_ovba::WebChange::Keep
     } else if web::wanted(p.web, &cfg) {
-        let written = modules
+        // (With the hand-written modules of `vba/` written back: they have no hash.)
+        let written = generated
             .iter()
-            .map(|m| (m.name.as_str(), m.source.as_str()))
+            .map(|(n, c)| (n.as_str(), c.as_str()))
             .chain(
-                document_code
+                write_back
+                    .modules
                     .iter()
-                    .map(|d| (d.code_name.as_str(), d.code.as_str())),
-            )
-            .chain(forms.iter().map(|f| (f.name.as_str(), f.code.as_str())));
+                    .map(|m| (m.name.as_str(), m.source.as_str())),
+            );
         web::embedding(root, &book, &prog, written)?
     } else {
         ras_ovba::WebChange::Remove

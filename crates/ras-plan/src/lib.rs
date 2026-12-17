@@ -459,6 +459,9 @@ pub struct Plan<'a> {
     pub modules: Vec<OutputFile>,
     /// The user forms that are written (pending ones left out).
     pub forms: Vec<&'a ras_ovba::UserForm>,
+    /// The document modules whose generated code is already in the workbook (name, code): not
+    /// written, but part of what the workbook holds after the write.
+    pub kept_documents: Vec<(String, String)>,
     /// What is left alone and why (`created`, `updated` and `removed` are filled in by whoever
     /// carries the plan out).
     pub report: Report,
@@ -570,6 +573,8 @@ pub fn plan<'a>(
             DocumentAction::Unchanged => {
                 if generated.is_some() {
                     report.unchanged.push(doc.name.clone());
+                    plan.kept_documents
+                        .push((doc.name.clone(), doc.code.clone()));
                 }
             }
             DocumentAction::Write(code) => plan.ops.push(Op::WriteDocument {
@@ -690,6 +695,31 @@ pub struct PackParts {
     pub document_code: Vec<ras_ovba::DocumentCode>,
     pub remove_modules: Vec<String>,
     pub forms: Vec<ras_ovba::UserForm>,
+    /// The document modules left as they are because they already hold their generated code
+    /// (not written; see [`PackParts::generated_code`]).
+    pub kept_document_code: Vec<ras_ovba::DocumentCode>,
+}
+
+impl PackParts {
+    /// The generated code the workbook holds after the write, by module (name, code): what is
+    /// written and the document modules left as they were. What the embedded sources record
+    /// (spec §14.9.7): a module missing here reads as written by another build.
+    pub fn generated_code(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.modules
+            .iter()
+            .map(|m| (m.name.as_str(), m.source.as_str()))
+            .chain(
+                self.document_code
+                    .iter()
+                    .chain(&self.kept_document_code)
+                    .map(|d| (d.code_name.as_str(), d.code.as_str())),
+            )
+            .chain(
+                self.forms
+                    .iter()
+                    .map(|f| (f.name.as_str(), f.code.as_str())),
+            )
+    }
 }
 
 impl Plan<'_> {
@@ -707,6 +737,14 @@ impl Plan<'_> {
                 })
                 .collect(),
             forms: self.forms.iter().map(|f| (*f).clone()).collect(),
+            kept_document_code: self
+                .kept_documents
+                .iter()
+                .map(|(name, code)| ras_ovba::DocumentCode {
+                    code_name: name.clone(),
+                    code: code.clone(),
+                })
+                .collect(),
             ..PackParts::default()
         };
         for op in &self.ops {

@@ -6,7 +6,10 @@
 
 import init, { Book, compile, drawAhead, readAhead, recordBook, recordForm, setFontDigits, set_language as setLanguage, sheetControls } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
-import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
+import { waitAnswered } from "./runtime/channel";
+import { runExcelInstance, runJob, ServeSession, setExcelStarter, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
+import type { LineBuffers } from "./runtime/channel";
+import { ProcessExit } from "./runtime/node";
 
 /**
  * `shared`: the dialogs' answers; `forms`: what the user does on the forms (both as `asker` lays
@@ -49,18 +52,24 @@ export type ToWorker =
      * the widths of the fonts' digits the page told, as `fontDigits`), so that the program
      * gives the page only what it changes of it at its start (`ServeView.shown`).
      */
-    | { type: "prepare"; module: WebAssembly.Module; lang: string; bytes: Uint8Array; compile?: Record<string, unknown>; name?: string; digits?: string | null };
+    | { type: "prepare"; module: WebAssembly.Module; lang: string; bytes: Uint8Array; compile?: Record<string, unknown>; name?: string; digits?: string | null }
+    /**
+     * From the worker of a program: be another Excel it started (`CreateObject("Excel.Application")`,
+     * `runExcelInstance`), with the files of that worker (`line`). `alive[0]` is set to 0 when it ends.
+     */
+    | { type: "instance"; module: WebAssembly.Module; lang: string; js: RunJob["js"]; dir: string; env: Record<string, string>; line: LineBuffers; alive: SharedArrayBuffer };
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
     /**
      * A file dialog of the program (RAS on web, `FileHost`): `open` answered with the files chosen
-     * (`[{ name, size }]`, true for a folder, false), `saveAs` with the name; `read` with the bytes
-     * of a file chosen, from `offset` (as many as fit; `answerBytes`).
+     * (`[{ name, size, id }]`), a folder (`{ folder, files }`) or false,
+     * `saveAs` with the name; `read` with the bytes of the file `id`, from `offset` (as many as
+     * fit; `answerBytes`).
      */
     | { type: "files"; ask: "open"; title: string | null; filter: string | null; multiSelect: boolean; folder: boolean }
     | { type: "files"; ask: "saveAs"; title: string | null; filter: string | null; initial: string | null }
-    | { type: "files"; ask: "read"; index: number; offset: number }
+    | { type: "files"; ask: "read"; id: number; offset: number }
     /** A form's state for the page to draw (spec §14.10.7). */
     | { type: "form"; message: unknown }
     /** The run waits for what the user does next on the forms. */
@@ -80,7 +89,14 @@ export type FromWorker =
     /** What the macros `Application.OnTime` asked for did between the requests of the run mode. */
     | { type: "onTime"; reply: ServeReply; snapshot: ServeSnapshot | null }
     /** The step of the recording (`record`): `line` none when nothing changed; `form` the file in the form the next takes as `last`. */
-    | { type: "recorded"; id: number; line: string | null; form: Uint8Array | null; error?: string };
+    | { type: "recorded"; id: number; line: string | null; form: Uint8Array | null; error?: string }
+    /**
+     * Start another Excel the program started (`CreateObject("Excel.Application")`): a worker of
+     * this script, posted `instance` (the page starts it: excels.ts). `endExcel`: end it (`Quit`).
+     * A worker it started asks the same of the page.
+     */
+    | { type: "startExcel"; id: number; instance: Extract<ToWorker, { type: "instance" }> }
+    | { type: "endExcel"; id: number };
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
@@ -91,7 +107,7 @@ function asker(shared: SharedArrayBuffer): Ask {
     return (dialog) => {
         Atomics.store(state, 0, 0);
         post({ type: "dialog", dialog });
-        Atomics.wait(state, 0, 0);
+        waitAnswered(state);
         const text = new TextDecoder().decode(bytes.slice(0, state[1]));
         const answer = JSON.parse(text) as { value: number | string | false | null };
         return answer.value === null ? undefined : answer.value;
@@ -105,14 +121,14 @@ function fileHost(shared: SharedArrayBuffer): FileHost {
     const wait = (m: FromWorker) => {
         Atomics.store(state, 0, 0);
         post(m);
-        Atomics.wait(state, 0, 0);
+        waitAnswered(state);
         return bytes.slice(0, state[1]);
     };
     const json = (m: FromWorker) => JSON.parse(new TextDecoder().decode(wait(m))) as { value: unknown };
     return {
         open: (d) => json({ type: "files", ask: "open", ...d }).value as ReturnType<FileHost["open"]>,
         saveAs: (d) => json({ type: "files", ask: "saveAs", ...d }).value as string | false,
-        read: (index, offset) => wait({ type: "files", ask: "read", index, offset }),
+        read: (id, offset) => wait({ type: "files", ask: "read", id, offset }),
     };
 }
 
@@ -125,20 +141,22 @@ function formChannel(shared: SharedArrayBuffer): FormChannel {
         receive: () => {
             Atomics.store(state, 0, 0);
             post({ type: "formWait" });
-            Atomics.wait(state, 0, 0);
+            waitAnswered(state);
             return JSON.parse(new TextDecoder().decode(bytes.slice(0, state[1])));
         },
         // What the user has done, without waiting for more (DoEvents with a modeless form shown).
         poll: () => {
             Atomics.store(state, 0, 0);
             post({ type: "formPoll" });
-            Atomics.wait(state, 0, 0);
+            waitAnswered(state);
             return JSON.parse(new TextDecoder().decode(bytes.slice(0, state[1])));
         },
     };
 }
 
 let session: ServeSession | null = null;
+/** The other Excels the program started (their ids). */
+let excelIds = 0;
 
 /**
  * The wasm module started, in the page's language: the run time's messages (`globalThis.RAS_LANG`,
@@ -158,6 +176,53 @@ async function begin(m: { module: WebAssembly.Module; lang: string }) {
     setLang(lang);
     await init({ module_or_path: m.module });
     setLanguage(lang);
+    // Another Excel the program starts: a worker of this script that the page starts (this one,
+    // waiting for it, could not), told what it is (`instance`).
+    setExcelStarter((o, js, line) => {
+        const alive = new Int32Array(new SharedArrayBuffer(4));
+        alive[0] = 1;
+        const id = ++excelIds;
+        post({ type: "startExcel", id, instance: { type: "instance", module: m.module, lang, js, dir: o.dir, env: o.env, line, alive: alive.buffer as SharedArrayBuffer } });
+        return {
+            alive: () => Atomics.load(alive, 0) === 1,
+            kill: () => {
+                alive[0] = 0;
+                post({ type: "endExcel", id });
+            },
+        };
+    });
+}
+
+/**
+ * This worker is another Excel of a program (`instance`): it runs until the program quits it
+ * (its `process.exit`, from a timer) or ends.
+ */
+async function instance(m: Extract<ToWorker, { type: "instance" }>) {
+    const alive = new Int32Array(m.alive);
+    const end = () => {
+        Atomics.store(alive, 0, 0);
+        self.close();
+    };
+    // (`Quit` ends it with `process.exit()`, thrown out of a timer of the run time.)
+    self.addEventListener("error", (e) => {
+        e.preventDefault();
+        if (!(e.error instanceof ProcessExit)) post({ type: "output", stream: "stderr", text: `${String((e.error && e.error.stack) || e.message)}\n` });
+        end();
+    });
+    self.addEventListener("unhandledrejection", (e) => {
+        e.preventDefault();
+        end();
+    });
+    await start(m);
+    const out = (stream: "stdout" | "stderr", text: string) => {
+        // (Its `debug.print` goes nowhere, as in Excel; its errors are told.)
+        if (stream === "stderr") post({ type: "output", stream, text });
+    };
+    const c = console as unknown as Record<string, (...a: unknown[]) => void>;
+    c.error = c.warn = (...a: unknown[]) => out("stderr", `${a.map(String).join(" ")}\n`);
+    c.log = c.info = c.debug = () => {};
+    const code = runExcelInstance(Book as unknown as WasmBookClass, m.js, { dir: m.dir, env: m.env }, m.line, out);
+    if (code !== undefined) end();
 }
 
 function reply(id: number, request: Record<string, unknown>) {
@@ -252,6 +317,10 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         } catch (err) {
             post({ type: "failed", message: String((err && (err as Error).stack) || err) });
         }
+        return;
+    }
+    if (m.type === "instance") {
+        await instance(m);
         return;
     }
     if (m.type !== "run") return;

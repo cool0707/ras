@@ -7,6 +7,7 @@ import { Buffer } from "buffer";
 import * as pathModule from "path-browserify";
 import { SourceMapConsumer } from "source-map-js";
 import { MemFs } from "./memfs";
+import { toPosix, toWin, win32Path } from "./winpath";
 import { t } from "../i18n";
 
 /** V8's frames (`Error.prepareStackTrace`). */
@@ -141,16 +142,17 @@ export class NodeWorld {
         this.process = {
             env: opts.env,
             argv: ["node", ...opts.argv],
-            platform: "linux",
+            // Windows paths (winpath.ts), as in Excel.
+            platform: "win32",
             arch: "wasm32",
             pid: 1,
             version: "v22.0.0",
             versions: { node: "22.0.0" },
-            execPath: "/usr/bin/node",
+            execPath: toWin("/node/node.exe"),
             exitCode: undefined,
             stdout: writer("stdout"),
             stderr: writer("stderr"),
-            cwd: () => opts.fs.cwd,
+            cwd: () => toWin(opts.fs.cwd),
             chdir: () => {},
             on(event: string, f: (...a: unknown[]) => void) {
                 const list = world.handlers.get(event) || [];
@@ -202,14 +204,14 @@ export class NodeWorld {
             );
         this.builtins = {
             fs: opts.fs,
-            path: pathModule,
+            path: win32Path(() => opts.fs.cwd),
             os: {
-                userInfo: () => ({ username: "user", homedir: "/home/user" }),
-                tmpdir: () => "/tmp",
-                homedir: () => "/home/user",
+                userInfo: () => ({ username: "user", homedir: toWin("/home/user") }),
+                tmpdir: () => toWin("/tmp"),
+                homedir: () => toWin("/home/user"),
                 hostname: () => "browser",
-                platform: () => "linux",
-                type: () => "Linux",
+                platform: () => "win32",
+                type: () => "Windows_NT",
                 release: () => "",
                 EOL: "\n",
                 cpus: () => [],
@@ -256,6 +258,8 @@ export class NodeWorld {
     private resolve(request: string, fromDir: string): string {
         if (request.startsWith("node:")) request = request.slice(5);
         if (request in this.builtins) return request;
+        // (The run time joins the paths of its modules as Windows paths: `C:\project\build\debug\ras-excel.js`.)
+        if (/^[A-Za-z]:|\\/.test(request)) request = toPosix(request);
         const base = request.startsWith("/") ? request : pathModule.resolve(fromDir, request);
         for (const p of [base, `${base}.js`, `${base}.json`, pathModule.join(base, "index.js")]) {
             try {

@@ -885,12 +885,16 @@ body.splitting iframe {
 }
 .dialog-buttons {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
 }
 .dialog-buttons button {
     min-width: 84px;
     justify-content: center;
+    /* (A long label wraps the row, not itself.) */
+    white-space: nowrap;
+    flex: none;
 }
 .toast {
     position: fixed;
