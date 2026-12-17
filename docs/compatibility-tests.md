@@ -12,12 +12,14 @@ RAS on web（`web/` のアプリ）の数式の計算を、LibreOffice・ONLYOFF
 
 ## 結果のまとめ
 
-| テスト | 件数 | 合格 | 合格率 |
-|---|---:|---:|---:|
-| LibreOffice（判定の行） | 13,661 | 11,024 | 80.7% |
-| LibreOffice（ファイル全体の `Sheet1!B3`） | 516 | 247 | 47.9%（LibreOffice 自身は 456） |
-| ONLYOFFICE（assert） | 14,067 | 13,477 | 95.8% |
-| ibisOffice（Excel で測った表の行） | 3,522 | 1,655 | 47.0% |
+| テスト | 件数 | 合格 | 合格率 | 修正後（下の「修正したもの」） |
+|---|---:|---:|---:|---:|
+| LibreOffice（判定の行） | 13,661 | 11,024 | 80.7% | 11,008（80.6%） |
+| LibreOffice（ファイル全体の `Sheet1!B3`） | 516 | 247 | 47.9%（LibreOffice 自身は 456） | 258 |
+| ONLYOFFICE（assert） | 14,067 | 13,477 | 95.8% | 13,480（95.8%） |
+| ibisOffice（Excel で測った表の行） | 3,522 | 1,655 | 47.0% | 2,307（65.5%） |
+
+修正後の LibreOffice と ONLYOFFICE で不合格が増えた行は、日本語版の Excel に合わせた結果です（「修正したもの」の最後）。
 
 それぞれの期待値の意味が違うので、合格率をそのまま比べることはできません。
 
@@ -70,24 +72,25 @@ Excel でもこれらの関数は範囲を配列として受け取らないこ�
 
 ### ibisOffice
 
-| 表 | 行 | 合格 |
-|---|---:|---:|
-| `lambda_refs_excel.tsv` | 602 | 371 |
-| `groupby_funcs_excel.tsv` | 125 | 60 |
-| `excel_round2.tsv` | 123 | 34 |
-| `lambda_array_call_excel.tsv` | 277 | 19 |
-| `percentof_relative_excel.tsv` | 108 | 2 |
-| `pivotby_sort_excel.tsv` | 112 | 4 |
-| `function_args_excel.tsv` | 495 | 106 |
-| `function_array_args_excel.tsv` | 144 | 45 |
-| `array_args_excel.tsv` | 480 | 146 |
-| `n_t_arrays_excel.tsv` | 36 | 36 |
-| `k0121_excel_text.tsv` | 204 | 197 |
-| `issue294_text_roundtrip.tsv`（TEXT） | 272 | 260 |
-| `issue294_text_roundtrip.tsv`（文字列から日付） | 272 | 115 |
-| `issue294_text_roundtrip.tsv`（もう一度 TEXT） | 272 | 260 |
+| 表 | 行 | 合格 | 修正後 |
+|---|---:|---:|---:|
+| `lambda_refs_excel.tsv` | 602 | 371 | 555 |
+| `groupby_funcs_excel.tsv` | 125 | 60 | 86 |
+| `excel_round2.tsv` | 123 | 34 | 74 |
+| `lambda_array_call_excel.tsv` | 277 | 19 | 19 |
+| `percentof_relative_excel.tsv` | 108 | 2 | 108 |
+| `pivotby_sort_excel.tsv` | 112 | 4 | 112 |
+| `function_args_excel.tsv` | 495 | 106 | 106 |
+| `function_array_args_excel.tsv` | 144 | 45 | 45 |
+| `array_args_excel.tsv` | 480 | 146 | 146 |
+| `n_t_arrays_excel.tsv` | 36 | 36 | 36 |
+| `k0121_excel_text.tsv` | 204 | 197 | 204 |
+| `issue294_text_roundtrip.tsv`（TEXT） | 272 | 260 | 272 |
+| `issue294_text_roundtrip.tsv`（文字列から日付） | 272 | 115 | 272 |
+| `issue294_text_roundtrip.tsv`（もう一度 TEXT） | 272 | 260 | 272 |
 
-不合格の約 3 分の 2（約 1,200 行）は、関数を値として渡す式（`LET(fx,SUM,fx(1,2))`、`GROUPBY(...,HSTACK(SUM,MAX))`、`PIVOTBY(...,PERCENTOF,...)` など）で、RAS は `#NAME?` などになります。
+修正前は、不合格の約 3 分の 2（約 1,200 行）が関数を値として渡す式（`LET(fx,SUM,fx(1,2))`、`GROUPBY(...,HSTACK(SUM,MAX))`、`PIVOTBY(...,PERCENTOF,...)` など）でした。
+修正後に残る不合格の大半も、関数を値として扱う式（`LET(f,SUM,f(A1:A3))`、`LAMBDA(f,f(A1:A3))(SUM)`、`TYPE(SUM)`、`HSTACK(SUM,MAX)` を値として使う式、`lambda_array_call`・`function_args` などの表）です。
 
 ## 見つかった違い
 
@@ -104,6 +107,31 @@ Excel で測った値（ibisOffice の表）と違うもの、または Excel �
 7. **標準偏差と分散の桁落ち**: `STDEV.P(1E+30,1E+30,1E+30)` が 140737488355328（Excel は 0）。STDEV・STDEV.S・STDEVA・STDEVP・STDEVPA・VAR 系も同じ（`DEVSQ` は 0 で正しい）
 8. **保存値の無い数式が、定義されていない名前を使うと計算されない**: ブックを開いたとき、`=ISERR(undefined)` のセルが空のまま（入力し直すと TRUE）。Excel 以外が書いたブック（保存値の無いもの）で起きます
 9. **CODE と LENB**: 異体字セレクターや結合文字を含む文字の `CODE` が 63（`?`）、`LENB` の数え方（ibisOffice の表で 7 行）
+
+### 修正したもの
+
+上の 1〜3 と 5〜9 は、spreadsheet-core（ブランチ `claude/vibrant-rubin-gt61ij`。RAS の CI は同じ名前のブランチでビルドします）と RAS（`ras-workbook` で日本語版の動作を選ぶ）で直しました。4 は一部だけです。
+
+1. 日本語の日付: 元号（`令和`・`R`・`元年`）、`年月日`、`32/9/28`（2 桁の年）、`2032/9`、`9-28`（今年）、`20:` のような時刻を Excel の日本語版と同じに読み、同じ表示形式を付けます
+2. `ge-m/d`・`ge+m` の `e` は元号（`0.0E-0` は指数のまま）
+3. MAP・REDUCE・SCAN・BYROW・BYCOL は範囲を参照として LAMBDA に渡します。TAKE・DROP も参照を返します（`CELL("address",TAKE(A1:C3,-1))` は `$A$3`）。CELL はエラーを渡されるとそのエラーを返し、IFERROR・IFNA は参照ではなく値を返します（`ISREF(IFERROR(A1:A3,0))` は FALSE）
+4. GROUPBY / PIVOTBY の関数に `HSTACK(SUM,MAX)`・`VSTACK(SUM,MAX)` を渡せます。`PERCENTOF` も使えます。そのほかの「関数を値として渡す」式は直していません（下の「直していないもの」）
+5. PIVOTBY の小計（`total_depth` 2 と負の値）、集計値での並べ替え、`PERCENTOF` の `relative_to`（0〜4）、Excel が `#VALUE!` にする並べ替えの番号と `field_relationship`
+6. 合計の見出しは `合計` / `総計`
+7. STDEV・VAR 系は 2 回に分けて二乗和を計算します（`STDEV.P(1E+30,1E+30,1E+30)` は 0）
+8. 保存値の無い数式は、定義されていない名前を使っていても計算します（`#NAME?`）
+9. LENB・LEFTB・MIDB・FINDB などは CP932（Shift_JIS）のバイト数で数え、CODE は全角の文字に JIS コードを返します（`CODE("か")` は 9259）
+
+日本語版の Excel に合わせたため、ほかのソフトのテストで不合格が増えたもの:
+
+- LibreOffice の FINDB・SEARCHB・REPLACEB の 42 行: ハングルの字母（`ᄫ` など）を 2 バイトと数える期待値です。CP932 に無い文字は、日本語版の Excel では 1 バイトです
+- ONLYOFFICE の `DAYS("3/15/11","2/1/11")`: 日本語版の Excel は `2/1/11` を 2002 年 1 月 11 日と読むので 3,350 です（期待値の 42 は英語版の読み方）
+
+### 直していないもの
+
+- 関数を値として扱う式: `LET(f,SUM,f(1,2))`、`LAMBDA(f,f(A1:A3))(SUM)`、`TYPE(SUM)`（Excel は 128）、`CHOOSE(1,SUM,MAX)` や `IF(TRUE,SUM,MAX)` を関数として渡す式、`HSTACK(SUM,MAX)` を値として使う式（Excel は `#CALC!`）、`GROUPBY(...,SUMSQ)` のような集計関数以外の関数。値の種類に「関数」を足す必要があります
+- PIVOTBY の `field_headers` 3 で、列の項目の見出しの行
+- `MAP(A1:A3,ISREF)` のように、関数の名前を LAMBDA の代わりに渡す式
 
 ### Excel での確認が要るもの
 

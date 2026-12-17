@@ -642,6 +642,9 @@ impl Book {
         calc.seed(seed());
         // LENB and the like count a full-width character as two bytes, as Japanese Excel does.
         calc.dbcs = true;
+        // Text read as dates (2032年9月28日, R14/9/28) and the total lines of GROUPBY and PIVOTBY
+        // (合計, 総計) are Japanese Excel's too.
+        gridcraft_core::locale::set_japanese(true);
         let udfs = udf::of_program();
         if let Some(u) = &udfs {
             calc.user_functions = gridcraft_calc::UserFunctionsSlot(Some(u.clone()));
