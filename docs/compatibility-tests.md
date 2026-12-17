@@ -110,7 +110,7 @@ Excel で測った値（ibisOffice の表）と違うもの、または Excel �
 
 ### 修正したもの
 
-上の 1〜3 と 5〜9 は、spreadsheet-core（ブランチ `claude/vibrant-rubin-gt61ij`。RAS の CI は同じ名前のブランチでビルドします）と RAS（`ras-workbook` で日本語版の動作を選ぶ）で直しました。4 は一部だけです。
+上の 1〜3 と 5〜9 は、spreadsheet-core（cool0707/spreadsheet-core#43）と RAS（`ras-workbook` で日本語版の動作を選ぶ）で直しました。4 は一部だけです。
 
 1. 日本語の日付: 元号（`令和`・`R`・`元年`）、`年月日`、`32/9/28`（2 桁の年）、`2032/9`、`9-28`（今年）、`20:` のような時刻を Excel の日本語版と同じに読み、同じ表示形式を付けます
 2. `ge-m/d`・`ge+m` の `e` は元号（`0.0E-0` は指数のまま）
