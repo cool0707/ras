@@ -63,7 +63,7 @@ export type FromWorker =
     | { type: "dialog"; dialog: Dialog }
     /**
      * A file dialog of the program (RAS on web, `FileHost`): `open` answered with the files chosen
-     * (`[{ name, size, id }]`), a folder (`{ folder, files }`, or true for the page's own) or false,
+     * (`[{ name, size, id }]`), a folder (`{ folder, files }`) or false,
      * `saveAs` with the name; `read` with the bytes of the file `id`, from `offset` (as many as
      * fit; `answerBytes`).
      */
