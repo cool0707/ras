@@ -1286,14 +1286,30 @@ class RemoteExcel extends Link {
         for (const k of ["RAS_RUN_REPORT", "RAS_ARGS", "RAS_EVENTS", "RAS_ENTRY", "RAS_ANSWERS", "RAS_BREAK_ON_ENTRY", "RAS_MOCK_HOST", "RAS_COM_ADDON", "RAS_FORM_HOST", "NODE_OPTIONS"]) delete env[k];
         if (typeof config.book === "string") env.RAS_BOOK_ADDON = config.book;
         if (config.workbooksDir) env.RAS_WORKBOOKS = String(config.workbooksDir);
-        this.child = require("child_process").spawn(process.execPath, ["--enable-source-maps", path.join(__dirname, "ras-main.js"), "--excel-instance", this.dir], {
-            env,
-            // Its `debug.print` goes nowhere (to its own Immediate window, in Excel); its errors are told.
-            stdio: ["ignore", "ignore", "inherit"],
-            windowsHide: true,
-        });
-        // This process does not wait for it: it ends it when it ends itself (`exit`).
-        this.child.unref();
+        if (typeof hooks.startExcel === "function") {
+            // The browser (RAS on web): another worker, with the files of this one.
+            this.child = hooks.startExcel({ dir: this.dir, env });
+        } else {
+            const child = require("child_process").spawn(process.execPath, ["--enable-source-maps", path.join(__dirname, "ras-main.js"), "--excel-instance", this.dir], {
+                env,
+                // Its `debug.print` goes nowhere (to its own Immediate window, in Excel); its errors are told.
+                stdio: ["ignore", "ignore", "inherit"],
+                windowsHide: true,
+            });
+            // This process does not wait for it: it ends it when it ends itself (`exit`).
+            child.unref();
+            this.child = {
+                alive() {
+                    try {
+                        process.kill(child.pid, 0);
+                        return true;
+                    } catch {
+                        return false;
+                    }
+                },
+                kill: () => child.kill(),
+            };
+        }
         remoteExcels.add(this);
         this.app = this.proxy(0, "Application");
         // What it asks while this process waits for nothing (the run mode of the sheet preview).
@@ -1309,12 +1325,7 @@ class RemoteExcel extends Link {
         this.request({ op: "hello" });
     }
     peerAlive() {
-        try {
-            process.kill(this.child.pid, 0);
-            return true;
-        } catch {
-            return false;
-        }
+        return this.child.alive();
     }
     gone() {
         this.end(false);
@@ -1394,8 +1405,13 @@ class RemoteObject {
         return false;
     }
 }
-/** `CreateObject("Excel.Application")` on the stand-in: another Excel, when this process can start one. */
+/**
+ * `CreateObject("Excel.Application")` on the stand-in: another Excel, when this process can start
+ * one (a Node process; in the browser, another worker: `hooks.startExcel`, which gives
+ * `{ alive(), kill() }` of the one it started with `{ dir, env }`).
+ */
 function anotherExcel() {
+    if (typeof hooks.startExcel === "function") return new RemoteExcel().app;
     if (typeof process === "undefined" || typeof process.execPath !== "string" || !process.versions || !process.versions.node) return null;
     try {
         if (typeof require("child_process").spawn !== "function") return null;
@@ -1419,6 +1435,8 @@ class ParentLink extends Link {
         return this.host.application();
     }
     peerAlive() {
+        // (In the browser, this worker ends with the one that started it.)
+        if (typeof hooks.startExcel === "function" || hooks.instanceOfWorker) return true;
         try {
             process.kill(this.parent, 0);
             return true;
@@ -2506,7 +2524,10 @@ function status(message) {
 }
 /** Blocks the thread for `ms` milliseconds (`kernel32.Sleep`: nothing responds meanwhile). */
 function pause(ms) {
-    if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    if (!(ms > 0)) return;
+    // The browser: waits answering what the other Excels it started ask meanwhile (their files are this one's).
+    if (typeof hooks.pause === "function") return void hooks.pause(ms);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 /** The slice `sleep` / `waitUntil` wait for between two `DoEvents`, as `RAS_Sleep` does (spec §10.4.1). */
 const SLEEP_SLICE_MS = 20;

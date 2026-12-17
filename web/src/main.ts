@@ -28,6 +28,7 @@ import { rasLanguage } from "./formula";
 import type { Dialog, RunJob, RunResult, ServeReply, ServeSnapshot } from "./runtime/run";
 import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
+import { otherExcels } from "./excels";
 import { versioned } from "./versioned";
 import { $, answer, download, el, pick, showDialog } from "./ui";
 import { contentLanguage, lang, t, translatePage } from "./i18n";
@@ -1066,6 +1067,7 @@ async function run(kind: "run" | "test", only?: { path: string; filter: string }
         }
         const result = await new Promise<{ result: RunResult; ms: number } | null>((resolve) => {
             const worker = new Worker(versioned("worker.js"), { type: "module" });
+            const excels = otherExcels(worker, versioned("worker.js"), (text, stream) => console_.append(el("span", stream === "stderr" ? "stderr" : undefined, text)));
             running = worker;
             renderEntries();
             const shared = typeof SharedArrayBuffer !== "undefined" && crossOriginIsolated ? new SharedArrayBuffer(8 + 65536) : null;
@@ -1074,6 +1076,7 @@ async function run(kind: "run" | "test", only?: { path: string; filter: string }
             if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
             worker.onmessage = async (e: MessageEvent<FromWorker>) => {
                 const m = e.data;
+                if (excels.handle(m)) return;
                 if (m.type === "output") {
                     if (kind === "run") {
                         if (!console_.isConnected) out.append(console_);
@@ -1487,11 +1490,13 @@ async function switchBookMode(on: boolean, frame: Window) {
     const forms = shared ? new SharedArrayBuffer(8 + 65536) : null;
     if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
     const worker = new Worker(versioned("worker.js"), { type: "module" });
+    const excels = otherExcels(worker, versioned("worker.js"), (text, stream) => console_.append(el("span", stream === "stderr" ? "stderr" : undefined, text)));
     const session: BookRun = { id: ++bookRunIds, worker, workbook, bytes: workbook.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], console: console_, activating: 0 };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         session.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
             const m = e.data;
+            if (excels.handle(m)) return;
             if (m.type === "output") {
                 session.console.append(el("span", m.stream === "stderr" ? "stderr" : undefined, m.text));
             } else if (m.type === "dialog" && shared) {

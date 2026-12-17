@@ -774,9 +774,9 @@ test("RAS on web: file dialogs, OnKey, the ribbon and the files the macros write
     const host: FileHost = {
         open: (d) => {
             asked.push(`open ${d.filter}`);
-            return [{ name: "data.xlsx", size: data.length }];
+            return [{ name: "data.xlsx", size: data.length, id: 7 }];
         },
-        read: (_index, offset) => data.subarray(offset, offset + 1000),
+        read: (id, offset) => (id === 7 ? data.subarray(offset, offset + 1000) : new Uint8Array()),
         saveAs: (d) => {
             asked.push(`saveAs ${d.initial}`);
             return "copy.xlsx";
@@ -843,7 +843,7 @@ test("RAS on web: the sheets printed, and the workbook's data drawn as far as it
     // A sheet of 2000 rows: more than `ras book view` draws, all of it on RAS on web's page.
     const rows = Array.from({ length: 2000 }, (_, i) => [i + 1, `row ${i + 1}`]);
     const bytes = editBook(book(), JSON.stringify([{ op: "values", sheet: "Sheet1", at: "A1", rows }]));
-    const host: FileHost = { open: () => null, read: () => new Uint8Array(), saveAs: () => null };
+    const host: FileHost = { open: () => false, read: () => new Uint8Array(), saveAs: () => false };
     const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Prints.xlsx", data: bytes }], target: "" }, () => {}, undefined, undefined, host);
     assert.equal(session.request({ op: "start" }).reply.ok, true);
     // Printed: told to the page, which prints (or previews) the sheet.

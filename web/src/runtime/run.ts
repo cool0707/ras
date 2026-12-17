@@ -7,6 +7,9 @@ import * as path from "path-browserify";
 import { MemFs } from "./memfs";
 import { lang, t } from "../i18n";
 import { NodeWorld, formatConsole } from "./node";
+import { toWin } from "./winpath";
+import { Caller, Hub, type LineBuffers } from "./channel";
+import { fsHandler, SharedFs } from "./sharedfs";
 
 /** The `Book` class of the wasm module (crates/ras-wasm/src/lib.rs). */
 export interface WasmBook {
@@ -105,16 +108,31 @@ export interface RunJob {
 /** Where the files chosen in the program's file dialogs are (RAS on web, `FileHost`). */
 export const FILES_DIR = "/files";
 
+/** A file of the user's the page gives the program: `id` reads it (`FileHost.read`). */
+export interface ChosenFile {
+    /** Its name; in a folder chosen, its path in it (`folder/sub/report.xlsx`, `/` between). */
+    name: string;
+    size: number;
+    id: number;
+}
+
+/**
+ * What the user chose in a folder dialog: a folder of theirs (`folder` its name, `files` the
+ * files in it and its subfolders), or `true` for the page's own folder (`FILES_DIR`).
+ */
+export type ChosenFolder = { folder: string; files: ChosenFile[] } | true;
+
 /**
  * The program's file dialogs answered by the page (RAS on web): `GetOpenFilename`,
- * `GetSaveAsFilename`, `FileDialog`. The files chosen to open are read into `FILES_DIR`, as are
- * those the program saves under the names chosen to save as.
+ * `GetSaveAsFilename`, `FileDialog`. The files chosen to open are put into `FILES_DIR` (a
+ * folder chosen too, with what is in it), read only when the program reads them; the program
+ * saves there under the names chosen to save as.
  */
 export interface FileHost {
-    /** The files the user chose (their names and sizes), or false when cancelled. `folder`: a folder is asked for (true: chosen). */
-    open(d: { title: string | null; filter: string | null; multiSelect: boolean; folder: boolean }): { name: string; size: number }[] | boolean;
-    /** The bytes from `offset` of the `index`th file chosen by the last `open` (as many as the page gives at once; none at the end). */
-    read(index: number, offset: number): Uint8Array;
+    /** The files the user chose, or false when cancelled. `folder`: a folder is asked for. */
+    open(d: { title: string | null; filter: string | null; multiSelect: boolean; folder: boolean }): ChosenFile[] | ChosenFolder | false;
+    /** The bytes from `offset` of the file `id` (as many as the page gives at once; none at the end). */
+    read(id: number, offset: number): Uint8Array;
     /** The name to save as, or false when cancelled. */
     saveAs(d: { title: string | null; filter: string | null; initial: string | null }): string | false;
 }
@@ -183,34 +201,48 @@ function baseName(name: string): string {
  */
 function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, chosen: Set<string>) {
     const text = (v: unknown) => (v === undefined || v === null || v === "" ? null : String(v));
+    /** The bytes of the file `id`, read from the page as the program reads them. */
+    const load = (id: number, size: number) => () => {
+        const parts: Uint8Array[] = [];
+        let got = 0;
+        while (got < size) {
+            const part = host.read(id, got);
+            if (part.length === 0) break;
+            parts.push(part);
+            got += part.length;
+        }
+        const bytes = new Uint8Array(got);
+        let at = 0;
+        for (const part of parts) {
+            bytes.set(part, at);
+            at += part.length;
+        }
+        return bytes;
+    };
+    /** A file of the user's put at `file` (POSIX), read when it is read. */
+    const put = (file: string, f: ChosenFile) => fs.putLazy(file, f.size, load(f.id, f.size));
     const open = (filter: unknown, _index: unknown, title: unknown, _button: unknown, multiSelect: unknown, kind: unknown) => {
         const folder = kind === "folder";
         const picked = host.open({ title: text(title), filter: text(filter), multiSelect: !!multiSelect, folder });
         if (picked === false) return false;
         fs.mkdirSync(FILES_DIR, { recursive: true });
-        if (folder || picked === true) return FILES_DIR;
-        const paths = picked.map((f, i) => {
-            const parts: Uint8Array[] = [];
-            let got = 0;
-            while (got < f.size) {
-                const part = host.read(i, got);
-                if (part.length === 0) break;
-                parts.push(part);
-                got += part.length;
+        if (picked === true) return toWin(FILES_DIR);
+        if (!Array.isArray(picked)) {
+            // A folder of the user's, with what is in it (the files are read when the program reads them).
+            const top = baseName(picked.folder);
+            for (const f of picked.files) {
+                const rel = f.name.split("/").filter((s) => s !== "" && s !== "." && s !== "..");
+                // (Its paths start with the folder's name.)
+                if (rel[0] === top) rel.shift();
+                if (rel.length) put(path.join(FILES_DIR, top, ...rel), f);
             }
-            const bytes = new Uint8Array(got);
-            let at = 0;
-            for (const part of parts) {
-                bytes.set(part, at);
-                at += part.length;
-            }
+            fs.mkdirSync(path.join(FILES_DIR, top), { recursive: true });
+            return toWin(path.join(FILES_DIR, top));
+        }
+        const paths = picked.map((f) => {
             const file = `${FILES_DIR}/${baseName(f.name)}`;
-            // (Read in, not written by the program: not one of the files it wrote.)
-            const written = fs.written;
-            fs.written = null;
-            fs.writeFileSync(file, bytes);
-            fs.written = written;
-            return file;
+            put(file, f);
+            return toWin(file);
         });
         return multiSelect ? paths : paths[0];
     };
@@ -220,7 +252,7 @@ function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, ch
         fs.mkdirSync(FILES_DIR, { recursive: true });
         const file = `${FILES_DIR}/${baseName(name)}`;
         chosen.add(file);
-        return file;
+        return toWin(file);
     };
     for (const [name, f] of [
         ["getOpenFilename", open],
@@ -319,12 +351,65 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         hooks.saved = (info: { project?: boolean }) => {
             if (info && info.project) savedProject.saved = true;
         };
+        anotherExcels(hooks, fs, job.js);
     };
     const chosen = new Set<string>();
     const savedProject = { saved: false };
     const printed: PrintRequest[] = [];
     const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs, held) }, loaded });
     return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed };
+}
+
+// ---------------------------------------------------------------------------- another Excel
+
+/**
+ * Starts another Excel of the program (`CreateObject("Excel.Application")`): a worker that runs
+ * `ras-main.js --excel-instance <dir>` of the debug build `js` (`runExcelInstance`), with the
+ * files of this one (asked for on `line`). `{ alive, kill }` of it. Set by the worker the program
+ * runs in (worker.ts); none: the program cannot start one (as in the playground's tests).
+ */
+export type ExcelStarter = (o: { dir: string; env: Record<string, string> }, js: RunJob["js"], line: LineBuffers) => { alive(): boolean; kill(): void };
+let excelStarter: ExcelStarter | null = null;
+export function setExcelStarter(f: ExcelStarter | null) {
+    excelStarter = f;
+}
+
+/**
+ * The run time's hooks for the other Excels the program starts (`startExcel`), whose requests
+ * of the files (`fs`, shared with them) are answered while it waits (`pause`) or is idle.
+ */
+function anotherExcels(hooks: Record<string, unknown>, fs: MemFs, js: RunJob["js"]) {
+    const start = excelStarter;
+    if (!start) return;
+    const hub = new Hub();
+    hooks.pause = (ms: number) => hub.wait(ms);
+    hooks.startExcel = (o: { dir: string; env: Record<string, string> }) => start(o, js, hub.open(fsHandler(fs)));
+}
+
+/**
+ * Another Excel of the program (RAS on web): `ras-main.js --excel-instance <dir>` of the debug
+ * build `js`, with the files of the worker that started it (`line`; its own program kept here).
+ * It goes on answering the program that started it (on timers) after this returns. Its output
+ * goes to `out`. The exit code when it ended at once, else undefined.
+ */
+export function runExcelInstance(Book: WasmBookClass, js: RunJob["js"], o: { dir: string; env: Record<string, string> }, line: LineBuffers, out: (stream: "stdout" | "stderr", text: string) => void): number | undefined {
+    if (!waiting) {
+        allowWaiting();
+        waiting = true;
+    }
+    const fs = new SharedFs(new Caller(line), DEBUG_DIR, ROOT);
+    for (const f of js) fs.put(path.join(DEBUG_DIR, f.path), f.text);
+    const script = `${DEBUG_DIR}/ras-main.js`;
+    const env: Record<string, string> = { ...o.env, RAS_BOOK_ADDON: "ras_book", RAS_DIALOGS: "off", RAS_LANG: lang };
+    const loaded = (id: string, exports: unknown) => {
+        if (id !== `${DEBUG_DIR}/ras-runtime.js`) return;
+        const hooks = (exports as { hooks: Record<string, unknown> }).hooks;
+        hooks.instanceOfWorker = true;
+        // (It can start others too: they share these files.)
+        anotherExcels(hooks, fs, js);
+    };
+    const world = new NodeWorld({ fs, out, env, argv: [script, "--excel-instance", o.dir], extra: { ras_book: bookAddon(Book, fs) }, loaded });
+    return world.start(script);
 }
 
 /** Calls `f` with `console` printing into `out` (as the program's standard output and error). */

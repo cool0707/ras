@@ -4,6 +4,7 @@
 
 import { Buffer } from "buffer";
 import * as path from "path-browserify";
+import { toPosix } from "./winpath";
 
 type Node = { kind: "file"; data: Uint8Array; mtime: Date } | { kind: "dir"; mtime: Date };
 
@@ -80,6 +81,14 @@ function toBytes(data: unknown, encoding?: unknown): Uint8Array {
     return Buffer.from(String(data));
 }
 
+/** The size of a file, without reading one not read yet (`putLazy`). */
+function sizeOf(n: Node & { kind: "file" }): number {
+    const own = Object.getOwnPropertyDescriptor(n, "data");
+    const size = (n as unknown as { size?: number }).size;
+    if (own && own.get && typeof size === "number") return size;
+    return n.data.length;
+}
+
 export class MemFs {
     /** The paths of the files written since this was set (`ServeSession`'s list of the files the macros wrote), when set. */
     written: Set<string> | null = null;
@@ -103,8 +112,10 @@ export class MemFs {
     }
 
     abs(p: unknown): string {
-        let s = String(p instanceof URL ? p.pathname : p).replace(/\\/g, "/");
+        let s = String(p instanceof URL ? p.pathname : p);
         if (s.startsWith("file://")) s = s.slice(7);
+        // A Windows path of the program (`C:\project\Book.xlsm`, winpath.ts).
+        s = toPosix(s);
         return path.resolve(this.cwd, s);
     }
 
@@ -123,6 +134,30 @@ export class MemFs {
             if (n.kind === "file" && p.startsWith(`${base}/`)) out.set(p.slice(base.length + 1), n.data);
         }
         return out;
+    }
+
+    /**
+     * Puts a file of `size` bytes whose bytes `load` gives when it is first read (a file of the
+     * user's that the page reads then: RAS on web), making its directories. Not one the program
+     * wrote (`written`).
+     */
+    putLazy(p: string, size: number, load: () => Uint8Array) {
+        const a = this.abs(p);
+        this.mkdirSync(path.dirname(a), { recursive: true });
+        const node = { kind: "file", mtime: new Date(), size } as Node & { size: number };
+        Object.defineProperty(node, "data", {
+            configurable: true,
+            enumerable: true,
+            get() {
+                const data = load();
+                Object.defineProperty(node, "data", { value: data, writable: true, enumerable: true });
+                return data;
+            },
+        });
+        const written = this.written;
+        this.written = null;
+        this.nodes.set(a, node);
+        this.written = written;
     }
 
     /** Writes a file, making its directories (for the playground). */
@@ -147,7 +182,7 @@ export class MemFs {
             if (opts && opts.throwIfNoEntry === false) return undefined;
             throw new FsError("ENOENT", "stat", a);
         }
-        return new Stats(n, n.kind === "file" ? n.data.length : 4096);
+        return new Stats(n, n.kind === "file" ? sizeOf(n) : 4096);
     };
     lstatSync = (p: unknown, opts?: { throwIfNoEntry?: boolean }) => this.statSync(p, opts);
 
