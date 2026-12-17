@@ -214,10 +214,10 @@
         if (cell.f) {
             // (Its references in colors, and boxed on the grid, only while it is edited, as
             // Excel shows them.)
-            fx.textContent = cell.f;
+            fx.textContent = fxShown(cell.f);
         } else if (anchor && anchor.f) {
             // A cell a formula spilled into: the formula, grayed, as Excel shows it.
-            fx.appendChild(el("span", "spilled", anchor.f));
+            fx.appendChild(el("span", "spilled", fxShown(anchor.f)));
         } else {
             fx.textContent = cell.v || cell.t || "";
         }

@@ -12,6 +12,256 @@
         t.setAttribute("autocomplete", "off");
     }
     ed.setAttribute("aria-label", T("セル", "Cell"));
+
+    // ---- the formula bar over several lines (its ▾, as Excel for the web's): a formula is laid
+    // out there, a call that holds others (or is held by one), of two arguments or more, and
+    // longer than the bar is wide, broken into an argument a line, indented. The layout is only
+    // shown: the whitespace it put in, and what is more than one space, goes when the formula is
+    // entered (`entry.laid`).
+
+    const FX_INDENT = "    ";
+    // A formula as tokens: { k: "atom" } (a string, a quoted name, [...] of a table, {...} of an
+    // array, kept as they are), { k: "ws" } (whitespace), { k: "ch" } (any other character).
+    function formulaTokens(text) {
+        const out = [];
+        let i = 0;
+        while (i < text.length) {
+            const ch = text[i];
+            let j = i + 1;
+            let k = "ch";
+            if (ch === '"' || ch === "'") {
+                k = "atom";
+                while (j < text.length) {
+                    if (text[j] !== ch) j++;
+                    else if (text[j + 1] === ch) j += 2;
+                    else {
+                        j++;
+                        break;
+                    }
+                }
+            } else if (ch === "[" || ch === "{") {
+                k = "atom";
+                const close = ch === "[" ? "]" : "}";
+                let depth = 1;
+                while (j < text.length && depth > 0) {
+                    const c = text[j];
+                    if (ch === "[" && c === "'") j += 2;
+                    else if (ch === "{" && c === '"') {
+                        j++;
+                        while (j < text.length && !(text[j] === '"' && text[j + 1] !== '"')) j += text[j] === '"' ? 2 : 1;
+                        j++;
+                    } else {
+                        if (c === ch) depth++;
+                        else if (c === close) depth--;
+                        j++;
+                    }
+                }
+            } else if (/\s/.test(ch)) {
+                k = "ws";
+                while (j < text.length && /\s/.test(text[j])) j++;
+            }
+            j = Math.min(j, text.length);
+            out.push({ k, t: text.slice(i, j), at: i });
+            i = j;
+        }
+        return out;
+    }
+    const isCh = (tk, set) => !!tk && tk.k === "ch" && set.includes(tk.t);
+    // The formula as it is entered: the whitespace next to an operator, a parenthesis or a comma
+    // (and at its ends) out, the rest one space (an intersection's).
+    function compactFormula(text) {
+        if (!/^=/.test(text)) return text;
+        const toks = formulaTokens(text);
+        return toks
+            .map((tk, i) => {
+                if (tk.k !== "ws") return tk.t;
+                const [prev, next] = [toks[i - 1], toks[i + 1]];
+                return !prev || !next || isCh(prev, "(,;+-*/^&=<>:") || isCh(next, "),;+-*/^&=<>:%") ? "" : " ";
+            })
+            .join("");
+    }
+    // The formula laid out for a bar of `width` characters.
+    function fxLayout(text, width) {
+        if (!/^=/.test(text)) return text;
+        // (What is typed keeps its spaces; only those at the places of the layout go.)
+        const toks = formulaTokens(text).filter((tk, i, all) => {
+            if (tk.k !== "ws") return true;
+            const [prev, next] = [all[i - 1], all[i + 1]];
+            return !(isCh(prev, "(,") || isCh(next, "),") || !next);
+        });
+        // The calls: { parts: [text | group] }, a group { args: [seq], closed }.
+        const root = { parts: [] };
+        const stack = [];
+        let seq = root;
+        let group = null;
+        const put = (t) => {
+            const last = seq.parts.length - 1;
+            if (typeof seq.parts[last] === "string") seq.parts[last] += t;
+            else seq.parts.push(t);
+        };
+        for (const tk of toks) {
+            if (isCh(tk, "(")) {
+                const g = { args: [{ parts: [] }], closed: false };
+                seq.parts.push(g);
+                stack.push([seq, group]);
+                group = g;
+                seq = g.args[0];
+            } else if (group && isCh(tk, ",")) {
+                seq = { parts: [] };
+                group.args.push(seq);
+            } else if (group && isCh(tk, ")")) {
+                group.closed = true;
+                [seq, group] = stack.pop();
+            } else put(tk.k === "ws" && /\n/.test(tk.t) ? " " : tk.t);
+        }
+        const flatSeq = (s) => s.parts.map((p) => (typeof p === "string" ? p : flatGroup(p))).join("");
+        const flatGroup = (g) => `(${g.args.map(flatSeq).join(",")}${g.closed ? ")" : ""}`;
+        const nests = (s) => s.parts.some((p) => typeof p !== "string");
+        function lay(s, depth, col, inside) {
+            let out = "";
+            for (const p of s.parts) {
+                if (typeof p === "string") {
+                    out += p;
+                    col += p.length;
+                    continue;
+                }
+                const breaks = p.args.length >= 2 && (inside || p.args.some(nests)) && col + flatGroup(p).length > width;
+                out += "(";
+                col++;
+                if (!breaks) {
+                    p.args.forEach((a, i) => {
+                        if (i) {
+                            out += ",";
+                            col++;
+                        }
+                        const r = lay(a, depth, col, true);
+                        out += r.out;
+                        col = r.col;
+                    });
+                    if (p.closed) {
+                        out += ")";
+                        col++;
+                    }
+                    continue;
+                }
+                const pad = FX_INDENT.repeat(depth + 1);
+                p.args.forEach((a, i) => {
+                    const r = lay(a, depth + 1, pad.length, true);
+                    out += `\n${pad}${r.out}${i < p.args.length - 1 ? "," : ""}`;
+                    col = r.col + 1;
+                });
+                if (p.closed) {
+                    out += `\n${FX_INDENT.repeat(depth)})`;
+                    col = depth * FX_INDENT.length + 1;
+                }
+            }
+            return { out, col };
+        }
+        return lay(root, 0, 0, false).out;
+    }
+    // How many characters a line of the bar holds.
+    let fxCharW = 0;
+    function fxWidth() {
+        const fx = $("fx");
+        if (!fxCharW) {
+            const probe = fx.appendChild(el("span", null, "0".repeat(20)));
+            fxCharW = probe.getBoundingClientRect().width / 20 || 7;
+            probe.remove();
+        }
+        return Math.max(20, Math.floor((fx.clientWidth - 16) / fxCharW) - 1);
+    }
+    const fxOpen = () => $("bar").classList.contains("open");
+    // The formula shown in the bar: laid out while it is open.
+    const fxShown = (text) => (fxOpen() && /^=/.test(text) ? fxLayout(text, fxWidth()) : text);
+    // Where the caret goes in a text laid out again: after as many characters of it that are not
+    // the layout's whitespace (and past the indent of the line it then begins).
+    function fxCount(text, pos) {
+        let n = 0;
+        for (const tk of formulaTokens(text)) {
+            if (tk.at >= pos) break;
+            if (tk.k !== "ws") n += Math.min(tk.t.length, pos - tk.at);
+        }
+        return n;
+    }
+    function fxPos(text, n) {
+        const toks = formulaTokens(text);
+        for (let i = 0; i < toks.length; i++) {
+            const tk = toks[i];
+            if (tk.k === "ws") continue;
+            if (n < tk.t.length) return tk.at + n;
+            if (n === tk.t.length) {
+                const next = toks[i + 1];
+                return next && next.k === "ws" && /\n/.test(next.t) ? next.at + next.t.length : tk.at + n;
+            }
+            n -= tk.t.length;
+        }
+        return text.length;
+    }
+    // The bar as tall as what is typed into it (while it is open).
+    function fitBar() {
+        if (!fxOpen()) {
+            bar.style.height = "";
+            return;
+        }
+        bar.style.height = "auto";
+        bar.style.height = `${bar.scrollHeight}px`;
+    }
+    // The formula typed in the bar laid out again (the caret kept where it was in it).
+    function relayBar() {
+        if (!entry || entry.where !== "bar" || !fxOpen() || !/^=/.test(bar.value)) return;
+        const n = fxCount(bar.value, bar.selectionStart);
+        const laid = fxLayout(bar.value, fxWidth());
+        entry.laid = true;
+        if (laid !== bar.value) {
+            bar.value = laid;
+            const at = fxPos(laid, n);
+            bar.setSelectionRange(at, at);
+        }
+        fitBar();
+    }
+    // The ▾ (▴): the bar spread over several lines, or one again. (Kept, and its height.)
+    const fxMore = $("fxmore");
+    function setFxOpen(open) {
+        $("bar").classList.toggle("open", open);
+        fxMore.title = open ? T("数式バーを折りたたむ", "Collapse the formula bar") : T("数式バーを展開する", "Expand the formula bar");
+        fxMore.setAttribute("aria-label", fxMore.title);
+        fxMore.setAttribute("aria-expanded", open ? "true" : "false");
+        if (saved.fxh) $("fxbox").style.setProperty("--fxh", `${saved.fxh}px`);
+    }
+    setFxOpen(!!saved.fxOpen);
+    fxMore.addEventListener("mousedown", (e) => e.preventDefault());
+    fxMore.addEventListener("click", () => {
+        const open = !fxOpen();
+        setFxOpen(open);
+        remember({ fxOpen: open });
+        if (entry && entry.where === "bar") {
+            if (open) relayBar();
+            else if (entry.laid) {
+                const n = fxCount(bar.value, bar.selectionStart);
+                bar.value = compactFormula(bar.value);
+                const at = fxPos(bar.value, n);
+                bar.setSelectionRange(at, at);
+                fitBar();
+            }
+            entryRefs();
+            bar.focus();
+        } else if (!entry && view && sel) showCell(view.sheet, activeTd && activeTd.cell, sel.ar, sel.ac);
+        else if (entry) {
+            fitBar();
+            entryInput().focus();
+        }
+    });
+    // (The height dragged to is kept.)
+    if (typeof ResizeObserver === "function") {
+        new ResizeObserver(() => {
+            if (!fxOpen()) return;
+            const h = Math.round($("fxbox").getBoundingClientRect().height);
+            if (h && h !== saved.fxh) {
+                $("fxbox").style.setProperty("--fxh", `${h}px`);
+                remember({ fxh: h });
+            }
+        }).observe($("fxbox"));
+    }
     // Text whose characters are formatted (some of them red, bigger, struck through, as Excel
     // formats the characters of a cell typed into): typed into a box that shows them, `red`, in
     // place of `ed`. What it holds is `entry.runs` ([{ t, f }]); the box is drawn from them, and
@@ -636,6 +886,8 @@
             lineHeight: s.lineHeight,
             letterSpacing: s.letterSpacing,
             textAlign: s.textAlign,
+            whiteSpace: s.whiteSpace,
+            overflowWrap: s.overflowWrap,
         });
         // (On the panes frozen, as the box.)
         if (input.dataset.pin) pinTo(paint, input.dataset.pin);
@@ -682,7 +934,13 @@
         fx.textContent = "";
         if (where === "bar") {
             fx.appendChild(bar);
+            // (Open, a formula laid out.)
+            if (fxOpen() && /^=/.test(text)) {
+                text = fxLayout(text, fxWidth());
+                entry.laid = true;
+            }
             bar.value = text;
+            fitBar();
             bar.focus();
             bar.setSelectionRange(text.length, text.length);
         } else {
@@ -729,6 +987,7 @@
         showMode();
         ed.value = "";
         bar.remove();
+        bar.style.height = "";
         paintEntry([]);
         document.body.classList.remove("typing");
         if (view && sel) paint(false);
@@ -748,7 +1007,12 @@
             e = entry;
         }
         const box = entryInput();
-        const text = box.value;
+        let text = box.value;
+        // (Laid out in the bar: as it is without the layout; as it was when only that changed.)
+        if (e.laid && box === bar) {
+            text = compactFormula(text);
+            if (text === compactFormula(e.original)) text = e.original;
+        }
         // What the rule of the cell (データの入力規則) says of it, as Excel checks it: a value it
         // does not allow is asked about (再試行: typed on; キャンセル: undone); one worked out by
         // the editor (a formula, a rule of a formula) is checked there, after it is entered.
@@ -895,9 +1159,12 @@
         showMode();
         updateAssist();
     });
-    bar.addEventListener("input", () => {
+    bar.addEventListener("input", (e) => {
         if (!entry) return;
         entry.point = null;
+        // (A call opened or closed, an argument begun, something pasted: laid out again.)
+        if ((e.inputType === "insertText" && /[(),]/.test(e.data || "")) || e.inputType === "insertFromPaste") relayBar();
+        fitBar();
         entryRefs();
         showMode();
         updateAssist();
@@ -931,6 +1198,8 @@
             $("fx").textContent = "";
             $("fx").appendChild(bar);
             bar.value = text;
+            relayBar();
+            fitBar();
             bar.focus();
             entryRefs();
         } else if (!entry) {
@@ -1014,6 +1283,7 @@
         fx.textContent = "";
         fx.appendChild(bar);
         bar.value = value;
+        fitBar();
         bar.focus();
         bar.setSelectionRange(end, end);
         document.body.classList.add("typing");

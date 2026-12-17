@@ -74,14 +74,25 @@ body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) {
 /* The editor's panel pads the body (VS Code's default styles of webviews): the page fills it. */
 html, body { height: 100%; margin: 0; padding: 0; }
 body { display: flex; flex-direction: column; background: var(--surface); color: var(--fg); font: 13px/1.3 var(--ui-font); }
-#bar { display: flex; min-height: 25px; border-bottom: 1px solid var(--line); }
-#name { flex: none; width: 110px; margin: 0; padding: 3px 6px; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--surface); color: var(--fg); font: inherit; text-align: left; outline: 0; }
-#name:focus { box-shadow: inset 0 0 0 1px var(--accent); }
-#fx { position: relative; flex: 1; padding: 3px 8px; white-space: pre; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, "MS Gothic", monospace; }
+/* The name box and the formula bar, as Excel for the web's: boxes of rounded corners on the
+   headers' gray (no line between them and the column headers); fx parted from the formula by a
+   line, and its ▾ at the right spreading it over several lines (#bar.open: as tall as it was
+   dragged to, a formula laid out on them, fxLayout in 03-entry.js). */
+#bar { display: flex; align-items: flex-start; gap: 8px; padding: 4px 8px 4px 4px; background: var(--head); }
+#name { flex: none; width: 110px; height: 28px; margin: 0; padding: 0 8px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; text-align: left; outline: 0; }
+#name:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+#fxbox { flex: 1; min-width: 0; display: flex; align-items: flex-start; min-height: 28px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+#fxbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+#fx { position: relative; flex: 1; align-self: stretch; min-width: 0; padding: 5px 8px; line-height: 16px; white-space: pre; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, "MS Gothic", monospace; }
 #fx .was { color: var(--note-fg); margin-left: 16px; }
 #fx .ref { font-weight: bold; }
 #fx .spilled { color: var(--disabled-fg); }
-#fxlabel { flex: none; align-self: center; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/1 Georgia, "Times New Roman", serif; }
+#fxlabel { flex: none; height: 16px; margin: 5px 0; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/16px Georgia, "Times New Roman", serif; }
+#fxmore { flex: none; width: 24px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 0 var(--r-md) 0 0; background: var(--chev) center / 14px no-repeat; cursor: pointer; }
+#fxmore:hover { background-color: var(--hover); }
+#bar.open #fxmore { background-image: var(--chev-up); }
+#bar.open #fxbox { height: var(--fxh, 106px); min-height: 48px; max-height: 70vh; resize: vertical; }
+#bar.open #fx { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; }
 #main { flex: 1; display: flex; min-height: 0; }
 /* (The grid's area is the sheet's: white where it has no cells.) */
 #grid { grid-area: 2 / 2; min-width: 0; min-height: 0; overflow: auto; background: #fff; }
@@ -234,7 +245,7 @@ table { border-collapse: collapse; table-layout: fixed; font: 11pt "Yu Gothic", 
    where the cell would be without scrolling, and the cells scrolled under the headers would show
    through them (as for the cells of the panes frozen). */
 th { position: sticky; background: var(--head); color: var(--head-text); font: 11pt/1 "Yu Gothic", Meiryo, sans-serif; font-weight: normal; padding: 0; overflow: hidden; border: 0; box-shadow: inset calc(-1px * var(--pz, 1)) calc(-1px * var(--pz, 1)) 0 var(--line); z-index: 6; }
-thead th { top: 0; height: 24px; z-index: 8; box-shadow: inset calc(-1px * var(--pz, 1)) calc(-1px * var(--pz, 1)) 0 var(--line), inset 0 calc(1px * var(--pz, 1)) 0 var(--line); }
+thead th { top: 0; height: 24px; z-index: 8; }
 /* (Row numbers taller than their row do not make it grow: centered on a line of no height.) */
 tbody th { left: 0; line-height: 0; }
 /* A block of rows far from the window laid out as one row (v.flat in 01-grid.js): its number is not one row's. */
@@ -506,6 +517,7 @@ th { user-select: none; cursor: default; }
 .editor.painted, .barinput.painted { color: transparent; caret-color: #000; }
 .editor.painted::selection, .barinput.painted::selection { color: transparent; background: #b4d5fe; }
 .barinput { display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; white-space: pre; background: transparent; color: inherit; font: inherit; }
+#bar.open .barinput { height: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 body.busy, body.busy td, body.busy th { cursor: progress; }
 #error { display: flex; align-items: center; gap: 8px; padding: 3px 8px; color: var(--err-fg); background: var(--err-bg); border-top: 1px solid var(--err-line); }
 #error span { flex: 1; white-space: pre-wrap; }
