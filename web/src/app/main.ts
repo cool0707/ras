@@ -2308,7 +2308,7 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
     };
     const buttons: Parameters<typeof askWith<Picked | false>>[2] = [
         {
-            label: t("フォルダーを選ぶ…", "Choose a folder…"),
+            label: t("フォルダーを選択", "Choose a folder"),
             value: false,
             primary: true,
             // (The browser's folder chooser needs the click: it is opened from it.)
@@ -2336,16 +2336,16 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
     ];
     if (last)
         buttons.push({
-            label: t(`前回のフォルダー（${last.name}）`, `Last folder (${last.name})`),
+            label: t(`前回のフォルダー（${last.name}）を選択`, `Choose the last folder (${last.name})`),
             value: false,
             // (Asked again on the click when the permission was not kept.)
             act: (done) => {
                 mayEdit(last, true).then(
                     async (ok) => {
                         if (ok) done(await take(last));
-                        else toast(t(`「${last.name}」を使う許可がありません。［フォルダーを選ぶ…］で選んでください。`, `No permission to use “${last.name}”: choose it with Choose a folder.`));
+                        else toast(t(`「${last.name}」を使う許可がありません。［フォルダーを選択］で選んでください。`, `No permission to use “${last.name}”: choose it with Choose a folder.`));
                     },
-                    () => toast(t(`「${last.name}」が見つかりません。［フォルダーを選ぶ…］で選んでください。`, `“${last.name}” is not found: choose it with Choose a folder.`)),
+                    () => toast(t(`「${last.name}」が見つかりません。［フォルダーを選択］で選んでください。`, `“${last.name}” is not found: choose it with Choose a folder.`)),
                 );
                 return false;
             },
