@@ -340,6 +340,8 @@ pub(crate) fn new_images(parted: &Parted) -> (usize, Vec<String>) {
 
 /// [`data_cached`] of the sheet `first` only: the others as they are before they are read
 /// (`pending`, with no cells), to draw the workbook sooner. [`sheets_part`] gives them then.
+/// `rows`: of the sheet `first`, only the cells of these rows (first and last, in their
+/// order; [`Book::first_rows`]), the others to be given in part ([`patch`]).
 #[allow(clippy::too_many_arguments)]
 pub fn data_first(
     book: &mut Book,
@@ -349,6 +351,7 @@ pub fn data_first(
     cache: Option<&mut SheetCache>,
     first: &str,
     parted: &std::rc::Rc<Parted>,
+    rows: Option<&[(u32, u32)]>,
 ) -> Result<Json, String> {
     let mut data = data_parted(
         book,
@@ -357,7 +360,7 @@ pub fn data_first(
         None,
         controls,
         cache,
-        Some((first, parted)),
+        Some((first, parted, rows)),
     )?;
     data["images"] = json!(new_images(parted).1);
     Ok(data)
@@ -409,6 +412,7 @@ pub fn sheets_part(
         controls,
         ids: &parted.ids,
         images: &parted.images,
+        rows: None,
     };
     let mut sheets = Vec::new();
     let mut kept = Vec::new();
@@ -449,6 +453,10 @@ pub fn sheets_part(
     Ok(out)
 }
 
+/// The sheet [`data_first`] draws: its name, what the sheets drawn share, and the rows drawn of
+/// it (`None`: all).
+type First<'a> = (&'a str, &'a std::rc::Rc<Parted>, Option<&'a [(u32, u32)]>);
+
 #[allow(clippy::too_many_arguments)]
 fn data_parted(
     book: &mut Book,
@@ -457,14 +465,20 @@ fn data_parted(
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
     mut cache: Option<&mut SheetCache>,
-    first: Option<(&str, &std::rc::Rc<Parted>)>,
+    first: Option<First<'_>>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    let shared = first.map_or_else(|| std::rc::Rc::new(Parted::default()), |(_, p)| p.clone());
+    let shared = first.map_or_else(
+        || std::rc::Rc::new(Parted::default()),
+        |(_, p, _)| p.clone(),
+    );
+    // (The sheet drawn first in part: `data_first`.)
+    let window = first.and_then(|(_, _, w)| w);
     let drawing = Drawing {
         controls,
         ids: &shared.ids,
         images: &shared.images,
+        rows: window,
     };
     let mut sheets = Vec::new();
     let mut kept = std::collections::HashMap::new();
@@ -473,7 +487,7 @@ fn data_parted(
     let mut metas: Vec<Option<again::Meta>> = Vec::new();
     for si in 0..book.sheet_count() {
         let name = book.sheet_name(si).unwrap_or_default().to_string();
-        if first.is_some_and(|(f, _)| f != name) {
+        if first.is_some_and(|(f, _, _)| f != name) {
             // (Not read yet: its tab only.)
             sheets.push((si, book.sheet_stub(si)));
             metas.push(None);
@@ -500,8 +514,10 @@ fn data_parted(
             }
         };
         // (A sheet with objects has numbers of the workbook's images and of the objects in it;
-        // one with conditional formats may show what other sheets hold.)
+        // one with conditional formats may show what other sheets hold. One drawn in part lacks
+        // cells.)
         if let Some(c) = cache.as_deref()
+            && window.is_none()
             && sheet["objects"].as_array().is_none_or(Vec::is_empty)
             && !book.has_conditional_formats(si)
         {

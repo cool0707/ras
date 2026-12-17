@@ -473,6 +473,7 @@ fn cells_patch(
             controls,
             ids: &parted.ids,
             images: &parted.images,
+            rows: None,
         });
         // (The cells written as text as they are drawn, as those of the sheet were: thousands
         // of cells when a formula many others read changes. Not when the sheet is kept as
