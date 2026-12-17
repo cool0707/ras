@@ -20,6 +20,7 @@ import { $, answer, download, el, pick, showDialog } from "../ui";
 import { versioned } from "../versioned";
 import type { FromWorker, ToWorker } from "../worker";
 import { otherExcels } from "../excels";
+import { lastFolder, mayEdit, mount, remember as rememberFolder, unmountAll, writeBack } from "./folders";
 
 /** What `readWeb` tells of a workbook. */
 interface WebInfo {
@@ -575,6 +576,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     clearHistory();
     macroFiles.clear();
     userFiles = [];
+    unmountAll();
     renderFiles();
     viewState = null;
     let web: WebInfo;
@@ -2136,13 +2138,27 @@ function baseName(p: string): string {
     return p.split("/").pop() || p;
 }
 
-/** A file the program wrote: listed; downloaded at once when it was saved under a name the user chose to save as. */
+/**
+ * A file the program wrote: listed; downloaded at once when it was saved under a name the user
+ * chose to save as; written into the folder of the user's it is in (one chosen in a folder
+ * dialog, `folders.ts`), in the order written.
+ */
 function wrote(f: WrittenFile) {
     const name = baseName(f.path);
     macroFiles.set(f.path, { name, bytes: f.bytes });
     if (f.chosen) download(name, f.bytes, "application/octet-stream");
     renderFiles();
+    writing = writing.then(async () => {
+        const r = await writeBack(f.path, f.bytes);
+        if (r.result === "written") toast(t(`${toWin(f.path)} を書きました`, `Wrote ${toWin(f.path)}`));
+        else if (r.result === "denied")
+            toast(t(`「${r.folder}」に書く許可がありません。${name} は［ファイル］の［マクロが作ったファイル］からダウンロードしてください。`, `No permission to write into “${r.folder}”: download ${name} from Files, Files the macros made.`));
+        else if (r.result === "failed") toast(t(`「${r.folder}」に ${name} を書けませんでした: ${r.error}`, `Could not write ${name} into “${r.folder}”: ${r.error}`));
+    });
 }
+
+/** The files being written into the folders of the user's, one after another. */
+let writing: Promise<void> = Promise.resolve();
 
 /** (The ファイル menu lists them when it is opened.) */
 function renderFiles() {}
@@ -2282,49 +2298,79 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
     const input = el("input") as HTMLInputElement;
     input.type = "file";
     (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
-    type Picked = { folder: string; files: { path: string; file: File | FileSystemFileHandle; size: number }[] };
+    type Picked = { folder: string; files: { path: string; file: File | FileSystemFileHandle; size: number }[]; handle?: FileSystemDirectoryHandle };
+    // The folder chosen last (Chrome, Edge): chosen again without the picker.
+    const last = directoryPicker ? await lastFolder() : null;
+    const take = async (dir: FileSystemDirectoryHandle): Promise<Picked> => {
+        const files: Picked["files"] = [];
+        await walkFolder(dir, dir.name, files);
+        return { folder: dir.name, files, handle: dir };
+    };
+    const buttons: Parameters<typeof askWith<Picked | true | false>>[2] = [
+        {
+            label: t("フォルダーを選ぶ…", "Choose a folder…"),
+            value: false,
+            primary: true,
+            // (The browser's folder chooser needs the click: it is opened from it.)
+            act: (done) => {
+                if (directoryPicker) {
+                    // (Read and written: the files the macros write there are written into it.)
+                    directoryPicker({ id: "ras-macro-folder", mode: "readwrite", ...(last ? { startIn: last } : {}) }).then(
+                        async (dir) => done(await take(dir)),
+                        () => {
+                            // cancelled: the dialog stays
+                        },
+                    );
+                    return false;
+                }
+                input.onchange = () => {
+                    const list = [...(input.files || [])];
+                    if (!list.length) return;
+                    const rel = (f: File) => (f as File & { webkitRelativePath: string }).webkitRelativePath || f.name;
+                    done({ folder: rel(list[0]).split("/")[0], files: list.map((f) => ({ path: rel(f), file: f, size: f.size })) });
+                };
+                input.click();
+                return false;
+            },
+        },
+    ];
+    if (last)
+        buttons.push({
+            label: t(`前回のフォルダー（${last.name}）`, `Last folder (${last.name})`),
+            value: false,
+            // (Asked again on the click when the permission was not kept.)
+            act: (done) => {
+                mayEdit(last, true).then(
+                    async (ok) => {
+                        if (ok) done(await take(last));
+                        else toast(t(`「${last.name}」を使う許可がありません。［フォルダーを選ぶ…］で選んでください。`, `No permission to use “${last.name}”: choose it with Choose a folder.`));
+                    },
+                    () => toast(t(`「${last.name}」が見つかりません。［フォルダーを選ぶ…］で選んでください。`, `“${last.name}” is not found: choose it with Choose a folder.`)),
+                );
+                return false;
+            },
+        });
+    buttons.push({ label: t("ページの中のフォルダー", "The page's folder"), value: true }, { label: t("キャンセル", "Cancel"), value: false });
     const picked = await askWith<Picked | true | false>(
         title || t("フォルダーの選択", "Choose a folder"),
-        t(
-            "マクロがフォルダーを選ぼうとしています。［フォルダーを選ぶ…］でこのコンピューターのフォルダーを選ぶと、マクロはその中のファイル（サブフォルダーも）を読めます。ファイルはこのページの中でだけ使われ、マクロが読んだときに読み込みます。マクロがそのフォルダーに書いたファイルは、［ファイル］の［マクロが作ったファイル］からダウンロードできます。",
-            "The macro asks for a folder. Choose one of this computer's with Choose a folder: the macro can read the files in it (and in its subfolders). They are only used in this page, read when the macro reads them. The files the macro writes there can be downloaded from Files, Files the macros made.",
-        ),
-        [
-            {
-                label: t("フォルダーを選ぶ…", "Choose a folder…"),
-                value: false,
-                primary: true,
-                // (The browser's folder chooser needs the click: it is opened from it.)
-                act: (done) => {
-                    if (directoryPicker) {
-                        directoryPicker({ mode: "read" }).then(
-                            async (dir) => {
-                                const files: Picked["files"] = [];
-                                await walkFolder(dir, dir.name, files);
-                                done({ folder: dir.name, files });
-                            },
-                            () => {
-                                // cancelled: the dialog stays
-                            },
-                        );
-                        return false;
-                    }
-                    input.onchange = () => {
-                        const list = [...(input.files || [])];
-                        if (!list.length) return;
-                        const rel = (f: File) => (f as File & { webkitRelativePath: string }).webkitRelativePath || f.name;
-                        done({ folder: rel(list[0]).split("/")[0], files: list.map((f) => ({ path: rel(f), file: f, size: f.size })) });
-                    };
-                    input.click();
-                    return false;
-                },
-            },
-            { label: t("ページの中のフォルダー", "The page's folder"), value: true },
-            { label: t("キャンセル", "Cancel"), value: false },
-        ],
+        directoryPicker
+            ? t(
+                  "マクロがフォルダーを選ぼうとしています。［フォルダーを選ぶ…］でこのコンピューターのフォルダーを選ぶと、マクロはその中のファイル（サブフォルダーも）を読み、そこにファイルを書けます（ブラウザーが編集の許可を確かめます）。ファイルはマクロが読んだときに読み込みます。",
+                  "The macro asks for a folder. Choose one of this computer's with Choose a folder: the macro can read the files in it (and in its subfolders) and write files there (the browser asks for the permission to edit it). The files are read when the macro reads them.",
+              )
+            : t(
+                  "マクロがフォルダーを選ぼうとしています。［フォルダーを選ぶ…］でこのコンピューターのフォルダーを選ぶと、マクロはその中のファイル（サブフォルダーも）を読めます。ファイルはマクロが読んだときに読み込みます。このブラウザーではフォルダーに書けないため、マクロがそこに書いたファイルは［ファイル］の［マクロが作ったファイル］からダウンロードしてください（Chrome・Edge では、そのフォルダーに書きます）。",
+                  "The macro asks for a folder. Choose one of this computer's with Choose a folder: the macro can read the files in it (and in its subfolders). They are read when the macro reads them. This browser cannot write into the folder: download the files the macro writes there from Files, Files the macros made (Chrome and Edge write them into the folder).",
+              ),
+        buttons,
         false,
     );
     if (picked === false || picked === true) return picked;
+    if (picked.handle) {
+        // Where the program sees it (as runtime/run.ts puts it): what it writes there is written into it.
+        mount(`/files/${picked.folder}`, picked.handle);
+        void rememberFolder(picked.handle);
+    }
     return { folder: picked.folder, files: picked.files.map((f) => ({ name: f.path, size: f.size, id: userFiles.push(f.file) - 1 })) };
 }
 
