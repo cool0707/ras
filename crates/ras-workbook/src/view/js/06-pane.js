@@ -21,8 +21,15 @@
         // (A form control may have no name: its text, as it shows.)
         return obj.name || (isControl(obj) && obj.text ? obj.text : obj.shapeId !== undefined ? `_x0000_s${obj.shapeId}` : T("（名前なし）", "(no name)"));
     }
+    // The last press on a stop of a gradient's bar (`{ i, at }`), for its double click.
+    let gradientPress = null;
     function renderPane(focus) {
         let pane = $("pane");
+        // The field to focus when the pane is drawn again after an edit (`saved.paneFocus`).
+        if (!focus && saved.paneFocus) {
+            focus = saved.paneFocus;
+            remember({ paneFocus: null });
+        }
         const mode = paneMode();
         const obj = selected && movable(selectedObj) ? selectedObj : null;
         // "cells": セルの書式設定, which gives way to the format of an object selected.
@@ -514,22 +521,117 @@
                 a.setCm(Math.round(g.angle || 0));
             }
             // The bar of the stops, as Excel's: the gradient left to right, a tab under each stop
-            // to pick it.
+            // to pick it (dragged: its position; a double click: its color; Delete: removed), a
+            // click on the bar between them a stop added there.
             let chosen = Math.min(saved.gradientStop || 0, stops.length - 1);
             const bar = sec.appendChild(el("div", "pgradbar"));
             bar.title = T("グラデーションの分岐点", "Gradient stops");
-            bar.style.background = `linear-gradient(to right,${stops.map(([p, c]) => `${c} ${p}%`).join(",")})`;
+            const paint = () => (bar.style.background = `linear-gradient(to right,${stops.map(([p, c]) => `${c} ${p}%`).join(",")})`);
+            paint();
+            // The stop `i` chosen again, focused when the pane is drawn again after the edit.
+            const putChosen = (i) => {
+                remember({ gradientStop: i, paneFocus: `gradientStop-${i}` });
+                put({});
+            };
+            const remove = (i) => {
+                if (stops.length <= 2) return;
+                stops.splice(i, 1);
+                putChosen(Math.max(0, i - 1));
+            };
+            const percentAt = (x) => {
+                const r = bar.getBoundingClientRect();
+                return Math.round(Math.min(1, Math.max(0, (x - r.left) / (r.width || 1))) * 100);
+            };
             stops.forEach(([p], i) => {
                 const tab = bar.appendChild(el("button", "pgradstop" + (i === chosen ? " on" : "")));
                 tab.type = "button";
                 tab.style.left = `${p}%`;
                 tab.style.background = stops[i][1];
-                tab.title = T(`分岐点 ${i + 1} / ${stops.length}`, `Stop ${i + 1} of ${stops.length}`);
+                tab.title = T(`分岐点 ${i + 1} / ${stops.length}（ドラッグで位置、ダブルクリックで色、Delete で削除）`, `Stop ${i + 1} of ${stops.length} (drag: position, double-click: color, Delete: remove)`);
                 tab.dataset.field = `gradientStop-${i}`;
-                tab.addEventListener("click", () => {
+                tab.addEventListener("pointerdown", (e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    // A second press on the same stop soon after: its color (the pane is drawn
+                    // again at the first, so the browser's dblclick does not come).
+                    const now = Date.now();
+                    const last = gradientPress;
+                    gradientPress = { i, at: now };
+                    if (last && last.i === i && now - last.at < 500) {
+                        gradientPress = null;
+                        const cb = sec.querySelector('[data-field="gradientColor"]');
+                        if (cb) cb.click();
+                        return;
+                    }
+                    tab.setPointerCapture(e.pointerId);
+                    const x0 = e.clientX;
+                    let moved = false;
+                    const move = (ev) => {
+                        if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+                        moved = true;
+                        gradientPress = null;
+                        stops[i][0] = percentAt(ev.clientX);
+                        tab.style.left = `${stops[i][0]}%`;
+                        const order = stops.map((s, k) => [s, k]).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]);
+                        bar.style.background = `linear-gradient(to right,${order.map(([[p, c]]) => `${c} ${p}%`).join(",")})`;
+                        const pos = sec.querySelector('[data-field="gradientPosition"]');
+                        if (pos && i === chosen) pos.value = `${stops[i][0]}%`;
+                    };
+                    const up = () => {
+                        tab.removeEventListener("pointermove", move);
+                        tab.removeEventListener("pointerup", up);
+                        tab.removeEventListener("pointercancel", up);
+                        if (moved) {
+                            const it = stops[i];
+                            stops.sort((a, b) => a[0] - b[0]);
+                            putChosen(stops.indexOf(it));
+                        } else {
+                            remember({ gradientStop: i });
+                            renderPane(`gradientStop-${i}`);
+                        }
+                    };
+                    tab.addEventListener("pointermove", move);
+                    tab.addEventListener("pointerup", up);
+                    tab.addEventListener("pointercancel", up);
+                });
+                tab.addEventListener("click", (e) => {
+                    // (Enter or Space: picked; a click of the mouse is taken on the press.)
+                    if (e.detail) return;
                     remember({ gradientStop: i });
                     renderPane(`gradientStop-${i}`);
                 });
+                tab.addEventListener("keydown", (e) => {
+                    if (e.key === "Delete" || e.key === "Backspace") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        remove(i);
+                    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const it = stops[i];
+                        it[0] = Math.min(100, Math.max(0, it[0] + (e.key === "ArrowLeft" ? -1 : 1)));
+                        stops.sort((a, b) => a[0] - b[0]);
+                        putChosen(stops.indexOf(it));
+                    }
+                });
+            });
+            // A click on the bar: a stop there, in the color the gradient has there.
+            bar.addEventListener("pointerdown", (e) => {
+                if (e.button !== 0 || e.target !== bar) return;
+                e.preventDefault();
+                if (stops.length >= 10) return;
+                const p = percentAt(e.clientX);
+                const after = stops.findIndex((s) => s[0] > p);
+                const a = stops[after < 0 ? stops.length - 1 : Math.max(0, after - 1)];
+                const b = stops[after < 0 ? stops.length - 1 : after];
+                const t = b[0] === a[0] ? 0 : (p - a[0]) / (b[0] - a[0]);
+                const mix = (k) => Math.round(parseInt(a[1].slice(k, k + 2), 16) * (1 - t) + parseInt(b[1].slice(k, k + 2), 16) * t);
+                const color = `#${[1, 3, 5].map((k) => mix(k).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+                const it = [p, color];
+                stops.push(it);
+                stops.sort((x, y) => x[0] - y[0]);
+                putChosen(stops.indexOf(it));
             });
             const btns = sec.appendChild(el("div", "pbtns"));
             const add = btns.appendChild(el("button", null, T("分岐点を追加", "Add gradient stop")));
@@ -549,11 +651,7 @@
             del.type = "button";
             del.dataset.field = "gradientRemove";
             del.disabled = stops.length <= 2;
-            del.addEventListener("click", () => {
-                stops.splice(chosen, 1);
-                remember({ gradientStop: Math.max(0, chosen - 1) });
-                put({});
-            });
+            del.addEventListener("click", () => remove(chosen));
             kit.colorRow(sec, T("色", "Color"), stops[chosen][1], null, (c) => {
                 if (!c) return;
                 stops[chosen][1] = c;
