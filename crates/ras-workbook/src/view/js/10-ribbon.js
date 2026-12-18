@@ -1723,7 +1723,7 @@
         };
         orderButton("forward", "forward", T("前面へ移動", "Bring Forward"), "forward", "front");
         orderButton("backward", "backward", T("背面へ移動", "Send Backward"), "backward", "back");
-        button("selectionPane", { icon: "selectionPane", label: T("オブジェクトの選択と表示", "Selection Pane"), showLabel: true, title: T("オブジェクトの選択と表示: シートの図形・コントロールの一覧を右に表示します", "Selection Pane: lists the shapes and controls of the sheet at the right"), act: () => openPane("list") });
+        button("selectionPane", { icon: "selectionPane", label: T("オブジェクトの選択と表示", "Selection Pane"), showLabel: true, title: T("オブジェクトの選択と表示 (Alt+F10): シートの図形・コントロールの一覧を右に表示し、選択・表示と非表示・順序の変更・名前の変更をします", "Selection Pane (Alt+F10): lists the shapes and controls of the sheet at the right, to select them, show or hide them, change their order and rename them"), act: () => openPane("list") });
         stack();
         button("align", {
             icon: "align",

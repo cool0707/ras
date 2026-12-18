@@ -112,10 +112,16 @@
         const keys = p.keys || (p.key ? [p.key] : null);
         const found = keys ? keys.map((k) => objects.find((o) => keyOf(o) === k)).filter((o) => o && o.box) : [objects.find((o) => keyOf(o) && !(p.before || []).includes(keyOf(o)))].filter((o) => o && o.box);
         if (!found.length) return;
-        // (The one selected last is selected again last.)
+        // (The one selected last is selected again last; the selection pane's current row
+        // stays.)
         const rest = found.slice(1);
-        rest.forEach((obj, i) => selectObject(obj.box, obj, i > 0));
-        selectObject(found[0].box, found[0], rest.length > 0);
+        listPicking = true;
+        try {
+            rest.forEach((obj, i) => selectObject(obj.box, obj, i > 0));
+            selectObject(found[0].box, found[0], rest.length > 0);
+        } finally {
+            listPicking = false;
+        }
         // (Its points being edited: the edit goes on, the point selected still so.)
         if (p.points !== undefined && !rest.length) {
             editPoints(found[0]);

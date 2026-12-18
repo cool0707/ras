@@ -195,6 +195,8 @@
         others = others.map(now);
         const at = (m) => [columnLeft(v, m[0]) + m[1], rowTop(v, m[2]) + m[3]];
         for (const obj of objects) {
+            // (Hidden: listed by オブジェクトの選択と表示 alone.)
+            if (obj.hidden) continue;
             let x, y;
             if (obj.from) [x, y] = at(obj.from);
             else if (obj.pos) [x, y] = [v.head + obj.pos[0], v.table.tHead.offsetHeight + obj.pos[1]];

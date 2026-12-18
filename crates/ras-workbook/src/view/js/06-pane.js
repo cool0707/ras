@@ -58,7 +58,7 @@
         }
         // (A field being typed into keeps what is typed until the object changes; the cells'
         // formats change only as the page is drawn again.)
-        const key = pivot ? `pivot:${view.sheet.name}:${JSON.stringify(pivot)}` : page ? pageSetupKey(view.sheet) : sheetSet ? sheetSettingsKey(view.sheet) : comments ? `comments:${view.sheet.name}:${newComment}:${JSON.stringify(view.sheet.threads || [])}` : mode === "list" ? "list" : shape ? `format:${view.sheet.name}:${keyOf(obj)}` : `cells:${view.sheet.name}:${[sel.r1, sel.c1, sel.r2, sel.c2, sel.ar, sel.ac, areas.length].join(",")}`;
+        const key = pivot ? `pivot:${view.sheet.name}:${JSON.stringify(pivot)}` : page ? pageSetupKey(view.sheet) : sheetSet ? sheetSettingsKey(view.sheet) : comments ? `comments:${view.sheet.name}:${newComment}:${JSON.stringify(view.sheet.threads || [])}` : mode === "list" ? listKey() : shape ? `format:${view.sheet.name}:${keyOf(obj)}` : `cells:${view.sheet.name}:${[sel.r1, sel.c1, sel.r2, sel.c2, sel.ar, sel.ac, areas.length].join(",")}`;
         if (!pane.hidden && pane.dataset.key === key && (cells || comments || page || sheetSet || pivot || pane.contains(document.activeElement)) && !focus) {
             if (mode === "list") markListed(pane);
             if (comments) markThreads();
@@ -129,31 +129,419 @@
             remember({ paneWidth: PANE_WIDTH });
         });
     }
-    // The objects of the sheet, the front one first (as Excel lists them); a click selects one.
-    function listPane(body) {
+    // ---- オブジェクトの選択と表示 (the selection pane): the objects of the sheet, the front one
+    // first (as Excel lists them), the objects of a group under it (folded by its triangle).
+    // A click selects one (Ctrl or Shift: added to those selected); the eye hides it or shows
+    // it again; a double click (or F2) renames it; ▲▼ (or a row dragged) put it in front of
+    // or behind the others of its level; すべて表示 / すべて非表示 show or hide them all.
+    // An object of a group selects its group on the sheet, the pane acting on it.
+
+    // The groups folded (by their row's key), kept with the page's state.
+    const listFolded = new Set(saved.listFolded || []);
+    // The row the pane acts on (its key) in place of the objects selected: one of a group
+    // (its group selected on the sheet), or a hidden one (none selected). Kept with the page's
+    // state (an edit draws the page again); dropped when the objects selected are others.
+    let listCurrent = saved.listCurrent || null;
+    const setCurrent = (key) => {
+        listCurrent = key;
+        remember({ listCurrent: key });
+    };
+    // While the pane (or an edit's object picked again) selects an object.
+    let listPicking = false;
+    // The row being renamed (its key), and the row focused, kept as the pane is drawn again.
+    let listRenaming = null;
+    let listFocus = null;
+    const EYE_OPEN = '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>';
+    const EYE_SHUT = '<path d="M2 6.5c1.3 1.6 3.4 3 6 3s4.7-1.4 6-3"/><path d="m4 8.6-1.2 1.6M8 9.6v2M12 8.6l1.2 1.6"/>';
+    const listIcon = (path) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+    // The rows of the pane: `{ key, obj (the sheet's object, or the group a member is of),
+    // member (one of a group: { id, name, el, hidden, items }), name, hidden, shut (hidden by a
+    // group it is in), depth, parent (the key of its group's row), items (the rows of a group),
+    // siblings (the rows of its level, front first) }`.
+    function listRows() {
         const objects = (view.sheet.objects || []).filter((o) => o.name || o.shapeId !== undefined);
-        if (!objects.length) {
+        const members = (list, obj, depth, parent, shut) => {
+            const rows = list
+                .slice()
+                .reverse()
+                .map((m) => {
+                    const key = `m${m.id}`;
+                    const row = { key, obj, member: m, name: m.name || T("（名前なし）", "(no name)"), hidden: !!m.hidden, shut, depth, parent };
+                    if (m.el === "grpSp") row.items = members(m.items || [], obj, depth + 1, key, shut || !!m.hidden);
+                    return row;
+                });
+            for (const r of rows) r.siblings = rows;
+            return rows;
+        };
+        const top = objects
+            .slice()
+            .reverse()
+            .map((obj) => {
+                const key = `o${keyOf(obj)}#${obj.id || ""}`;
+                const row = { key, obj, member: null, name: objectLabel(obj), hidden: !!obj.hidden, shut: false, depth: 0, parent: null };
+                if (obj.members) row.items = members(obj.members, obj, 1, key, !!obj.hidden);
+                return row;
+            });
+        for (const r of top) r.siblings = top;
+        return top;
+    }
+    // The rows as they are shown (those of a folded group not).
+    function shownRows(rows, out = []) {
+        for (const r of rows) {
+            out.push(r);
+            if (r.items && !listFolded.has(r.key)) shownRows(r.items, out);
+        }
+        return out;
+    }
+    function allRows(rows, out = []) {
+        for (const r of rows) {
+            out.push(r);
+            if (r.items) allRows(r.items, out);
+        }
+        return out;
+    }
+    // What the pane draws, as text: drawn again when it changes.
+    function listKey() {
+        const of = (rows) => rows.map((r) => [r.key, r.name, r.hidden, r.items ? of(r.items) : 0]);
+        return `list:${view.sheet.name}:${JSON.stringify(of(listRows()))}`;
+    }
+    // An edit of the object of a row (the `object` edit of its name and id: that of a group's
+    // object finds it in its group).
+    function rowOp(row, change) {
+        const sheet = view.sheet.name;
+        if (row.member) return { op: "object", sheet, name: row.member.name, id: row.member.id, ...change };
+        const t = target(row.obj);
+        if (!isControl(row.obj) && row.obj.id) t.id = row.obj.id;
+        return { op: "object", sheet, ...t, ...change };
+    }
+    // The rows the buttons act on: the current one, else those of the objects selected.
+    function actedRows(rows) {
+        const all = allRows(rows);
+        const current = listCurrent && all.find((r) => r.key === listCurrent);
+        if (current) return [current];
+        return all.filter((r) => !r.member && isSelected(r.obj));
+    }
+    // A row may be put elsewhere among the others: not a control's (Excel orders them apart).
+    const orderable = (row) => !!row.member || !isControl(row.obj);
+    // The edits `ops` made; `pick`: the object selected after them (else those selected stay
+    // so).
+    function postListEdit(ops, pick) {
+        if (!ops.length || busy || !view) return;
+        if (pick) {
+            clearSelection();
+            pickAfter(keyOf(pick));
+        } else if (selected) pickAfter(keyOf(selectedObj));
+        postEdit(ops);
+    }
+    function listPane(body) {
+        const rows = listRows();
+        const tools = body.appendChild(el("div", "plisttools"));
+        const all = allRows(rows);
+        const showAll = tools.appendChild(el("button", "pnew", T("すべて表示", "Show All")));
+        showAll.type = "button";
+        showAll.title = T("非表示のオブジェクトをすべて表示します", "Shows all the hidden objects");
+        showAll.disabled = !all.some((r) => r.hidden);
+        showAll.addEventListener("click", () => postListEdit(all.filter((r) => r.hidden).map((r) => rowOp(r, { hidden: false }))));
+        const hideAll = tools.appendChild(el("button", "pnew", T("すべて非表示", "Hide All")));
+        hideAll.type = "button";
+        hideAll.title = T("シートのオブジェクトをすべて非表示にします", "Hides all the objects of the sheet");
+        hideAll.disabled = !rows.some((r) => !r.hidden);
+        hideAll.addEventListener("click", () => {
+            setCurrent(null);
+            postListEdit(rows.filter((r) => !r.hidden).map((r) => rowOp(r, { hidden: true })));
+        });
+        tools.appendChild(el("span", "pgap"));
+        const orders = [];
+        for (const [how, cls, label] of [
+            ["forward", "chev up", T("前面へ移動", "Bring Forward")],
+            ["backward", "chev", T("背面へ移動", "Send Backward")],
+        ]) {
+            const b = tools.appendChild(el("button", "pside porder"));
+            b.type = "button";
+            b.dataset.how = how;
+            b.appendChild(el("span", cls));
+            b.title = label;
+            b.setAttribute("aria-label", label);
+            b.addEventListener("click", () => {
+                const acted = actedRows(listRows());
+                if (acted.length && acted.every(orderable)) postListEdit(acted.map((r) => rowOp(r, { order: how })));
+            });
+            orders.push(b);
+        }
+        if (!rows.length) {
             body.appendChild(el("div", "pnone", T("このシートには図形・コントロールがありません", "There are no shapes or controls on this sheet")));
+            markListed(body.parentNode);
             return;
         }
-        const list = body.appendChild(el("div", "plist"));
-        for (const obj of objects.slice().reverse()) {
-            const b = list.appendChild(el("button", "pitem", objectLabel(obj)));
-            b.type = "button";
-            b.obj = obj;
-            b.title = obj.macro ? T(`${objectLabel(obj)}（${eventName(obj)}イベント: ${obj.macro}）`, `${objectLabel(obj)} (${eventName(obj)} event: ${obj.macro})`) : objectLabel(obj);
-            b.addEventListener("click", (e) => {
-                if (!obj.box) return;
-                // (Ctrl or Shift: added to the objects selected, or taken out of them.)
-                selectObject(obj.box, obj, e.ctrlKey || e.metaKey || e.shiftKey);
-                obj.box.scrollIntoView({ block: "nearest", inline: "nearest" });
-                focusGrid();
+        const tree = body.appendChild(el("div", "plist ptree"));
+        tree.setAttribute("role", "tree");
+        tree.setAttribute("aria-label", T("シートのオブジェクト", "Objects of the sheet"));
+        for (const row of shownRows(rows)) tree.appendChild(listRow(row));
+        markListed(body.parentNode);
+        const focus = listFocus && tree.querySelector(`.pitem[data-key="${CSS.escape(listFocus)}"]`);
+        const renaming = listRenaming && tree.querySelector(`.pitem[data-key="${CSS.escape(listRenaming)}"]`);
+        if (renaming) renameRow(renaming);
+        else if (focus) focus.focus({ preventScroll: true });
+    }
+    function listRow(row) {
+        const item = el("div", "pitem pobj");
+        item.dataset.key = row.key;
+        item.row = row;
+        item.obj = row.obj;
+        item.tabIndex = -1;
+        item.setAttribute("role", "treeitem");
+        item.setAttribute("aria-level", String(row.depth + 1));
+        item.style.paddingLeft = `${4 + row.depth * 16}px`;
+        item.classList.toggle("off", row.hidden || row.shut);
+        const twist = item.appendChild(el("span", "ptwist"));
+        if (row.items) {
+            const folded = listFolded.has(row.key);
+            item.setAttribute("aria-expanded", String(!folded));
+            twist.appendChild(el("span", folded ? "chev right" : "chev"));
+            twist.addEventListener("click", (e) => {
+                e.stopPropagation();
+                foldRow(row, !listFolded.has(row.key));
             });
         }
-        markListed(body.parentNode);
+        const name = item.appendChild(el("span", "pobjname", row.name));
+        const obj = row.obj;
+        name.title = !row.member && obj.macro ? T(`${row.name}（${eventName(obj)}イベント: ${obj.macro}）`, `${row.name} (${eventName(obj)} event: ${obj.macro})`) : row.name;
+        const eye = item.appendChild(el("button", "peye"));
+        eye.type = "button";
+        eye.tabIndex = -1;
+        const label = row.hidden ? T("表示する", "Show") : T("非表示にする", "Hide");
+        eye.title = label;
+        eye.setAttribute("aria-label", `${label}: ${row.name}`);
+        eye.setAttribute("aria-pressed", String(!row.hidden));
+        eye.innerHTML = listIcon(row.hidden ? EYE_SHUT : EYE_OPEN);
+        eye.addEventListener("click", (e) => {
+            e.stopPropagation();
+            toggleRow(row);
+        });
+        item.addEventListener("click", (e) => pickRow(row, e.ctrlKey || e.metaKey || e.shiftKey));
+        item.addEventListener("dblclick", (e) => {
+            if (e.target.closest(".peye, .ptwist") || !renamable(row)) return;
+            renameRow(item);
+        });
+        item.addEventListener("keydown", (e) => rowKey(e, item));
+        item.addEventListener("focus", () => (listFocus = row.key));
+        // Dragged up or down among the rows of its level: put there.
+        if (orderable(row)) {
+            item.draggable = true;
+            item.addEventListener("dragstart", (e) => {
+                if (listRenaming) return e.preventDefault();
+                listDrag = row;
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", row.name);
+                item.classList.add("dragging");
+            });
+            item.addEventListener("dragend", () => {
+                listDrag = null;
+                item.classList.remove("dragging");
+                for (const r of document.querySelectorAll("#pane .pitem.dropbefore, #pane .pitem.dropafter")) r.classList.remove("dropbefore", "dropafter");
+            });
+        }
+        item.addEventListener("dragover", (e) => {
+            const at = dropAt(row, item, e);
+            for (const r of item.parentNode.querySelectorAll(".dropbefore, .dropafter")) if (r !== item) r.classList.remove("dropbefore", "dropafter");
+            item.classList.toggle("dropbefore", !!at && at.before);
+            item.classList.toggle("dropafter", !!at && !at.before);
+            if (at) e.preventDefault();
+        });
+        item.addEventListener("dragleave", () => item.classList.remove("dropbefore", "dropafter"));
+        item.addEventListener("drop", (e) => {
+            const at = dropAt(row, item, e);
+            item.classList.remove("dropbefore", "dropafter");
+            if (!at || !listDrag) return;
+            e.preventDefault();
+            moveRow(listDrag, at.index);
+        });
+        return item;
     }
+    // The row being dragged.
+    let listDrag = null;
+    // Where the row dragged goes when dropped on `row` (its index among its level, front
+    // first, as it will be): on the upper half, before it; else after it. None for a row of
+    // another level.
+    function dropAt(row, item, e) {
+        const drag = listDrag;
+        if (!drag || drag.parent !== row.parent || drag.siblings !== row.siblings || drag === row) return null;
+        const r = item.getBoundingClientRect();
+        const before = e.clientY < r.top + r.height / 2;
+        const from = row.siblings.indexOf(drag);
+        let to = row.siblings.indexOf(row) + (before ? 0 : 1);
+        if (to > from) to--;
+        return to === from ? null : { before, index: to };
+    }
+    // The row put at `index` among its level (front first): brought forward or sent backward
+    // one step at a time, as many as it goes.
+    function moveRow(row, index) {
+        const from = row.siblings.indexOf(row);
+        const steps = Math.abs(index - from);
+        if (!steps) return;
+        const how = index < from ? "forward" : "backward";
+        const ops = Array.from({ length: steps }, () => rowOp(row, { order: how }));
+        // (It is selected, as when it is clicked.)
+        const visible = !row.hidden && !row.shut && !!row.obj.box;
+        setCurrent(row.member || !visible ? row.key : null);
+        postListEdit(ops, visible ? row.obj : null);
+    }
+    function renamable(row) {
+        return row.member ? !!row.member.id : !!row.obj.name && movable(row.obj);
+    }
+    // A row clicked: its object selected on the sheet (one of a group: the group, the row the
+    // pane acts on), a hidden one the row the pane acts on.
+    function pickRow(row, add) {
+        listFocus = row.key;
+        const obj = row.obj;
+        if (row.member || !obj.box) {
+            // (Set first: the pane is drawn again as the selection changes.)
+            setCurrent(row.key);
+            if (obj.box) {
+                listPicking = true;
+                try {
+                    if (!isSelected(obj) || others.length) selectObject(obj.box, obj);
+                } finally {
+                    listPicking = false;
+                }
+                obj.box.scrollIntoView({ block: "nearest", inline: "nearest" });
+            } else if (selected) {
+                clearSelection();
+                if (sel) setSel(sel, false);
+            }
+        } else {
+            setCurrent(null);
+            // (Ctrl or Shift: added to the objects selected, or taken out of them.)
+            selectObject(obj.box, obj, add);
+            obj.box.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        const pane = $("pane");
+        markListed(pane);
+        const item = pane && pane.querySelector(`.pitem[data-key="${CSS.escape(row.key)}"]`);
+        if (item) item.focus({ preventScroll: true });
+    }
+    function toggleRow(row) {
+        // (The eye of the current row, or of one of those selected: all of them, as Excel.)
+        const acted = actedRows(listRows());
+        const rows = acted.some((r) => r.key === row.key) ? acted : [row];
+        // A visible object hidden: its row stays the current one.
+        if (!row.hidden && !row.member && rows.length === 1) setCurrent(row.key);
+        postListEdit(rows.map((r) => rowOp(r, { hidden: !row.hidden })));
+    }
+    function foldRow(row, fold) {
+        if (fold) listFolded.add(row.key);
+        else listFolded.delete(row.key);
+        remember({ listFolded: [...listFolded] });
+        listFocus = row.key;
+        const pane = $("pane");
+        if (pane) pane.dataset.key = "";
+        renderPane();
+    }
+    // The name of a row typed over it: Enter (or leaving it) renames the object, Esc does not.
+    function renameRow(item) {
+        const row = item.row;
+        if (!renamable(row) || item.querySelector("input")) return;
+        listRenaming = row.key;
+        const label = item.querySelector(".pobjname");
+        const input = el("input", "prename");
+        input.type = "text";
+        input.value = row.member ? row.member.name : row.obj.name;
+        input.spellcheck = false;
+        input.setAttribute("aria-label", T("名前", "Name"));
+        label.replaceWith(input);
+        item.draggable = false;
+        let done = false;
+        const end = (take) => {
+            if (done) return;
+            done = true;
+            listRenaming = null;
+            const n = input.value.trim();
+            const was = row.member ? row.member.name : row.obj.name;
+            if (take && n && n !== was && !busy && view) {
+                listFocus = row.key.startsWith("o") ? `o${isControl(row.obj) ? keyOf(row.obj) : n}#${row.obj.id || ""}` : row.key;
+                // (Selected, it is picked again by its new name.)
+                if (!row.member && isSelected(row.obj)) pickAfter(isControl(row.obj) ? keyOf(row.obj) : n);
+                postEdit([rowOp(row, { rename: n })]);
+                return;
+            }
+            const pane = $("pane");
+            if (pane) pane.dataset.key = "";
+            renderPane();
+        };
+        input.addEventListener("keydown", (e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") {
+                e.preventDefault();
+                end(true);
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                end(false);
+            }
+        });
+        input.addEventListener("click", (e) => e.stopPropagation());
+        input.addEventListener("dblclick", (e) => e.stopPropagation());
+        input.addEventListener("blur", () => end(true));
+        input.focus();
+        input.select();
+    }
+    // ↑↓: the rows; ←→: a group folded or opened (← on one of a group: its group); Enter or
+    // Space: selected; F2: renamed; Esc: back to the sheet.
+    function rowKey(e, item) {
+        const row = item.row;
+        const items = [...item.parentNode.querySelectorAll(".pitem")];
+        const at = items.indexOf(item);
+        const go = (i) => {
+            const next = items[Math.max(0, Math.min(items.length - 1, i))];
+            if (next) next.focus();
+        };
+        if (e.key === "ArrowDown") go(at + 1);
+        else if (e.key === "ArrowUp") go(at - 1);
+        else if (e.key === "Home") go(0);
+        else if (e.key === "End") go(items.length - 1);
+        else if (e.key === "ArrowRight" && row.items) {
+            if (listFolded.has(row.key)) foldRow(row, false);
+            else go(at + 1);
+        } else if (e.key === "ArrowLeft") {
+            if (row.items && !listFolded.has(row.key)) foldRow(row, true);
+            else if (row.parent) go(items.findIndex((x) => x.row.key === row.parent));
+        } else if (e.key === "Enter" || e.key === " ") pickRow(row, e.ctrlKey || e.metaKey || e.shiftKey);
+        else if (e.key === "F2") renameRow(item);
+        else if (e.key === "Escape") focusGrid();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+    }
+    // The rows of the objects selected, and the current one, marked; the buttons ▲▼ for what
+    // they act on.
     function markListed(pane) {
-        for (const b of pane.querySelectorAll(".pitem")) b.classList.toggle("on", isSelected(b.obj));
+        if (!pane || !view) return;
+        const rows = listRows();
+        const all = allRows(rows);
+        // (The current row goes when the objects selected are others: one of a group stays
+        // while its group alone is selected, or none when the group is hidden; a hidden one
+        // while none is.)
+        const current = listCurrent && all.find((r) => r.key === listCurrent);
+        const keep = !!current && (current.obj.box ? selectedObjects().length === 1 && isSelected(current.obj) : !selected);
+        if (listCurrent && !keep && !listPicking && !saved.pickObj) setCurrent(null);
+        for (const b of pane.querySelectorAll(".pitem")) {
+            if (!b.row) {
+                b.classList.toggle("on", isSelected(b.obj));
+                continue;
+            }
+            const on = listCurrent ? b.row.key === listCurrent : !b.row.member && isSelected(b.row.obj);
+            b.classList.toggle("on", on);
+            b.setAttribute("aria-selected", String(on));
+        }
+        const acted = actedRows(rows);
+        for (const b of pane.querySelectorAll(".porder")) {
+            b.disabled =
+                !acted.length ||
+                !acted.every(orderable) ||
+                acted.every((r) => {
+                    const i = r.siblings.indexOf(r);
+                    return b.dataset.how === "forward" ? i === 0 : i === r.siblings.length - 1;
+                });
+        }
     }
     // The format of an object, as Excel's 図形の書式設定: its pages by the icons of one row of tabs
     // (文字, 塗りつぶしと線, 効果, サイズとプロパティ: 文字 before 塗りつぶし, as the pages of

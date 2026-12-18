@@ -450,6 +450,13 @@
             askPhoneticEdit();
             return;
         }
+        // Alt+F10: オブジェクトの選択と表示, opened or closed.
+        if (view && editable && e.altKey && !ctrl && !e.shiftKey && key === "F10" && !dialog) {
+            e.preventDefault();
+            if (paneMode() === "list" && $("pane") && !$("pane").hidden) closePane();
+            else openPane("list");
+            return;
+        }
         // F9: 再計算実行 (what waits to be calculated, in manual calculation).
         if (view && editable && key === "F9" && !e.altKey && !ctrl && !dialog) {
             e.preventDefault();

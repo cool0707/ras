@@ -916,10 +916,11 @@ impl Book {
             Some(d) => self.drawn(si, &info.name, d, &sizes),
             None => (Vec::new(), Vec::new()),
         };
-        printed |= !objects.is_empty() || again.is_some_and(|a| a.objects);
+        // (Hidden ones neither print nor make the grid reach farther.)
+        printed |= objects.iter().any(|o| !o.hidden) || again.is_some_and(|a| a.objects);
         // (The cell the objects reach to, of those drawn now or before.)
         let mut reach: Option<CellRef> = again.and_then(|a| a.reach);
-        for o in &objects {
+        for o in objects.iter().filter(|o| !o.hidden) {
             if let Some((_, _, x2, y2)) = sizes.anchor(&o.anchor) {
                 let (r, c) = sizes.cell_at(x2, y2);
                 reach = Some(match reach {
@@ -1405,7 +1406,7 @@ impl Book {
                 .map(|(k, v)| (k.to_string(), json!(v)))
                 .collect()
         };
-        let objects_none = objects.is_empty() && !again.is_some_and(|a| a.objects);
+        let objects_none = objects.iter().all(|o| o.hidden) && !again.is_some_and(|a| a.objects);
         let objects: Vec<Json> = objects
             .iter()
             .map(|o| {
@@ -1439,6 +1440,15 @@ impl Book {
                 }
                 if let Some(id) = o.shape_id {
                     j["shapeId"] = json!(id.0);
+                }
+                if o.hidden {
+                    j["hidden"] = json!(true);
+                }
+                if let Some(id) = o.id {
+                    j["id"] = json!(id);
+                }
+                if let Some(m) = &o.members {
+                    j["members"] = m.clone();
                 }
                 if let Some(text) = &o.text {
                     j["text"] = json!(text);

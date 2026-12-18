@@ -403,10 +403,23 @@ impl Controls {
 
     fn draw(&self, i: usize, env: &Env, ctx: &Ctx) -> Option<Obj> {
         let c = &self.list[i];
-        if c.hidden {
-            return None;
-        }
         let anchor = c.anchor.clone()?;
+        // Hidden: not drawn, listed all the same (オブジェクトの選択と表示 shows it again).
+        if c.hidden {
+            let mut o = Obj::plain(
+                anchor,
+                String::new(),
+                c.name.clone(),
+                c.macro_name().unwrap_or_default().to_string(),
+                "control",
+                "",
+            );
+            o.activex = c.activex.as_ref().map(Ax::msforms_type);
+            o.assignable = c.activex.is_none() && c.kind != "Pict";
+            o.shape_id = Some(c.shape_id);
+            o.hidden = true;
+            return Some(o);
+        }
         let picture = || {
             c.image
                 .as_ref()
@@ -632,6 +645,9 @@ impl Controls {
                     }),
                 })
             }),
+            hidden: false,
+            id: None,
+            members: None,
         })
     }
 }

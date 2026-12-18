@@ -164,8 +164,13 @@ mod tests {
             .find(|o| o["name"] == "足した円")
             .unwrap_or_else(|| panic!("{objects:?}"));
         assert_eq!(circle["rot"], 45.0, "{circle}");
-        // (The button hidden: not drawn.)
-        assert!(!objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
+        // (The button hidden: not drawn, listed for オブジェクトの選択と表示.)
+        let button = objects
+            .iter()
+            .find(|o| o["shapeId"] == 1025)
+            .unwrap_or_else(|| panic!("{objects:?}"));
+        assert_eq!(button["hidden"], true, "{button}");
+        assert_eq!(button["html"], "", "{button}");
         // The value of a control alone: counted as no change of the objects (the page draws it
         // from the state the program gives of its controls).
         let done = b
