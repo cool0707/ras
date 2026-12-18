@@ -110,9 +110,10 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
    gives); an array's first values, opened under its triangle. */
 .fxdbg { white-space: normal; }
 .fxdbg .dl { display: flex; align-items: flex-start; gap: 12px; }
-.fxdbg .dc { flex: none; white-space: pre; }
-.fxdbg .dvals { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-style: italic; }
-.fxdbg .dchip { padding: 0 6px; border-radius: var(--r-sm); background: var(--dbg-bg); color: var(--fg); }
+.fxdbg .dc { flex: none; max-width: 60%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fxdbg .dvals { flex: 1 1 0; display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-style: italic; }
+.fxdbg .dchip { max-width: 100%; min-width: 0; padding: 0 6px; border-radius: var(--r-sm); background: var(--dbg-bg); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fxdbg .dchip.open { white-space: normal; }
 .fxdbg .dname { margin-right: 4px; color: var(--muted-fg); }
 .fxdbg .dslot { color: var(--muted-fg); }
 .dv-num { color: var(--p-num); } .dv-str { color: var(--p-key); } .dv-bool { color: var(--p-num); } .dv-err { color: var(--danger); } .dv-empty, .dv-key, .dv-size { color: var(--muted-fg); }
@@ -121,7 +122,7 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .dv-tri { display: inline-block; width: 10px; height: 10px; margin-right: 2px; vertical-align: -1px; background: var(--chev-right) center / 10px no-repeat; }
 .dv-arr.open > .dv-head .dv-tri { background-image: var(--chev); }
 .dv-size { margin-right: 4px; }
-.dv-more { max-height: 200px; overflow: auto; margin: 2px 0 4px 12px; padding: 2px 6px; border-left: 1px solid var(--line); font-style: normal; }
+.dv-more { max-width: 100%; max-height: 200px; overflow: auto; white-space: normal; margin: 2px 0 4px 12px; padding: 2px 6px; border-left: 1px solid var(--line); font-style: normal; }
 .dv-table { border-collapse: collapse; font: inherit; }
 .dv-table th { position: static; padding: 0 6px; background: none; color: var(--muted-fg); font: inherit; box-shadow: none; text-align: right; }
 .dv-table td { padding: 0 6px; background: none; text-align: right; }

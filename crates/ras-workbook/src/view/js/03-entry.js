@@ -325,6 +325,21 @@
                     cur().text += flatGroup(p);
                     continue;
                 }
+                // A call of no other calls (SUM(A1:A10)): kept on its line, the values of its
+                // arguments (named by their text) and what it gives beside it.
+                if (p.args.every((a) => a.parts.every((x) => typeof x === "string"))) {
+                    cur().text += flatGroup(p);
+                    if (off || upper === "LAMBDA") continue;
+                    const ctxHere = ctx;
+                    p.args.forEach((a, i) => {
+                        const t = flatSeq(a);
+                        if (upper === "LET" ? i % 2 === 1 || i === p.args.length - 1 : true) {
+                            if (!isConstant(t)) note({ i: part(t, ctxHere), label: t });
+                        }
+                    });
+                    note({ i: part(name + flatGroup(p), ctx), name: name || "( )" });
+                    continue;
+                }
                 const inner = off || upper === "LAMBDA";
                 const let_ = upper === "LET";
                 const pad = FX_INDENT.repeat(depth + 1);
@@ -355,11 +370,20 @@
 
     // A value as a debugger shows it: { text } of a few spans, an array's first values, the
     // rest under the triangle.
+    // A text cut at `n` characters (… after it).
+    const clipText = (t, n) => ([...t].length > n ? `${[...t].slice(0, n - 1).join("")}…` : t);
     function debugValue(v, into) {
+        // (A long text cut: 24 characters alone, 10 in an array's first values, 200 opened; the
+        // whole of it on the mouse. A chip longer than its room is cut too, …: `.dchip`.)
+        let room = 24;
         const one = (x) => {
             if (x === null || x === undefined) return el("span", "dv-empty", T("(空)", "(empty)"));
             if (typeof x === "number") return el("span", "dv-num", String(Number(x.toPrecision(15))));
-            if (typeof x === "string") return el("span", "dv-str", `"${x}"`);
+            if (typeof x === "string") {
+                const s = el("span", "dv-str", `"${clipText(x, room)}"`);
+                if ([...x].length > room) s.title = x;
+                return s;
+            }
             if (typeof x === "boolean") return el("span", "dv-bool", x ? "TRUE" : "FALSE");
             if (x.e) return el("span", "dv-err", x.e);
             return el("span", "dv-empty", "?");
@@ -373,6 +397,7 @@
         const line = rows === 1 || cols === 1;
         const items = line ? (rows === 1 ? a[0] || [] : a.map((r) => r[0])) : a;
         const preview = head.appendChild(el("span", "dv-preview"));
+        room = 10;
         preview.append("[");
         items.slice(0, DEBUG_PREVIEW).forEach((x, k) => {
             if (k) preview.append(", ");
@@ -394,12 +419,15 @@
             e.preventDefault();
             e.stopPropagation();
             const open = wrap.classList.toggle("open");
+            const chip = wrap.closest(".dchip");
+            if (chip) chip.classList.toggle("open", open);
             let more = wrap.querySelector(":scope > .dv-more");
             if (!open) {
                 if (more) more.remove();
                 return;
             }
             more = wrap.appendChild(el("div", "dv-more"));
+            room = 200;
             if (line) {
                 items.forEach((x, k) => {
                     const row = more.appendChild(el("div", "dv-item"));
@@ -437,12 +465,15 @@
         const slots = [];
         for (const l of lines) {
             const row = box.appendChild(el("div", "dl"));
-            row.appendChild(el("span", "dc", l.text));
+            // (A long string of the formula cut, as the values.)
+            const code = row.appendChild(el("span", "dc", l.text.replace(/"(?:[^"]|"")*"/g, (m) => ([...m].length > 26 ? `${clipText(m.slice(0, -1), 24)}"` : m))));
+            if (code.textContent !== l.text) code.title = l.text.trim();
             if (!l.notes.length) continue;
             const vals = row.appendChild(el("span", "dvals"));
             for (const n of l.notes) {
                 const chip = vals.appendChild(el("span", "dchip"));
                 if (n.name) chip.appendChild(el("span", "dname", n.name === "=" ? "=" : `${n.name} →`));
+                else if (n.label) chip.appendChild(el("span", "dname", `${clipText(n.label, 24)} =`)).title = n.label;
                 const slot = chip.appendChild(el("span", "dslot", "…"));
                 slots.push([slot, n.i]);
             }
