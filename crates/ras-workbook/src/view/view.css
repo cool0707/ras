@@ -186,14 +186,6 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .paper { position: relative; flex: none; overflow: hidden; background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 .paper .ppbody { position: absolute; transform-origin: 0 0; }
 .paper .ppnotes { position: absolute; }
-.dlg.pagedlg .hfoptions { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin-bottom: 6px; }
-.dlg.pagedlg .hfpick { display: flex; gap: 4px; margin-bottom: 4px; }
-.dlg.pagedlg .hfpick button { min-width: 0; padding: 2px 10px; }
-.dlg.pagedlg .hfpick button.on { background: var(--selected); border-color: var(--accent); }
-.dlg.pagedlg .hfpick button[hidden], .dlg.pagedlg .hfgroup[hidden] { display: none; }
-.dlg.pagedlg .hfpic { display: block; margin: -2px 0 4px 4.5em; font-size: 11px; color: #555; }
-.dlg.pagedlg .hfpic:empty { display: none; }
-.dlg.pagedlg .hfpic button { min-width: 0; margin-left: 6px; padding: 0 6px; }
 .paper .ppnote { margin-bottom: 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper .ppiece { position: absolute; overflow: hidden; }
 .paper .ppiece table { background: #fff; }
@@ -239,27 +231,6 @@ body.printing .paper, #printroot .paper { box-shadow: none; break-after: page; b
 .printbar .printcount { min-width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
 .printbar .printinfo { color: var(--muted-fg); margin-right: 8px; white-space: nowrap; }
 .printstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }
-.dlg.pagedlg { width: 500px; max-width: calc(100vw - 32px); box-sizing: border-box; }
-.dlg.pagedlg .tablist { margin-bottom: 10px; }
-.dlg.pagedlg .dlgpage { min-height: 250px; }
-.dlg.pagedlg .dlgpage[hidden] { display: none; }
-.dlg.pagedlg fieldset { margin: 0 0 10px; padding: 4px 12px 8px; border: 1px solid var(--border); border-radius: var(--r-md); }
-.dlg.pagedlg legend { padding: 0 4px; color: var(--muted-fg); font-size: 12px; font-weight: 500; }
-.dlg.pagedlg label.radio { display: flex; flex-wrap: wrap; }
-.dlg.pagedlg input.num { flex: none; width: 72px; margin: 0; }
-.dlg.pagedlg label.radio { justify-content: flex-start; }
-.dlg.pagedlg input.short { width: 96px; flex: none; }
-.dlg.pagedlg .lbl { flex: none; min-width: 7em; }
-.dlg.pagedlg fieldset.margins { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
-.dlg.pagedlg fieldset.margins .lbl { min-width: 5em; }
-.dlg.pagedlg fieldset.hfset label { align-items: flex-start; }
-.dlg.pagedlg fieldset.hfset .lbl { min-width: 4em; padding-top: 4px; }
-.dlg.pagedlg textarea { flex: 1; min-width: 0; resize: vertical; font: 12px/1.4 Consolas, "MS Gothic", monospace; }
-.dlg.pagedlg .hfcodes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.dlg.pagedlg .hfcodes .lbl { min-width: 0; }
-.dlg.pagedlg .hfcodes button { min-width: 0; height: 24px; padding: 0 8px; }
-.dlg.pagedlg .hint { margin: 8px 0 0; color: var(--muted-fg); font-size: 12px; }
-.dlg.pagedlg span.hint { margin: 0 0 0 4px; }
 #ribbon .rfield { display: flex; align-items: center; gap: 4px; height: 24px; white-space: nowrap; }
 #ribbon .rfield > span:first-child { min-width: 5.2em; }
 #ribbon select.rfit, #ribbon input.rfit { width: 84px; box-sizing: border-box; }
@@ -1457,3 +1428,11 @@ body.pbdragging { user-select: none; }
 :is(.dlg, body) .fxwrap > button.fxbug:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 :is(.dlg, body) .fxwrap > button.fxbug.on { color: var(--accent); background: var(--accent-tint); }
 .fxfielddbg { position: fixed; z-index: 35; box-sizing: border-box; max-width: calc(100vw - 8px); max-height: 40vh; overflow: auto; padding: 6px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md); color: var(--fg); font: 12px/16px Consolas, "MS Gothic", monospace; }
+
+/* ページ設定 in the pane: the header's and footer's sections, a box of two lines each. */
+#pane .prow > textarea.phf { flex: 1; min-width: 0; margin: 4px 0; padding: 4px 8px; border: 1px solid var(--input); border-radius: var(--r-md); background-color: var(--surface); color: var(--fg); box-shadow: var(--shadow-sm); font: 12px/1.4 Consolas, "MS Gothic", monospace; resize: vertical; }
+#pane .prow > textarea.phf:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+#pane .phfpic { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+#pane .phfpic button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted-fg); cursor: pointer; }
+#pane .phfpic button:hover { background: var(--hover); color: var(--fg); }
+#pane .phfcodes button { padding: 0 8px; }
