@@ -114,10 +114,12 @@
    "NewWindow",
    "Parent",
    "Path",
+   "PivotCaches",
    "Protect",
    "ProtectStructure",
    "ProtectWindows",
    "ReadOnly",
+   "RefreshAll",
    "Save",
    "SaveAs",
    "SaveCopyAs",
@@ -179,6 +181,7 @@
    "Parent",
    "Paste",
    "PasteSpecial",
+   "PivotTables",
    "Previous",
    "PrintOut",
    "PrintPreview",
@@ -280,6 +283,7 @@
    "PasteSpecial",
    "Phonetic",
    "Phonetics",
+   "PivotTable",
    "Range",
    "RemoveDuplicates",
    "Replace",
@@ -794,6 +798,99 @@
   ],
   "excel": []
  },
+ "PivotCaches": {
+  "members": [
+   "Count",
+   "Create",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "PivotCache": {
+  "members": [
+   "CreatePivotTable",
+   "Index",
+   "Parent",
+   "Refresh",
+   "SourceData",
+   "SourceType"
+  ],
+  "excel": []
+ },
+ "PivotTables": {
+  "members": [
+   "Add",
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "PivotTable": {
+  "members": [
+   "AddDataField",
+   "AddFields",
+   "ClearTable",
+   "ColumnFields",
+   "ColumnGrand",
+   "DataBodyRange",
+   "DataFields",
+   "HiddenFields",
+   "Location",
+   "ManualUpdate",
+   "Name",
+   "PageFields",
+   "Parent",
+   "PivotCache",
+   "PivotFields",
+   "RefreshTable",
+   "RowAxisLayout",
+   "RowFields",
+   "RowGrand",
+   "SourceData",
+   "TableRange1",
+   "TableRange2",
+   "TableStyle2",
+   "Value",
+   "VisibleFields"
+  ],
+  "excel": []
+ },
+ "PivotField": {
+  "members": [
+   "AutoSort",
+   "AutoSortOrder",
+   "Caption",
+   "ClearAllFilters",
+   "CurrentPage",
+   "Function",
+   "HiddenItems",
+   "Name",
+   "NumberFormat",
+   "Orientation",
+   "Parent",
+   "PivotItems",
+   "Position",
+   "SourceName",
+   "Subtotals",
+   "Value",
+   "VisibleItems"
+  ],
+  "excel": []
+ },
+ "PivotItem": {
+  "members": [
+   "Caption",
+   "Name",
+   "Parent",
+   "Position",
+   "SourceName",
+   "Value",
+   "Visible"
+  ],
+  "excel": []
+ },
  "Areas": {
   "members": [
    "Count",
@@ -997,6 +1094,22 @@
   "members": [
    "Count",
    "Item"
+  ],
+  "excel": []
+ },
+ "PivotFields": {
+  "members": [
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "PivotItems": {
+  "members": [
+   "Count",
+   "Item",
+   "Parent"
   ],
   "excel": []
  },

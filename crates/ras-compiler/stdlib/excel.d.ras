@@ -887,6 +887,13 @@ declare namespace Excel {
         RefreshAll(): void;
 
         /**
+         * ブックのピボットキャッシュのコレクションを返す。
+         * @en Returns the collection of the pivot caches of the workbook.
+         * @see https://learn.microsoft.com/office/vba/api/excel.workbook.pivotcaches
+         */
+        PivotCaches(): PivotCaches;
+
+        /**
          * ブックのファイル形式。
          * @en The file format of the workbook.
          * @see https://learn.microsoft.com/office/vba/api/excel.workbook.fileformat
@@ -2083,7 +2090,7 @@ declare namespace Excel {
         readonly DirectPrecedents: Range;
         readonly FormatConditions: FormatConditions;
         readonly DisplayFormat: DisplayFormat;
-        readonly PivotTable: object;
+        readonly PivotTable: PivotTable;
         readonly QueryTable: object;
         ClearNotes(): void;
         ClearOutline(): void;
@@ -3690,6 +3697,572 @@ declare namespace Excel {
         // その他のメンバー
         readonly Application: Application;
         readonly Parent: object;
+    }
+
+    // ---------------------------------------------------------------------
+    // ピボットテーブル（PivotTable）
+    // ---------------------------------------------------------------------
+
+    /**
+     * ブックのピボットキャッシュのコレクション。
+     * @en The collection of the pivot caches of a workbook.
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivotcaches
+     */
+    interface PivotCaches {
+        /**
+         * インデックスでピボットキャッシュを返す（既定メンバー）。
+         * @en Returns a pivot cache by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcaches.item
+         */
+        (index: any): PivotCache;
+
+        /**
+         * インデックスでピボットキャッシュを返す。
+         * @en Returns a pivot cache by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcaches.item
+         */
+        Item(index: any): PivotCache;
+
+        /**
+         * ピボットキャッシュの数。
+         * @en The number of pivot caches.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcaches.count
+         */
+        readonly Count: int;
+
+        /**
+         * セル範囲・テーブルなどのソースからピボットキャッシュを作成する。`CreatePivotTable` でピボットテーブルを作る。
+         * @en Creates a pivot cache from a source such as a cell range or a table. Make a PivotTable from it with `CreatePivotTable`.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcaches.create
+         */
+        Create(sourceType: XlPivotTableSourceType, sourceData?: any, version?: any): PivotCache;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * ピボットテーブルのデータ ソースの写し（ピボットキャッシュ）を表す。
+     * @en Represents the copy of the data source of PivotTables (a pivot cache).
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivotcache
+     */
+    interface PivotCache {
+        /**
+         * キャッシュからピボットテーブルを作成する。
+         * @en Creates a PivotTable from the cache.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcache.createpivottable
+         */
+        CreatePivotTable(tableDestination: any, tableName?: any, readData?: any, defaultVersion?: any): PivotTable;
+
+        /**
+         * ソースを読み直し、キャッシュを使うピボットテーブルを更新する。
+         * @en Reads the source again and refreshes the PivotTables that use the cache.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcache.refresh
+         */
+        Refresh(): void;
+
+        /**
+         * データ ソース（`Sheet1!R1C1:R9C3` やテーブル名）。
+         * @en The data source (`Sheet1!R1C1:R9C3` or a table name).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcache.sourcedata
+         */
+        readonly SourceData: any;
+
+        /**
+         * データ ソースの種類。
+         * @en The type of the data source.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcache.sourcetype
+         */
+        readonly SourceType: XlPivotTableSourceType;
+
+        /**
+         * コレクション内のインデックス。
+         * @en The index within the collection.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotcache.index
+         */
+        readonly Index: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+        readonly RecordCount: int;
+        readonly RefreshDate: date;
+        RefreshOnFileOpen: boolean;
+        MissingItemsLimit: int;
+    }
+
+    /**
+     * ワークシート上のピボットテーブルのコレクション。
+     * @en The collection of PivotTables on a worksheet.
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivottables
+     */
+    interface PivotTables {
+        /**
+         * インデックスまたは名前でピボットテーブルを返す（既定メンバー）。
+         * @en Returns a PivotTable by index or name (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottables.item
+         */
+        (index: any): PivotTable;
+
+        /**
+         * インデックスまたは名前でピボットテーブルを返す。
+         * @en Returns a PivotTable by index or name.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottables.item
+         */
+        Item(index: any): PivotTable;
+
+        /**
+         * ピボットテーブルの数。
+         * @en The number of PivotTables.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottables.count
+         */
+        readonly Count: int;
+
+        /**
+         * ピボットキャッシュからピボットテーブルを作成する。
+         * @en Creates a PivotTable from a pivot cache.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottables.add
+         */
+        Add(pivotCache: PivotCache, tableDestination: any, tableName?: any, readData?: any, defaultVersion?: any): PivotTable;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * ワークシート上のピボットテーブルを表す。
+     * @en Represents a PivotTable on a worksheet.
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivottable
+     */
+    interface PivotTable {
+        /**
+         * ピボットテーブルの名前。
+         * @en The name of the PivotTable.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.name
+         */
+        Name: string;
+
+        /**
+         * フィルター（ページ フィールド）を除いたピボットテーブル全体の範囲。
+         * @en The range of the whole PivotTable, without its filters (page fields).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.tablerange1
+         */
+        readonly TableRange1: Range;
+
+        /**
+         * フィルター（ページ フィールド）を含むピボットテーブル全体の範囲。
+         * @en The range of the whole PivotTable, with its filters (page fields).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.tablerange2
+         */
+        readonly TableRange2: Range;
+
+        /**
+         * 値の部分の範囲。値フィールドがなければ Nothing。
+         * @en The range of the values. Nothing when there are no value fields.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.databodyrange
+         */
+        readonly DataBodyRange: Range;
+
+        /**
+         * フィールドを返す。インデックスか名前を渡すとそのフィールド、省略するとコレクション。
+         * @en Returns the fields. The field for an index or name; the collection when omitted.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.pivotfields
+         */
+        PivotFields(index?: any): object;
+
+        /**
+         * 行フィールドを返す。インデックスか名前を渡すとそのフィールド、省略するとコレクション。
+         * @en Returns the row fields. The field for an index or name; the collection when omitted.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.rowfields
+         */
+        RowFields(index?: any): object;
+
+        /**
+         * 列フィールドを返す。インデックスか名前を渡すとそのフィールド、省略するとコレクション。
+         * @en Returns the column fields. The field for an index or name; the collection when omitted.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.columnfields
+         */
+        ColumnFields(index?: any): object;
+
+        /**
+         * フィルター（ページ フィールド）を返す。インデックスか名前を渡すとそのフィールド、省略するとコレクション。
+         * @en Returns the filters (page fields). The field for an index or name; the collection when omitted.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.pagefields
+         */
+        PageFields(index?: any): object;
+
+        /**
+         * 値フィールドを返す。インデックスか名前を渡すとそのフィールド、省略するとコレクション。
+         * @en Returns the value (data) fields. The field for an index or name; the collection when omitted.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.datafields
+         */
+        DataFields(index?: any): object;
+
+        /**
+         * 行・列・フィルターにあるフィールドを返す。
+         * @en Returns the fields on the rows, the columns and the filters.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.visiblefields
+         */
+        VisibleFields(index?: any): object;
+
+        /**
+         * どこにも置かれていないフィールドを返す。
+         * @en Returns the fields placed nowhere.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.hiddenfields
+         */
+        HiddenFields(index?: any): object;
+
+        /**
+         * 値フィールドを追加する。
+         * @en Adds a value (data) field.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.adddatafield
+         */
+        AddDataField(field: PivotField, caption?: any, func?: XlConsolidationFunction): PivotField;
+
+        /**
+         * 行・列・フィルターのフィールドを設定する。`addToTable` が False なら今のフィールドと置き換える。
+         * @en Sets the row, column and filter fields. Replaces the fields there when `addToTable` is False.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.addfields
+         */
+        AddFields(rowFields?: any, columnFields?: any, pageFields?: any, addToTable?: any): any;
+
+        /**
+         * すべてのフィールドを外す。
+         * @en Takes every field away.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.cleartable
+         */
+        ClearTable(): void;
+
+        /**
+         * ソースを読み直してピボットテーブルを更新する。
+         * @en Reads the source again and refreshes the PivotTable.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.refreshtable
+         */
+        RefreshTable(): boolean;
+
+        /**
+         * ピボットテーブルのピボットキャッシュを返す。
+         * @en Returns the pivot cache of the PivotTable.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.pivotcache
+         */
+        PivotCache(): PivotCache;
+
+        /**
+         * データ ソース（`Sheet1!R1C1:R9C3` やテーブル名）。
+         * @en The data source (`Sheet1!R1C1:R9C3` or a table name).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.sourcedata
+         */
+        readonly SourceData: any;
+
+        /**
+         * 行の総計（右端の総計列）を表示するかどうか。
+         * @en Whether the grand totals of the rows (the grand total column on the right) are shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.rowgrand
+         */
+        RowGrand: boolean;
+
+        /**
+         * 列の総計（下端の総計行）を表示するかどうか。
+         * @en Whether the grand totals of the columns (the grand total row at the bottom) are shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.columngrand
+         */
+        ColumnGrand: boolean;
+
+        /**
+         * レポートのレイアウト（コンパクト・表形式・アウトライン）を設定する。
+         * @en Sets the report layout (compact, tabular or outline).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.rowaxislayout
+         */
+        RowAxisLayout(rowLayout: XlLayoutRowType): void;
+
+        /**
+         * ピボットテーブルのスタイル名（`PivotStyleLight16` など）。
+         * @en The name of the PivotTable style (such as `PivotStyleLight16`).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.tablestyle2
+         */
+        TableStyle2: any;
+
+        /**
+         * True の間は変更のたびに再計算しない。互換レイヤーでは値を覚えるだけで、変更はすぐ反映する。
+         * @en While True, the PivotTable is not recalculated after each change. The stand-in only remembers the value and lays out every change at once.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.manualupdate
+         */
+        ManualUpdate: boolean;
+
+        /**
+         * 左上のセルのアドレス（フィルターを除く範囲）。
+         * @en The address of the range without the filters.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivottable.location
+         */
+        readonly Location: string;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+        readonly Value: string;
+        readonly RowRange: Range;
+        readonly ColumnRange: Range;
+        readonly DataLabelRange: Range;
+        readonly PageRange: Range;
+        readonly DataPivotField: PivotField;
+        GrandTotalName: string;
+        CompactLayoutRowHeader: string;
+        CompactLayoutColumnHeader: string;
+        ShowTableStyleRowStripes: boolean;
+        ShowTableStyleColumnStripes: boolean;
+        ShowTableStyleRowHeaders: boolean;
+        ShowTableStyleColumnHeaders: boolean;
+        ShowTableStyleLastColumn: boolean;
+        RepeatAllLabels(repeat: any): void;
+        PivotSelect(name: string, mode?: any, useStandardName?: any): void;
+        ChangePivotCache(pivotCache: any): void;
+        ShowPages(pageField?: any): any;
+    }
+
+    /**
+     * ピボットテーブルのフィールドのコレクション。
+     * @en A collection of fields of a PivotTable.
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivotfields
+     */
+    interface PivotFields {
+        /**
+         * インデックスまたは名前でフィールドを返す（既定メンバー）。
+         * @en Returns a field by index or name (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfields.item
+         */
+        (index: any): PivotField;
+
+        /**
+         * インデックスまたは名前でフィールドを返す。
+         * @en Returns a field by index or name.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfields.item
+         */
+        Item(index: any): PivotField;
+
+        /**
+         * フィールドの数。
+         * @en The number of fields.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfields.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * ピボットテーブルのフィールド（ソースの列、または値フィールド）を表す。
+     * @en Represents a field of a PivotTable (a column of the source, or a value field).
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield
+     */
+    interface PivotField {
+        /**
+         * フィールドの名前。値フィールドでは設定すると名前を変える。
+         * @en The name of the field. Setting it renames a value field.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.name
+         */
+        Name: string;
+
+        /**
+         * 表示される名前。値フィールドでは設定すると名前を変える。
+         * @en The name shown. Setting it renames a value field.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.caption
+         */
+        Caption: string;
+
+        /**
+         * ソースでの列の名前。
+         * @en The name of the column in the source.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.sourcename
+         */
+        readonly SourceName: string;
+
+        /**
+         * フィールドの置き場所（行・列・フィルター・値・なし）。
+         * @en Where the field is placed (rows, columns, filters, values or nowhere).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.orientation
+         */
+        Orientation: XlPivotFieldOrientation;
+
+        /**
+         * 置き場所の中での位置（1 から）。
+         * @en The position within its place (from 1).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.position
+         */
+        Position: any;
+
+        /**
+         * 値フィールドの集計方法。
+         * @en The summary function of a value field.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.function
+         */
+        Function: XlConsolidationFunction;
+
+        /**
+         * 値フィールドの表示形式。
+         * @en The number format of a value field.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.numberformat
+         */
+        NumberFormat: string;
+
+        /**
+         * 小計を表示するかどうかの 12 要素の配列。互換レイヤーは最初の要素（自動）だけを扱う。
+         * @en An array of 12 that tells which subtotals are shown. The stand-in has the first (automatic) only.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.subtotals
+         */
+        Subtotals: any;
+
+        /**
+         * アイテムを並べ替える（xlAscending・xlDescending・xlManual）。
+         * @en Sorts the items (xlAscending, xlDescending or xlManual).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.autosort
+         */
+        AutoSort(order: any, field?: any, pivotLine?: any, customSubtotal?: any): void;
+
+        /**
+         * 並べ替えの順序。
+         * @en The sort order.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.autosortorder
+         */
+        readonly AutoSortOrder: int;
+
+        /**
+         * フィルター（ページ フィールド）で選んでいるアイテム。`(すべて)` ならすべて。
+         * @en The item chosen in a filter (page field). `(All)` for all of them.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.currentpage
+         */
+        CurrentPage: any;
+
+        /**
+         * フィールドのフィルターをすべて解除する。
+         * @en Clears every filter of the field.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.clearallfilters
+         */
+        ClearAllFilters(): void;
+
+        /**
+         * アイテムを返す。インデックスか名前を渡すとそのアイテム、省略するとコレクション。
+         * @en Returns the items. The item for an index or name; the collection when omitted.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.pivotitems
+         */
+        PivotItems(index?: any): object;
+
+        /**
+         * 表示しているアイテムを返す。
+         * @en Returns the items shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.visibleitems
+         */
+        VisibleItems(index?: any): object;
+
+        /**
+         * 非表示のアイテムを返す。
+         * @en Returns the items hidden.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotfield.hiddenitems
+         */
+        HiddenItems(index?: any): object;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+        readonly Value: string;
+        readonly DataRange: Range;
+        readonly LabelRange: Range;
+        EnableMultiplePageItems: boolean;
+        LayoutForm: any;
+        LayoutBlankLine: boolean;
+        RepeatLabels: boolean;
+        PivotFilters: object;
+        ClearManualFilter(): void;
+        Calculation: any;
+        BaseField: any;
+        BaseItem: any;
+    }
+
+    /**
+     * フィールドのアイテムのコレクション。
+     * @en A collection of items of a field.
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivotitems
+     */
+    interface PivotItems {
+        /**
+         * インデックスまたは名前でアイテムを返す（既定メンバー）。
+         * @en Returns an item by index or name (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitems.item
+         */
+        (index: any): PivotItem;
+
+        /**
+         * インデックスまたは名前でアイテムを返す。
+         * @en Returns an item by index or name.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitems.item
+         */
+        Item(index: any): PivotItem;
+
+        /**
+         * アイテムの数。
+         * @en The number of items.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitems.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+        Add(name: string): void;
+    }
+
+    /**
+     * フィールドのアイテム（ソースの列の値のひとつ）を表す。
+     * @en Represents an item of a field (one of the values of the column of the source).
+     * @see https://learn.microsoft.com/office/vba/api/excel.pivotitem
+     */
+    interface PivotItem {
+        /**
+         * アイテムの名前。
+         * @en The name of the item.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitem.name
+         */
+        readonly Name: string;
+
+        /**
+         * 表示される名前。
+         * @en The name shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitem.caption
+         */
+        readonly Caption: string;
+
+        /**
+         * ソースでの値。
+         * @en The value in the source.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitem.sourcename
+         */
+        readonly SourceName: any;
+
+        /**
+         * アイテムを表示するかどうか。
+         * @en Whether the item is shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitem.visible
+         */
+        Visible: boolean;
+
+        /**
+         * フィールドの中での位置（1 から）。
+         * @en The position within the field (from 1).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pivotitem.position
+         */
+        readonly Position: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+        readonly Value: string;
+        readonly DataRange: Range;
+        readonly LabelRange: Range;
+        ShowDetail: boolean;
+        Delete(): void;
     }
 
     // ---------------------------------------------------------------------
@@ -7285,6 +7858,58 @@ declare namespace Excel {
         xlPrintErrorsDash = 2,
         xlPrintErrorsDisplayed = 0,
         xlPrintErrorsNA = 3
+    }
+
+    /**
+     * ピボットテーブルのフィールドの置き場所を指定する。
+     * @en Specifies where a field of a PivotTable is placed.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlpivotfieldorientation
+     */
+    enum XlPivotFieldOrientation {
+        xlColumnField = 2,
+        xlDataField = 4,
+        xlHidden = 0,
+        xlPageField = 3,
+        xlRowField = 1
+    }
+
+    /**
+     * ピボットテーブルのデータ ソースの種類を指定する。
+     * @en Specifies the type of the data source of a PivotTable.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlpivottablesourcetype
+     */
+    enum XlPivotTableSourceType {
+        xlConsolidation = 3,
+        xlDatabase = 1,
+        xlExternal = 2,
+        xlPivotTable = -4148,
+        xlScenario = 4
+    }
+
+    /**
+     * ピボットテーブルのレポートのレイアウトを指定する。
+     * @en Specifies the report layout of a PivotTable.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xllayoutrowtype
+     */
+    enum XlLayoutRowType {
+        xlCompactRow = 0,
+        xlOutlineRow = 2,
+        xlTabularRow = 1
+    }
+
+    /**
+     * ピボットテーブルのバージョンを指定する。
+     * @en Specifies the version of a PivotTable.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlpivottableversionlist
+     */
+    enum XlPivotTableVersionList {
+        xlPivotTableVersion10 = 1,
+        xlPivotTableVersion11 = 2,
+        xlPivotTableVersion12 = 3,
+        xlPivotTableVersion14 = 4,
+        xlPivotTableVersion15 = 5,
+        xlPivotTableVersion2000 = 0,
+        xlPivotTableVersionCurrent = -1
     }
 
     /**

@@ -536,6 +536,11 @@ pub const METHODS: &[&str] = &[
     "setPageBreak",
     "resetPageBreaks",
     "tables",
+    "pivots",
+    "addPivot",
+    "editPivot",
+    "refreshPivot",
+    "deletePivot",
     "validations",
     "addValidation",
     "deleteValidation",
@@ -743,10 +748,10 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "displayFormat" | "mergeArea" | "tabColor" | "exportProblem" | "exportProblems"
         | "savedManual" | "savedIteration" | "circularReference" | "usedRange" | "end"
         | "currentRegion" | "evaluate" | "resolve" | "hyperlinks" | "notes" | "runs"
-        | "pageBreaks" | "tables" | "validations" | "conditions" | "activeTab" | "window"
-        | "rangeBox" | "anchorBox" | "cellAt" | "markerAt" | "names" | "printArea" | "threads"
-        | "bookProtection" | "pageSetup" | "headerPicture" | "linkSources" | "linkStatus"
-        | "settleRules" | "entryRefused" | "phonetics" => Effect::None,
+        | "pageBreaks" | "tables" | "pivots" | "validations" | "conditions" | "activeTab"
+        | "window" | "rangeBox" | "anchorBox" | "cellAt" | "markerAt" | "names" | "printArea"
+        | "threads" | "bookProtection" | "pageSetup" | "headerPicture" | "linkSources"
+        | "linkStatus" | "settleRules" | "entryRefused" | "phonetics" => Effect::None,
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
         // (Edits of the file made when it is saved.)
@@ -1328,6 +1333,31 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             }
         }
         "tables" => b.tables_of(sheet(b, a.u(0))?),
+        // (The pivot tables: what `Book::pivots` tells of them; edited with the keys of the
+        // `pivot` and `pivotEdit` edits, `crate::book::pivots::change_of`.)
+        "pivots" => Ok(Json::Array(b.pivots(sheet(b, a.u(0))?))),
+        "addPivot" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            let change = crate::book::pivots::change_of(a.at(5))?;
+            let name = a.s(4);
+            b.add_pivot(i, at, &a.s(3), Some(name.as_str()), &change)
+                .map(|(name, _)| json!(name))
+        }
+        "editPivot" => {
+            let i = sheet(b, a.u(0))?;
+            let change = crate::book::pivots::change_of(a.at(2))?;
+            b.edit_pivot(i, &a.s(1), &change).map(|_| Json::Null)
+        }
+        "refreshPivot" => {
+            let i = sheet(b, a.u(0))?;
+            let name = a.s(1);
+            b.refresh_pivot(i, (!name.is_empty()).then_some(name.as_str()))
+                .map(|_| Json::Null)
+        }
+        "deletePivot" => {
+            let i = sheet(b, a.u(0))?;
+            b.delete_pivot(i, &a.s(1)).map(|_| Json::Null)
+        }
         "validations" => b.validations_of(sheet(b, a.u(0))?),
         "addValidation" => {
             let (i, r) = a.sheet_range(b, 0)?;

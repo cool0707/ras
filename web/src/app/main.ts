@@ -1741,9 +1741,9 @@ function remember(before: Step) {
     setDirty(true);
 }
 
-/** One insertion or one deletion of cells (of rows, of columns), a table made of cells or given another range: a while for a large workbook. */
+/** One insertion or one deletion of cells (of rows, of columns), a table made of cells or given another range, a pivot table made, changed, refreshed or deleted: a while for a large workbook. */
 function shifting(ops: EditOp[]): boolean {
-    return ops.length === 1 && ["insert", "delete", "table", "tableResize"].includes(ops[0].op ?? "");
+    return ops.length === 1 && ["insert", "delete", "table", "tableResize", "pivot", "pivotEdit", "pivotRefresh", "pivotDelete"].includes(ops[0].op ?? "");
 }
 
 /**

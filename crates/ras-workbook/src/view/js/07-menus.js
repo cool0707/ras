@@ -24,6 +24,13 @@
             items.push([T("数式と値のクリア", "Clear Contents"), clearSel, "Delete"]);
             items.push([T("書式のクリア", "Clear Formats"), clearFormats, ""]);
             items.push([T("セルの書式設定…", "Format Cells…"), () => openCellPane(), "Ctrl+1"]);
+            const pivot = kind === "cells" && pivotAt(sel.ar, sel.ac);
+            if (pivot) {
+                items.push(null);
+                items.push([T("更新", "Refresh"), () => postEdit([{ op: "pivotRefresh", sheet: view.sheet.name, table: pivot.name }]), "Alt+F5"]);
+                items.push([T("フィールド リストを表示する", "Show Field List"), () => openPane("pivot"), ""]);
+                items.push([T("ピボットテーブルの削除", "Delete PivotTable"), () => postEdit([{ op: "pivotDelete", sheet: view.sheet.name, table: pivot.name }]), ""]);
+            }
             if (kind === "cells") {
                 items.push(null);
                 const note = noteAt(sel.ar, sel.ac);

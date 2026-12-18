@@ -1108,7 +1108,9 @@ impl Book {
                 st
             });
             // The tables' styles under the cells' own formats.
-            let tables = super::tables::overlays(ws, &custom);
+            let mut tables = super::tables::overlays(ws, &custom);
+            // (And the pivot tables' styles: pivot tables and tables do not overlap.)
+            tables.extend(super::tables::pivot_overlays(&self.file, ws));
             // (By rows, as `cells` is: sorted below with those added after them, two runs.)
             let mut at: Vec<(u32, u32)> = cells.iter().map(|c| (c.at.row, c.at.col)).collect();
             // (A cell without a format in a row or a column that has one keeps theirs away: it
@@ -1646,6 +1648,9 @@ impl Book {
             }
         }
         out["tables"] = json!(tables);
+        // The pivot tables (挿入 > ピボットテーブル): what `Book::pivots` tells of them, for the
+        // list of their fields.
+        out["pivots"] = json!(self.pivots(si));
         // The groups of rows and columns (データ > アウトライン).
         out["outline"] = self.outline_view(si).unwrap_or(Json::Null);
         // How it is printed (ページ レイアウト > ページ設定).

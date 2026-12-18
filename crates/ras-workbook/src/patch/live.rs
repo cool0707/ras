@@ -1181,6 +1181,39 @@ fn taken_and_made(
             insert::table_on_model(book, sheet, range, name.as_deref())?;
             redraw.whole = true;
         }
+        // Pivot tables: spreadsheet-core gives the command that puts back their caches, the
+        // tables and their cells.
+        Op::Pivot {
+            sheet,
+            at,
+            source,
+            name,
+            change,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            let (_, back) = book.add_pivot(si, *at, source, name.as_deref(), change)?;
+            steps.push(Step::Command(back));
+            redraw.whole = true;
+        }
+        Op::PivotEdit {
+            sheet,
+            table,
+            change,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            steps.push(Step::Command(book.edit_pivot(si, table, change)?));
+            redraw.whole = true;
+        }
+        Op::PivotRefresh { sheet, table } => {
+            let si = sheet_index(book, sheet)?;
+            steps.push(Step::Command(book.refresh_pivot(si, table.as_deref())?));
+            redraw.whole = true;
+        }
+        Op::PivotDelete { sheet, table } => {
+            let si = sheet_index(book, sheet)?;
+            steps.push(Step::Command(book.delete_pivot(si, table)?));
+            redraw.whole = true;
+        }
         // A table given another range: the cells of both ranges (the headings and the
         // formulas it continues), and the tables of the sheet as they were.
         Op::TableResize {
