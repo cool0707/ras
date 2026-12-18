@@ -190,16 +190,48 @@
         return refs;
     }
 
-    // `text` into `box`, its references (colorRefs) in their colors (spans of the class `cls`).
-    function refSpans(box, text, refs, cls) {
+    // `text` into `box`, its references (colorRefs) in their colors (spans of the class `cls`),
+    // and its parentheses (parenMarks) in the colors of their depths.
+    function refSpans(box, text, refs, cls, parens) {
         box.textContent = "";
+        const marks = [...refs.map((r) => ({ start: r.start, end: r.end, cls, color: r.color })), ...(parens || [])].sort((a, b) => a.start - b.start);
         let at = 0;
-        for (const ref of refs) {
-            box.appendChild(document.createTextNode(text.slice(at, ref.start)));
-            box.appendChild(el("span", cls, text.slice(ref.start, ref.end))).style.color = ref.color;
-            at = ref.end;
+        for (const m of marks) {
+            if (m.start < at) continue;
+            box.appendChild(document.createTextNode(text.slice(at, m.start)));
+            const span = box.appendChild(el("span", m.cls, text.slice(m.start, m.end)));
+            if (m.color) span.style.color = m.color;
+            at = m.end;
         }
         box.appendChild(document.createTextNode(text.slice(at)));
+    }
+    // The parentheses of a formula outside its strings, as an editor of code colors them: by
+    // their depth (three colors round), a ) without its ( as wrong; the pair at the caret (a
+    // parenthesis just before it, else just after it) marked. [{ start, end, cls }]
+    function parenMarks(text, caret) {
+        if (!/^[=+-]/.test(text)) return [];
+        const out = [];
+        const open = [];
+        for (const tk of formulaTokens(text)) {
+            if (tk.k !== "ch") continue;
+            if (tk.t === "(") {
+                const m = { start: tk.at, end: tk.at + 1, depth: open.length, pair: null };
+                open.push(m);
+                out.push(m);
+            } else if (tk.t === ")") {
+                const o = open.pop();
+                const m = { start: tk.at, end: tk.at + 1, depth: o ? o.depth : -1, pair: o || null };
+                if (o) o.pair = m;
+                out.push(m);
+            }
+        }
+        const at = caret === null || caret === undefined ? -1 : caret;
+        const hit = out.find((m) => m.start === at - 1) || out.find((m) => m.start === at);
+        for (const m of out) {
+            m.cls = m.depth < 0 ? "par bad" : `par p${m.depth % 3}`;
+            if (hit && hit.pair && (m === hit || m === hit.pair)) m.cls += " match";
+        }
+        return out;
     }
 
     // The name box and the formula bar for the active cell.
@@ -214,10 +246,14 @@
         if (cell.f) {
             // (Its references in colors, and boxed on the grid, only while it is edited, as
             // Excel shows them.)
-            fx.textContent = cell.f;
+            if (debugging() && /^=/.test(cell.f)) showDebug(sheet, cell.f, r, c);
+            else {
+                const shown = fxShown(cell.f);
+                refSpans(fx, shown, [], "", parenMarks(shown, null));
+            }
         } else if (anchor && anchor.f) {
             // A cell a formula spilled into: the formula, grayed, as Excel shows it.
-            fx.appendChild(el("span", "spilled", anchor.f));
+            fx.appendChild(el("span", "spilled", fxShown(anchor.f)));
         } else {
             fx.textContent = cell.v || cell.t || "";
         }

@@ -728,6 +728,104 @@ pub fn functions() -> Json {
     )
 }
 
+const DESCRIPTIONS_JA: &str = include_str!("view/functions/descriptions_ja.tsv");
+const ARGS_JA: &str = include_str!("view/functions/args_ja.tsv");
+const CHOICES: &str = include_str!("view/functions/choices.tsv");
+
+/// The lines of a table of `view/functions/` (not those of its comments), split at the tabs.
+fn table(text: &str) -> impl Iterator<Item = Vec<&str>> {
+    text.lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.split('\t').collect())
+}
+
+/// What the page completes formulas with, in the display language: `functions` (as
+/// [`functions`], the descriptions and the names of the arguments in Japanese when it is
+/// Japanese) and `fnChoices` (the values an argument takes, `{ "MATCH:2": [[value, what]],
+/// "@basis": [...] }`: the list shown at the argument).
+pub fn put_functions(data: &mut Json) {
+    let ja = ras_i18n::is_ja();
+    let mut list = functions();
+    // (The choices of an argument by its name, `@basis`, for each function that has one of that
+    // name: by the English signatures, before they are put in Japanese.)
+    let mut by_name: Vec<(String, String)> = Vec::new();
+    for f in list.as_array().into_iter().flatten() {
+        let (Some(name), Some(sig)) = (f[0].as_str(), f[1].as_str()) else {
+            continue;
+        };
+        let inner = sig
+            .find('(')
+            .zip(sig.rfind(')'))
+            .map(|(a, b)| &sig[a + 1..b])
+            .unwrap_or("");
+        for (i, a) in inner.split(',').enumerate() {
+            let a = a.trim().trim_start_matches('[').trim_end_matches(']');
+            by_name.push((format!("{name}:{i}"), format!("@{a}")));
+        }
+    }
+    if ja {
+        let desc: std::collections::HashMap<&str, &str> = table(DESCRIPTIONS_JA)
+            .filter(|r| r.len() == 2)
+            .map(|r| (r[0], r[1]))
+            .collect();
+        let args: std::collections::HashMap<&str, &str> = table(ARGS_JA)
+            .filter(|r| r.len() == 2)
+            .map(|r| (r[0], r[1]))
+            .collect();
+        for f in list.as_array_mut().into_iter().flatten() {
+            let name = f[0].as_str().unwrap_or_default().to_string();
+            if let Some(d) = desc.get(name.as_str()) {
+                f[2] = json!(d);
+            }
+            if let Some(sig) = f[1].as_str() {
+                f[1] = json!(signature_in(sig, &args));
+            }
+        }
+    }
+    let mut choices = serde_json::Map::new();
+    for r in table(CHOICES).filter(|r| r.len() == 4) {
+        let entry = choices.entry(r[0].to_string()).or_insert_with(|| json!([]));
+        if let Json::Array(a) = entry {
+            a.push(json!([r[1], if ja { r[2] } else { r[3] }]));
+        }
+    }
+    for (key, at) in by_name {
+        if !choices.contains_key(&key)
+            && let Some(c) = choices.get(&at).cloned()
+        {
+            choices.insert(key, c);
+        }
+    }
+    choices.retain(|k, _| !k.starts_with('@'));
+    data["functions"] = list;
+    data["fnChoices"] = Json::Object(choices);
+}
+
+/// A signature (`VLOOKUP(lookup_value, table_array, ...)`) with the names of its arguments
+/// from `names` (a number at the end of a name, the brackets of one that may be left out,
+/// stay).
+fn signature_in(sig: &str, names: &std::collections::HashMap<&str, &str>) -> String {
+    let (Some(open), Some(close)) = (sig.find('('), sig.rfind(')')) else {
+        return sig.to_string();
+    };
+    let args: Vec<String> = sig[open + 1..close]
+        .split(',')
+        .map(|a| {
+            let a = a.trim();
+            let (lead, rest) = a.split_at(a.len() - a.trim_start_matches('[').len());
+            let inner = rest.trim_end_matches(']');
+            let tail = &rest[inner.len()..];
+            let base = inner.trim_end_matches(|c: char| c.is_ascii_digit());
+            let digits = &inner[base.len()..];
+            match names.get(base) {
+                Some(n) => format!("{lead}{n}{digits}{tail}"),
+                None => a.to_string(),
+            }
+        })
+        .collect();
+    format!("{}{})", &sig[..=open], args.join(", "))
+}
+
 /// The signatures of the functions the evaluator works out itself, as Excel's help gives them.
 const SPECIAL: &[(&str, &str, &str)] = &[
     (
@@ -963,7 +1061,7 @@ pub fn page_parts(file: &str) -> (String, String) {
     let head = format!(
         "<!doctype html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
          <div id=\"ribbon\"></div>\n\
-         <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
+         <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><div id=\"fxbox\"><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div><button id=\"fxdebug\" type=\"button\" hidden></button><button id=\"fxmore\" type=\"button\"></button></div></div>\n\
          <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"circ\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
          <script id=\"ras-data\" type=\"application/json\">"

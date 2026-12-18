@@ -10,6 +10,7 @@ pub mod diff;
 pub mod dump;
 pub mod external;
 pub mod extras;
+pub mod formula_debug;
 pub mod js;
 pub mod patch;
 pub(crate) mod rules;

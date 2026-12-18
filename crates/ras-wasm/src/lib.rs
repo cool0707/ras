@@ -1366,7 +1366,7 @@ pub fn view_page_first(
     }
     data["editable"] = true.into();
     data["host"] = "parent".into();
-    data["functions"] = view::functions();
+    view::put_functions(&mut data);
     data["iconSets"] = view::icon_sets();
     if excel == Some(true) {
         excel_data(&mut data, bytes);
@@ -1606,7 +1606,7 @@ fn view_page_json(
         data["editable"] = true.into();
         data["host"] = "parent".into();
         // For the completion of formulas typed into the cells.
-        data["functions"] = view::functions();
+        view::put_functions(&mut data);
         // For the menu and the dialogs of conditional formats.
         data["iconSets"] = view::icon_sets();
     }
@@ -1779,7 +1779,7 @@ fn run_data(
     }
     data["editable"] = true.into();
     data["host"] = "parent".into();
-    data["functions"] = view::functions();
+    view::put_functions(data);
     data["iconSets"] = view::icon_sets();
     data["run"] = run.unwrap_or(true).into();
     if excel == Some(true) {
@@ -1814,6 +1814,23 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
     // (The next edit or drawing of the file it made: of this workbook.)
     keep_read(&out, kept);
     Ok(out)
+}
+
+/// The formula bar's debugging: the values of `exprs` (a JSON array of formulas) as if they were
+/// in the cell `at` of `sheet`, as JSON (`ras_workbook::formula_debug::values`), of the workbook
+/// of the file `bytes` (the one edited in place, when it is of that file).
+#[wasm_bindgen(js_name = debugFormula)]
+pub fn debug_formula(bytes: &[u8], sheet: &str, at: &str, exprs: &str) -> Result<String, JsError> {
+    let exprs: Vec<String> = serde_json::from_str(exprs).map_err(|e| {
+        err(trf!(
+            "数式の JSON を読み取れません: {e}",
+            "Cannot read the JSON of the formulas: {e}"
+        ))
+    })?;
+    let mut live = live_of(bytes)?;
+    let out = ras_workbook::formula_debug::values(live.book(), sheet, at, &exprs);
+    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    Ok(out.map_err(err)?.to_string())
 }
 
 /// The first worksheet's name, from the workbook's list (not the whole workbook read): the
@@ -2149,7 +2166,7 @@ fn live_drawn_as(
     if let Some(mut data) = out.get_mut("data").map(Json::take) {
         data["editable"] = true.into();
         data["host"] = "parent".into();
-        data["functions"] = view::functions();
+        view::put_functions(&mut data);
         data["iconSets"] = view::icon_sets();
         if excel == Some(true) {
             excel_data(&mut data, &base);

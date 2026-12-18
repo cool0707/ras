@@ -7884,3 +7884,48 @@ fn the_font_of_furigana_is_set() {
         );
     }
 }
+
+/// Every function the page completes has a Japanese description, every name of an argument a
+/// Japanese name, and every choice of an argument a function and an argument that it is of.
+#[test]
+fn the_functions_in_japanese_and_the_choices_of_their_arguments() {
+    let list = crate::view::functions();
+    let rows = list.as_array().unwrap();
+    let names: std::collections::HashSet<&str> =
+        rows.iter().map(|f| f[0].as_str().unwrap()).collect();
+    let table = |text: &'static str| -> Vec<Vec<&'static str>> {
+        text.lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.split('\t').collect())
+            .collect()
+    };
+    let desc = table(include_str!("../view/functions/descriptions_ja.tsv"));
+    let described: std::collections::HashSet<&str> = desc.iter().map(|r| r[0]).collect();
+    let missing: Vec<&&str> = names.iter().filter(|n| !described.contains(**n)).collect();
+    assert!(missing.is_empty(), "no Japanese description of {missing:?}");
+    let args = table(include_str!("../view/functions/args_ja.tsv"));
+    let named: std::collections::HashSet<&str> = args.iter().map(|r| r[0]).collect();
+    for f in rows {
+        let sig = f[1].as_str().unwrap();
+        let inner = &sig[sig.find('(').unwrap() + 1..sig.rfind(')').unwrap()];
+        for a in inner.split(',') {
+            let a = a.trim().trim_start_matches('[').trim_end_matches(']');
+            let base = a.trim_end_matches(|c: char| c.is_ascii_digit());
+            assert!(
+                base.is_empty() || base == "..." || named.contains(base),
+                "no Japanese name of {base} ({sig})"
+            );
+        }
+    }
+    for r in table(include_str!("../view/functions/choices.tsv")) {
+        assert_eq!(r.len(), 4, "{r:?}");
+        if let Some((f, _)) = r[0].split_once(':') {
+            assert!(names.contains(f), "{r:?}");
+        }
+    }
+    let mut data = json!({});
+    crate::view::put_functions(&mut data);
+    assert!(data["fnChoices"]["YEARFRAC:2"].is_array());
+    assert!(data["fnChoices"]["MATCH:2"].is_array());
+    assert!(data["fnChoices"].get("@basis").is_none());
+}

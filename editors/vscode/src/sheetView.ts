@@ -415,6 +415,29 @@ function receive(message: unknown): void {
 		}
 		return;
 	}
+	if (type === "debug") {
+		// The formula bar's debugging: the values of the parts of a formula (`ras book eval`),
+		// as if they were in its cell. (Not in the queue of the edits: it changes nothing.)
+		const m = message as { id?: unknown; sheet?: unknown; at?: unknown; exprs?: unknown };
+		const what = shown;
+		if (panel === undefined || what === undefined || typeof m.sheet !== "string" || typeof m.at !== "string" || !Array.isArray(m.exprs)) {
+			return;
+		}
+		const answer = (reply: Record<string, unknown>) => {
+			if (panel !== undefined && shown === what) {
+				void panel.webview.postMessage({ type: "debug", id: m.id, ...reply });
+			}
+		};
+		void (async () => {
+			try {
+				const out = await ras(executable(what), ["book", "eval", what.file, "--sheet", m.sheet as string, "--at", m.at as string], what.root ?? path.dirname(what.file), JSON.stringify(m.exprs));
+				answer({ values: JSON.parse(out) as unknown });
+			} catch (error) {
+				answer({ error: error instanceof Error ? error.message : String(error) });
+			}
+		})();
+		return;
+	}
 	if (type === "link") {
 		// A hyperlink of a cell: web pages and mail only.
 		const url = (message as { url?: unknown }).url;

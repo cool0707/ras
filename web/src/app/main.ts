@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, debugFormula, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -1944,6 +1944,17 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
     // (A program being ended: the workbook is as it left it once its file is here.)
     if (ending) await ending;
     const fail = (message: string) => frame.postMessage({ type: "error", message }, "*");
+    if (m.type === "debug") {
+        // The formula bar's debugging: the values of the parts of a formula, as if they were in
+        // its cell (of the workbook edited in place).
+        if (!book) return;
+        try {
+            frame.postMessage({ type: "debug", id: m.id, values: JSON.parse(debugFormula(book.bytes, String(m.sheet), String(m.at), JSON.stringify(m.exprs))) }, "*");
+        } catch (e) {
+            frame.postMessage({ type: "debug", id: m.id, error: String((e as Error).message || e) }, "*");
+        }
+        return;
+    }
     if (m.type === "link") {
         if (typeof m.url === "string" && /^(https?:\/\/|mailto:)/i.test(m.url)) window.open(m.url, "_blank", "noopener,noreferrer");
         return;

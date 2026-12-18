@@ -2032,6 +2032,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             Ok(book::replay_cmd(recording, &file, output.as_deref(), *check)?)
         }
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
+        Command::Book { action: book::BookCommand::Eval { file, sheet, at } } => {
+            book::eval_cmd(file, sheet, at)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
         Command::Project { action } => project::run(&find_root(project)?, action),

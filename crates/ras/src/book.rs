@@ -167,6 +167,18 @@ pub enum BookCommand {
         #[arg(long)]
         all: bool,
     },
+    /// 数式の部分（標準入力の JSON の数式の配列）を、セルにあるものとして計算して JSON で出力する（エディターのシートプレビューの数式バーのデバッグ用）
+    #[command(hide = true)]
+    Eval {
+        /// 数式のあるブック
+        file: PathBuf,
+        /// 数式のあるシートの名前
+        #[arg(long)]
+        sheet: String,
+        /// 数式のあるセル（例: C1）
+        #[arg(long)]
+        at: String,
+    },
     /// 記録した編集（*.edits.jsonl。RAS on web の「編集の記録」）を、ブックに記録の順に行い直す（元に戻す・やり直しも。マクロが変えたところでは、記録したブックに替え、マクロが変えたものを出力する）。--check で、各手順の後のブックが、その編集をファイルに行ったブックと同じかを確かめる
     Replay {
         /// 編集の記録（1 行に 1 手順の JSON Lines。{"edit": 編集}・{"undo": true}・{"redo": true}・マクロが変えたブックの {"book": ...}）
@@ -246,6 +258,23 @@ fn open_as(path: &Path, volatile: bool) -> Result<Book, String> {
     } else {
         Book::open_saved(path)
     }
+}
+
+/// `ras book eval`: the values of the formulas read from the standard input (a JSON array of
+/// texts) as if they were in the cell `at` of `sheet`, as JSON (`formula_debug::values`).
+pub fn eval_cmd(file: &Path, sheet: &str, at: &str) -> Result<(), String> {
+    let mut input = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).map_err(|e| e.to_string())?;
+    let exprs: Vec<String> = serde_json::from_str(&input).map_err(|e| {
+        trf!(
+            "数式の JSON を読み取れません: {e}",
+            "Cannot read the JSON of the formulas: {e}"
+        )
+    })?;
+    let mut book = open(file)?;
+    let out = ras_workbook::formula_debug::values(&mut book, sheet, at, &exprs)?;
+    println!("{out}");
+    Ok(())
 }
 
 /// The bytes of a workbook file and its folder (for `ras book dump` and `diff` to read its
@@ -630,7 +659,7 @@ pub fn view_page(
     if editable {
         data["editable"] = true.into();
         // For the completion of formulas typed into the cells.
-        data["functions"] = view::functions();
+        view::put_functions(&mut data);
         // For the menu and the dialogs of conditional formats.
         data["iconSets"] = view::icon_sets();
         if run {
