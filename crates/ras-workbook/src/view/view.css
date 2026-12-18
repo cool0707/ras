@@ -36,6 +36,7 @@ body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) {
     --tip-bg: #2b2b2b; --tip-line: #5a5a5a; --tip-fg: #e4e4e7; --hint-bg: #2b2b2b;
     --note-fg: #e3b341; --note-bg: #2e2712; --err-fg: #ffb4ab; --err-bg: #3a1d1a; --err-line: #6b2e28; --info-fg: #a8c7fa; --info-bg: #1a2a40; --info-line: #2f4a70;
     --p-key: #f28b82; --p-val: #e4e4e7; --p-str: #9cdcfe; --p-num: #b5cea8; --p-enum: #c8c8c8; --p-obj: #8a8a8a;
+    --par0: #ffd700; --par1: #da70d6; --par2: #179fff; --par-match: rgba(0, 100, 0, .25); --par-match-line: #888;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3); --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, .4), 0 2px 4px -2px rgba(0, 0, 0, .4); --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, .5), 0 4px 6px -4px rgba(0, 0, 0, .5);
     --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --chev-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 10l4-4 4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -54,6 +55,7 @@ body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) {
         --tip-bg: #2b2b2b; --tip-line: #5a5a5a; --tip-fg: #e4e4e7; --hint-bg: #2b2b2b;
         --note-fg: #e3b341; --note-bg: #2e2712; --err-fg: #ffb4ab; --err-bg: #3a1d1a; --err-line: #6b2e28; --info-fg: #a8c7fa; --info-bg: #1a2a40; --info-line: #2f4a70;
         --p-key: #f28b82; --p-val: #e4e4e7; --p-str: #9cdcfe; --p-num: #b5cea8; --p-enum: #c8c8c8; --p-obj: #8a8a8a;
+        --par0: #ffd700; --par1: #da70d6; --par2: #179fff; --par-match: rgba(0, 100, 0, .25); --par-match-line: #888;
         --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3); --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, .4), 0 2px 4px -2px rgba(0, 0, 0, .4); --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, .5), 0 4px 6px -4px rgba(0, 0, 0, .5);
         --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
         --chev-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 10l4-4 4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -78,7 +80,9 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
    headers' gray (no line between them and the column headers); fx parted from the formula by a
    line, and its ▾ at the right spreading it over several lines (#bar.open: as tall as it was
    dragged to, a formula laid out on them, fxLayout in 03-entry.js). */
-#bar { display: flex; align-items: flex-start; gap: 8px; padding: 4px 8px 4px 4px; background: var(--head); }
+#bar { display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px; background: var(--head); }
+/* (Under the ribbon's box, the same space as below the bar: the box's own margin.) */
+#ribbon:not(.collapsed):not(:empty) + #bar { padding-top: 0; }
 #name { flex: none; width: 110px; height: 28px; margin: 0; padding: 0 8px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; text-align: left; outline: 0; }
 #name:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 #fxbox { flex: 1; min-width: 0; display: flex; align-items: flex-start; min-height: 28px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
@@ -87,6 +91,13 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 #fx .was { color: var(--note-fg); margin-left: 16px; }
 #fx .ref { font-weight: bold; }
 #fx .spilled { color: var(--disabled-fg); }
+/* The parentheses of a formula by their depth, as an editor of code colors them (parenMarks):
+   the pair at the caret boxed, a ) without its ( red. (In the cell, on its white, the light
+   theme's.) */
+.par.p0 { color: var(--par0); } .par.p1 { color: var(--par1); } .par.p2 { color: var(--par2); } .par.bad { color: #e51400; }
+.par.match { border-radius: 2px; background: var(--par-match); box-shadow: inset 0 0 0 1px var(--par-match-line); }
+:root { --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
+#grid .par, .paper .par { --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
 #fxlabel { flex: none; height: 16px; margin: 5px 0; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/16px Georgia, "Times New Roman", serif; }
 #fxmore { flex: none; width: 24px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 0 var(--r-md) 0 0; background: var(--chev) center / 14px no-repeat; cursor: pointer; }
 #fxmore:hover { background-color: var(--hover); }

@@ -853,18 +853,27 @@
     // Excel colors them while one is typed): a layer over the box typed into, of the same text in
     // the same place, the box's own text not seen (its caret and its selection are).
     const edPaint = el("div", "paint");
+    // (The references last painted: painted again as the caret moves, for the parentheses it is at.)
+    let lastRefs = [];
+    document.addEventListener("selectionchange", () => {
+        const a = document.activeElement;
+        if (entry && !composing && (a === ed || a === bar)) paintEntry(lastRefs);
+    });
     const barPaint = el("div", "paint");
     // While an input method composes, the box shows its own text (the layer would not have it).
     let composing = false;
     function paintEntry(refs) {
         const input = entry && entryInput();
-        const on = !!input && input !== richBox && !composing && refs.length > 0;
+        lastRefs = refs;
+        const parens = input && input !== richBox ? parenMarks(input.value, input.selectionStart === input.selectionEnd ? input.selectionStart : null) : [];
+        if (entry && entry.where === "cell" && input !== richBox) refSpans($("fx"), input.value, refs, "ref", parens);
+        const on = !!input && input !== richBox && !composing && (refs.length > 0 || parens.length > 0);
         for (const t of [ed, bar]) t.classList.toggle("painted", on && t === input);
         const paint = input === bar ? barPaint : edPaint;
         for (const p of [edPaint, barPaint]) if (!on || p !== paint) p.remove();
         if (!on) return;
         if (paint.previousSibling !== input) input.after(paint);
-        refSpans(paint, input.value, refs, "");
+        refSpans(paint, input.value, refs, "", parens);
         placePaint();
     }
     // The layer where the box is, of its font, scrolled as it is.
@@ -1302,7 +1311,6 @@
         const p = entry.point;
         const ref = p && refs.find((r) => r.start === p.start && r.end === p.end);
         if (ref && ref.box) ref.box.classList.add("pointing");
-        if (entry.where === "cell") refSpans($("fx"), text, refs, "ref");
         paintEntry(refs);
     }
     // F4: the reference at the caret, $ by $ (A1, $A$1, A$1, $A1).
