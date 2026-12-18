@@ -1764,10 +1764,12 @@
         if (!assist) return false;
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             assist.at = Math.max(0, Math.min(assist.items.length - 1, assist.at + (e.key === "ArrowDown" ? 1 : -1)));
+            assist.chosen = true;
             drawList((entry.where === "bar" ? bar : ed).getBoundingClientRect());
             return true;
         }
-        if (e.key === "Tab") {
+        // (Enter as Tab once one was chosen with the arrows; else it enters the cell, as in Excel.)
+        if (e.key === "Tab" || (e.key === "Enter" && assist.chosen && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey)) {
             complete();
             return true;
         }
