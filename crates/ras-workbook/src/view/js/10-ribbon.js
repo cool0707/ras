@@ -619,6 +619,9 @@
                 const r = file.getBoundingClientRect();
                 vscode.postMessage({ type: "fileMenu", x: r.left, y: r.bottom });
             });
+            // A click anywhere on this page (another tab, the grid…) closes that menu: the ribbon
+            // keeps the focus here, so the page that holds this one sees no blur.
+            document.addEventListener("mousedown", () => vscode.postMessage({ type: "fileMenuClose" }), true);
         }
         // The grid keeps the keys: a click on a button does not take them.
         ribbon.addEventListener("mousedown", (e) => {
