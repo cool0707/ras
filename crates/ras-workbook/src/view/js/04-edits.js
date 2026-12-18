@@ -103,7 +103,8 @@
         if (!box) {
             box = el("div");
             box.id = "error";
-            document.body.insertBefore(box, $("tabs"));
+            // (Under the ribbon, over the formula bar, as Excel's message bar.)
+            document.body.insertBefore(box, $("bar"));
         }
         box.textContent = "";
         box.classList.remove("hint");

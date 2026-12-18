@@ -371,7 +371,8 @@ th.gap { box-shadow: inset calc(-1px * var(--pz, 1)) 0 0 var(--line), inset calc
 .dlg.sheetdlg .swatch.none { background: linear-gradient(to top right, #fff calc(50% - 1px), #c00000, #fff calc(50% + 1px)); }
 .dlg.sheetdlg .swatch:hover:not(:disabled) { outline: 2px solid var(--input); outline-offset: 1px; }
 .dlg.sheetdlg .swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
-#note { padding: 2px 8px; color: var(--note-fg); background: var(--note-bg); border-top: 1px solid var(--line); }
+/* (#note and #error: under the ribbon, over the formula bar, as Excel's message bar.) */
+#note { flex: none; padding: 2px 8px; color: var(--note-fg); background: var(--note-bg); border-bottom: 1px solid var(--line); }
 .empty { padding: 24px; color: #666; }
 
 /* The formula view: formulas as text in the cells. */
@@ -554,9 +555,9 @@ th { user-select: none; cursor: default; }
 .barinput { display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; white-space: pre; background: transparent; color: inherit; font: inherit; }
 #bar.open .barinput { height: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 body.busy, body.busy td, body.busy th { cursor: progress; }
-#error { display: flex; align-items: center; gap: 8px; padding: 3px 8px; color: var(--err-fg); background: var(--err-bg); border-top: 1px solid var(--err-line); }
+#error { flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 8px; color: var(--err-fg); background: var(--err-bg); border-bottom: 1px solid var(--err-line); }
 #error span { flex: 1; white-space: pre-wrap; }
-#error.hint { color: var(--info-fg); background: var(--info-bg); border-top-color: var(--info-line); }
+#error.hint { color: var(--info-fg); background: var(--info-bg); border-bottom-color: var(--info-line); }
 #error button { height: 20px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
 #error button:hover { background: var(--hover-a); }
 .menu { position: fixed; z-index: 20; min-width: 192px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-md); color: var(--fg); }
