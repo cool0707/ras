@@ -1345,7 +1345,9 @@
             for (const c of cells) px = Math.max(px, fitOfCell(v, css(c), c.rt, c.t, c.c, phoneticShown(c) && c.ph));
             if (!(v.customRows || []).includes(ar) && height(v, ar) > 0 && px > height(v, ar)) ops.push({ op: "fit", sheet, rows: [[ar, px]] });
         }
-        postEdit(ops);
+        // (A formula the editor cannot read: typed on, as Excel goes back to it after its
+        // message, `retype`.)
+        if (postEdit(ops) && !fill && /^[=+\-]/.test(text)) retype = { sheet: v, r: ar, c: ac, text, where: e.where === "bar" ? "bar" : "cell" };
     }
 
     // What Excel does to a table when a cell is typed into (オートコレクトの「テーブルに新しい行と

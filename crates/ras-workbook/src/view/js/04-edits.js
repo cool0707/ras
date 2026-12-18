@@ -18,6 +18,7 @@
     }
     function postEdit(ops, keepClip) {
         if (!editable || busy) return false;
+        retype = null;
         // (ブックの保護: the sheets stay as they are.)
         if (bookProtection && ops.some((o) => STRUCTURE_OPS.includes(o.op))) {
             showError(BOOK_PROTECTED);
@@ -37,6 +38,7 @@
     function postHistory(type) {
         if (!editable || busy) return;
         lastSets = [];
+        retype = null;
         if (runLocked()) {
             showError(T("実行モードでは、元に戻す・やり直しはできません。", "Undo and redo are not available in run mode."));
             return;
@@ -66,6 +68,9 @@
     // The cells the last edit entered something into (`{ sheet, range }`): those an error of the
     // editor's is about.
     let lastSets = [];
+    // The formula the last edit entered (`{ sheet, r, c, text, where }`): refused by the editor,
+    // it is typed on in its cell, as Excel does after its message.
+    let retype = null;
     // The cells the error shown is about, with what they held when it was shown: once one of them
     // holds something else (its formula entered again, cleared, undone), the error goes.
     let errorCells = null;
@@ -82,6 +87,7 @@
     function followError() {
         // (The edit was made: an error told later is not of its cells.)
         lastSets = [];
+        retype = null;
         const box = $("error");
         if (!errorCells || !box || box.hidden) return;
         if (errorCells.some((w) => heldIn(w.sheet, w.range) !== w.held)) {
@@ -107,7 +113,9 @@
         close.title = T("閉じる", "Close");
         close.addEventListener("click", () => {
             box.hidden = true;
-            focusGrid();
+            // (Typed on: back to what is typed.)
+            if (entry) entryInput().focus({ preventScroll: true });
+            else focusGrid();
         });
         box.hidden = false;
     }
@@ -141,6 +149,14 @@
             const where = cells.length ? `${cells.map((w) => `${/^[A-Za-z_][\w.]*$/.test(w.sheet) ? w.sheet : `'${w.sheet.replace(/'/g, "''")}'`}!${w.range}`).join(", ")}: ` : "";
             showError(where + String(m.message || T("変更できませんでした。", "Could not make the change.")), cells);
             focusGrid();
+            // (A formula refused: in its cell again, as it was typed, as Excel does.)
+            const again = retype;
+            retype = null;
+            if (again && view && data.sheets.includes(again.sheet)) {
+                if (view.sheet !== again.sheet) draw(again.sheet);
+                setSel({ kind: "cells", nr: again.r, nc: again.c, fr: again.r, fc: again.c }, true);
+                beginEntry("edit", again.text, again.where);
+            }
         }
     });
 
