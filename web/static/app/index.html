@@ -12,12 +12,18 @@
 <link rel="apple-touch-icon" href="icon.png">
 <!-- Installed (PWA): opened offline, and the workbooks of the system opened with it (file_handlers). -->
 <link rel="manifest" href="app/manifest.webmanifest">
+<!-- The window's title bar (installed, and in the window controls overlay its buttons' strip):
+     of the ribbon's gray, as the title bar the page draws. -->
+<meta name="theme-color" content="#f3f3f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#2b2b2b" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="webapp.css">
 </head>
 <body class="webapp">
 <!-- The title bar, as Excel's: the logo and the workbook's name, of the ribbon's gray. What
-     was on it (open, save, the macros, the output) is in the ribbon's ファイル menu. -->
+     was on it (open, save, the macros, the output) is in the ribbon's ファイル menu. Installed
+     (display_override: window-controls-overlay), it is the window's own: the system's one is
+     gone, and the window is dragged by it. -->
 <header class="bar titlebar">
   <img class="logo" src="icon.png" alt="RAS on web" width="20" height="20">
   <span id="book-name" class="book-name"></span>

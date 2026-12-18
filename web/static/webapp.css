@@ -140,6 +140,36 @@
     font-size: 13px;
     font-weight: 600;
 }
+/* Installed, in the window controls overlay: the title bar is the window's, in the strip the
+   system leaves beside its buttons (min / max / close), and drags the window. */
+@media (display-mode: window-controls-overlay) {
+    .webapp .titlebar {
+        box-sizing: border-box;
+        min-height: 0;
+        height: env(titlebar-area-height, 33px);
+        padding-top: 0;
+        padding-bottom: 0;
+        padding-left: calc(env(titlebar-area-x, 0px) + 12px);
+        padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
+        app-region: drag;
+        -webkit-app-region: drag;
+        user-select: none;
+    }
+    .webapp .titlebar .logo {
+        width: 16px;
+        height: 16px;
+    }
+    .webapp .titlebar .book-name {
+        font-size: 12px;
+        font-weight: 400;
+    }
+    .webapp .titlebar button,
+    .webapp .titlebar a,
+    .webapp .titlebar input {
+        app-region: no-drag;
+        -webkit-app-region: no-drag;
+    }
+}
 .webapp .book-frames,
 .webapp .book {
     background: var(--chrome);
