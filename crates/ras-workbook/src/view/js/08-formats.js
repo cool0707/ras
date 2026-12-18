@@ -224,9 +224,11 @@
     }
 
     // The boxes of the dialogs: a text, a list, whether a text is there (said where it is not).
+    // (A value or a formula: a formula box, as the formula bar is; a range, a text: a box of text.)
     function condInput(where, value, name) {
-        const input = where.appendChild(el("input"));
-        input.type = "text";
+        const formula = ["value1", "value2", "formula"].includes(name);
+        const input = formula ? formulaBox(where, "") : where.appendChild(el("input"));
+        if (!formula) input.type = "text";
         input.spellcheck = false;
         input.dataset.field = name;
         input.value = value || "";

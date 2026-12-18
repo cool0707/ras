@@ -735,10 +735,11 @@
             s.value = value;
             return s;
         };
+        // (`area`: "formula", a formula box, as the formula bar is; true, a box of lines.)
         const textOf = (page, label, value, area) => {
             const line = page.appendChild(el("label", "col"));
             line.appendChild(el("span", "lbl", label));
-            const input = line.appendChild(el(area ? "textarea" : "input"));
+            const input = area === "formula" ? formulaBox(line, "") : line.appendChild(el(area ? "textarea" : "input"));
             if (!area) input.type = "text";
             input.spellcheck = false;
             input.value = value;
@@ -752,8 +753,8 @@
         const kind = selectOf(set, T("入力値の種類:", "Allow:"), VALIDATION_KINDS, r.type);
         const blank = check(set, T("空白を無視する", "Ignore blank"), r.allowBlank);
         const op = selectOf(set, T("データ:", "Data:"), VALIDATION_OPERATORS, r.operator);
-        const f1 = textOf(set, "", operandText(r.formula1, r.type));
-        const f2 = textOf(set, "", operandText(r.formula2, r.type));
+        const f1 = textOf(set, "", operandText(r.formula1, r.type), "formula");
+        const f2 = textOf(set, "", operandText(r.formula2, r.type), "formula");
         const drop = check(set, T("ドロップダウン リストから選択する", "In-cell dropdown"), r.inCellDropdown);
         set.appendChild(el("hr"));
         const same = check(set, T("同じ入力規則が設定されたすべてのセルに変更を適用する", "Apply these changes to all other cells with the same settings"), false);

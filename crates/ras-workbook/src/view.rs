@@ -117,6 +117,7 @@ const CSS: &str = include_str!("view/view.css");
 /// the order of their numbers). Each piece goes on from the one before; none stands alone.
 const JS: &str = concat!(
     include_str!("view/js/01-grid.js"),
+    include_str!("view/js/02-formula.js"),
     include_str!("view/js/02-selection.js"),
     include_str!("view/js/03-entry.js"),
     include_str!("view/js/04-edits.js"),
