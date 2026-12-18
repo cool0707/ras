@@ -7,8 +7,8 @@
     // The connectors (drawn as lines, from where the mouse goes down to where it goes up).
     const LINES = new Set(["line", "arrow", "doubleArrow", "elbowConnector", "elbowArrow", "elbowDoubleArrow", "curvedConnector", "curvedArrow", "curvedDoubleArrow"]);
     // The freeforms of 線, drawn point by point (`freeform` edits): 曲線 a curve through the points
-    // clicked, フリーフォーム straight lines between them (and what is drawn with the mouse down),
-    // フリーハンド what is drawn with the mouse down.
+    // clicked, フリーフォーム straight lines between them (a drag pulls out the handles of a curve,
+    // as a pen draws Bézier curves), フリーハンド what is drawn with the mouse down.
     const FREEFORMS = new Set(["curve", "freeform", "scribble"]);
     // The size Excel 2021 gives a shape put with a click (a line goes across a square of 96).
     const clickSize = (kind) =>
@@ -125,8 +125,11 @@
         // (Its points being edited: the edit goes on, the point selected still so.)
         if (p.points !== undefined && !rest.length) {
             editPoints(found[0]);
-            if (pointsEdit && p.points && pointsEdit.paths[p.points[0]] && pointsEdit.paths[p.points[0]].segs[p.points[1]]) {
+            const there = (q) => !!q && !!pointsEdit.paths[q[0]] && !!pointsEdit.paths[q[0]].segs[q[1]] && pointsEdit.paths[q[0]].segs[q[1]].op !== "Z";
+            if (pointsEdit && there(p.points)) {
                 pointsEdit.sel = p.points;
+                pointsEdit.more = (p.more || []).filter(there);
+                pointsEdit.kinds = p.kinds || {};
                 unmark(found[0].box);
                 mark(found[0].box, found[0]);
             }
@@ -143,8 +146,8 @@
         for (const [name, value] of [["--new-fill", colors.fill], ["--new-line", colors.line], ["--new-conn", colors.connector]]) if (value) document.body.style.setProperty(name, value);
         loadPreviews();
         const hint = {
-            curve: T("曲線: 曲線が通る点をクリックしていきます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Curve: click the points it goes through (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
-            freeform: T("フリーフォーム: クリックで直線の角を、ドラッグで自由な線を描きます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Esc で取り消し）", "Freeform: click for the corners of straight lines, drag to draw freely (double-click or Enter to end, click the first point to close it; Esc to cancel)"),
+            curve: T("曲線: 曲線が通る点をクリックしていきます（ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Ctrl+Z で点を 1 つ戻し、Ctrl+Y でやり直し。Esc で取り消し）", "Curve: click the points it goes through (double-click or Enter to end, click the first point to close it; Ctrl+Z takes back a point, Ctrl+Y puts it again; Esc to cancel)"),
+            freeform: T("フリーフォーム: クリックで直線の角を、ドラッグでハンドルを引き出して曲線を描きます（Shift で 45° ごと。ダブルクリックか Enter で終わり、始点をクリックすると閉じた図形。Ctrl+Z で点を 1 つ戻し、Ctrl+Y でやり直し。Esc で取り消し）", "Freeform: click for the corners of straight lines, drag to pull out the handles of a curve (Shift: by 45°; double-click or Enter to end, click the first point to close it; Ctrl+Z takes back a point, Ctrl+Y puts it again; Esc to cancel)"),
             scribble: T("フリーハンド: ドラッグして描きます（始点に戻ると閉じた図形。Esc で取り消し）", "Scribble: drag to draw (back at the first point it is closed; Esc to cancel)"),
         }[kind];
         showError(hint || T(`${shapeName(kind)}: シートをドラッグして描きます（クリックすると既定の大きさ。Esc で取り消し）`, `${shapeName(kind)}: drag on the sheet to draw it (click for the default size, Esc to cancel)`));
@@ -304,7 +307,7 @@
         );
     document.addEventListener("mousemove", (e) => {
         if (drawingShape && drawingShape.points) {
-            freeformMove(drawingShape, ...sheetPoint(e));
+            freeformMove(drawingShape, ...sheetPoint(e), e.shiftKey);
             return;
         }
         if (drawingShape && drawingShape.start) {
@@ -361,19 +364,29 @@
     });
 
     // ---- 曲線, フリーフォーム, フリーハンド: `d.points` (those fixed), `d.now` (where the mouse is:
-    // the next point of a curve or a freeform), `d.down` (the mouse down, drawing freely).
+    // the next point of a curve or a freeform), `d.down` (the mouse down: drawing freely, or
+    // pulling out a handle). フリーフォーム is drawn as a pen draws: its points `{ p, in, out }`
+    // (the point and the handles of the curves into it and out of it; none for a corner), a
+    // drag pulling out both handles of the point it began at. Ctrl+Z takes the last point back
+    // (`d.undone`), Ctrl+Y puts it again.
     // How near the first point a click (or the end of a scribble) closes the shape (px on the screen).
     const CLOSE_PX = 6;
+    const isPen = (d) => d.kind === "freeform";
+    const pointOf = (d, q) => (isPen(d) ? q.p : q);
     function nearFirst(d, x, y) {
-        const [x0, y0] = d.points[0];
+        const [x0, y0] = pointOf(d, d.points[0]);
         return d.points.length >= 3 && Math.hypot(x - x0, y - y0) * Z() <= CLOSE_PX;
     }
+    function freeGhost(d) {
+        d.ghost = view.layer.appendChild(el("div", "objghost free"));
+        d.ghost.innerHTML = '<svg width="1" height="1"><path/></svg><svg class="pen" width="1" height="1"><path/><g></g></svg>';
+    }
     function freeformDown(d, x, y, clicks) {
-        if (!d.points) {
-            d.points = [[x, y]];
+        const point = (q) => (isPen(d) ? { p: q, in: null, out: null } : q);
+        if (!d.points || !d.points.length) {
+            d.points = [point([x, y])];
             d.now = [x, y];
-            d.ghost = view.layer.appendChild(el("div", "objghost free"));
-            d.ghost.innerHTML = '<svg width="1" height="1"><path/></svg>';
+            if (!d.ghost) freeGhost(d);
         } else if (clicks >= 2) {
             // A double-click: the end (the point of its first click is there already).
             finishFreeform(false);
@@ -382,17 +395,33 @@
             finishFreeform(true);
             return;
         } else {
-            d.points.push([x, y]);
+            d.points.push(point([x, y]));
             d.now = [x, y];
         }
+        d.undone = [];
         d.down = d.kind !== "curve";
         drawFreeform(d);
     }
-    function freeformMove(d, x, y) {
+    function freeformMove(d, x, y, shift) {
         d.now = [x, y];
-        const last = d.points[d.points.length - 1];
-        // Drawn freely: a point every few pixels on the screen.
-        if (d.down && Math.hypot(x - last[0], y - last[1]) * Z() >= 3) d.points.push([x, y]);
+        if (d.down && isPen(d)) {
+            // The handles of the point: the one out of it where the mouse is, the one into it
+            // opposite (Shift: at 45° steps).
+            const a = d.points[d.points.length - 1];
+            let [dx, dy] = [x - a.p[0], y - a.p[1]];
+            if (shift) {
+                const [len, t] = [Math.hypot(dx, dy), Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)];
+                [dx, dy] = [len * Math.cos(t), len * Math.sin(t)];
+            }
+            if (Math.hypot(dx, dy) * Z() >= 3) {
+                a.out = [a.p[0] + dx, a.p[1] + dy];
+                a.in = [a.p[0] - dx, a.p[1] - dy];
+            } else a.in = a.out = null;
+        } else if (d.down) {
+            // Drawn freely: a point every few pixels on the screen.
+            const last = d.points[d.points.length - 1];
+            if (Math.hypot(x - last[0], y - last[1]) * Z() >= 3) d.points.push([x, y]);
+        }
         drawFreeform(d);
     }
     function freeformUp(d) {
@@ -401,6 +430,28 @@
         if (d.kind === "scribble") {
             const [x, y] = d.points[d.points.length - 1];
             finishFreeform(d.points.length > 3 && nearFirst(d, x, y));
+        } else drawFreeform(d);
+    }
+    // Ctrl+Z (`redo`: Ctrl+Y) while a curve or a freeform is drawn: its last point taken back
+    // (put again).
+    function freeformHistory(redo) {
+        const d = drawingShape;
+        if (!d || d.down || !FREEFORMS.has(d.kind) || d.kind === "scribble") return;
+        if (redo) {
+            if (!d.undone || !d.undone.length) return;
+            if (!d.points) d.points = [];
+            d.points.push(d.undone.pop());
+            if (!d.ghost) freeGhost(d);
+        } else {
+            if (!d.points || !d.points.length) return;
+            (d.undone || (d.undone = [])).push(d.points.pop());
+        }
+        if (d.points.length) drawFreeform(d);
+        else {
+            // (None left: drawn again from the next click.)
+            d.points = null;
+            if (d.ghost) d.ghost.remove();
+            d.ghost = null;
         }
     }
     // The points of the shape so far (with where the mouse is, the next point).
@@ -424,14 +475,43 @@
         }
         return closed ? `${d}Z` : d;
     }
+    // The segments of a pen's points (as 頂点の編集 has them: `{ op, pts }`): a curve where one
+    // of its ends has a handle, else a line; closed back to the first point.
+    function penSegs(list, closed) {
+        const join = (a, b) => (a.out || b.in ? { op: "C", pts: [(a.out || a.p).slice(), (b.in || b.p).slice(), b.p.slice()] } : { op: "L", pts: [b.p.slice()] });
+        const segs = [{ op: "M", pts: [list[0].p.slice()] }];
+        for (let i = 1; i < list.length; i++) segs.push(join(list[i - 1], list[i]));
+        if (closed && list.length > 2) segs.push(join(list[list.length - 1], list[0]), { op: "Z", pts: [] });
+        return segs;
+    }
     function drawFreeform(d) {
-        const pts = freeformPoints(d);
-        d.ghost.querySelector("path").setAttribute("d", freeformPath(pts, d.kind === "curve", false));
+        const [line, pen] = d.ghost.querySelectorAll("svg");
+        if (!isPen(d)) {
+            line.querySelector("path").setAttribute("d", freeformPath(freeformPoints(d), d.kind === "curve", false));
+            return;
+        }
+        // (The next one to where the mouse is, as it will go from the last point's handle.)
+        const list = d.down ? d.points : [...d.points, { p: d.now, in: null, out: null }];
+        line.querySelector("path").setAttribute("d", pointsPath([{ segs: penSegs(list, false) }]));
+        // The handles of the last point, and its points.
+        const a = d.points[d.points.length - 1];
+        const f = (v) => Math.round(v * 100) / 100;
+        let lines = "";
+        let dots = "";
+        for (const h of [a.in, a.out]) {
+            if (!h) continue;
+            lines += `M${f(a.p[0])} ${f(a.p[1])}L${f(h[0])} ${f(h[1])}`;
+            dots += `<circle class="handle" cx="${f(h[0])}" cy="${f(h[1])}"/>`;
+        }
+        for (const q of d.points) dots += `<rect class="${q === a ? "last" : ""}" x="${f(q.p[0])}" y="${f(q.p[1])}"/>`;
+        pen.querySelector("path").setAttribute("d", lines);
+        pen.querySelector("g").innerHTML = dots;
     }
     // The freeform drawn put on the sheet: in the box of its points, `closed` (filled) or a line.
     function finishFreeform(closed) {
         const d = drawingShape;
         if (!d || !d.points) return;
+        if (isPen(d)) return finishPen(d, closed);
         const pts = d.kind === "scribble" || d.down ? d.points : d.points.filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
         stopDrawing();
         swallowClick = true;
@@ -445,12 +525,57 @@
         pickAfter(null);
         postEdit([{ op: "shape", sheet: view.sheet.name, shape: "freeform", ...anchorOf(x0, y0), width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), points, closed, smooth: d.kind === "curve" }]);
     }
+    // A pen's freeform put: straight, by its points; with curves, by its paths too (in the box
+    // of its outline, as 頂点の編集 puts one).
+    function finishPen(d, closed) {
+        const list = d.points.filter((a, i, all) => i === 0 || a.in || a.out || a.p[0] !== all[i - 1].p[0] || a.p[1] !== all[i - 1].p[1]);
+        stopDrawing();
+        swallowClick = true;
+        setTimeout(() => (swallowClick = false));
+        if (list.length < 2) return;
+        const segs = penSegs(list, closed);
+        const [b0, b1] = outlineBox([{ segs }]);
+        const [x0, y0] = [Math.max(0, b0[0]), Math.max(0, b0[1])];
+        const [w, h] = [b1[0] - x0, b1[1] - y0];
+        if (w < 1 && h < 1) return;
+        const r = (v) => Math.round(v * 100) / 100;
+        const at = ([x, y]) => [r(Math.max(0, x - x0)), r(Math.max(0, y - y0))];
+        const op = { op: "shape", sheet: view.sheet.name, shape: "freeform", ...anchorOf(x0, y0), width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), points: list.map((a) => at(a.p)), closed, smooth: false };
+        if (segs.some((s) => s.op === "C")) {
+            const [pw, ph] = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))];
+            op.paths = [{ w: pw, h: ph, c: segs.map((s) => [s.op, ...s.pts.flatMap(([x, y]) => [r(x - x0), r(y - y0)])]) }];
+        }
+        pickAfter(null);
+        postEdit([op]);
+    }
+    // The box of the outline of paths (`{ segs }`): [[left, top], [right, bottom]].
+    function outlineBox(paths) {
+        let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+        const take = ([x, y]) => {
+            [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+        };
+        for (const path of paths) {
+            let from = null;
+            for (const seg of path.segs) {
+                if (seg.op === "C") for (let k = 1; k <= 24; k++) take(bezierAt(from, ...seg.pts, k / 24));
+                else if (seg.op !== "Z") take(segEnd(seg));
+                if (seg.op !== "Z") from = segEnd(seg);
+            }
+        }
+        return [
+            [x0, y0],
+            [x1, y1],
+        ];
+    }
 
     // ---- 頂点の編集: the points of a freeform (`obj.freeform`: its paths, in the units of each
     // path's box) dragged, its curves' control points with them, points added and deleted (Ctrl+
     // click, or the menu), as Excel edits them. `pointsEdit`: { obj, paths: [{ fill, stroke, segs:
     // [{ op: "M" | "L" | "C" | "Z", pts: [[x, y], ...] (px of the shape's box) }] }], sel: [path,
-    // seg] (the point selected) }. Each change is put at once; the edit goes on after it.
+    // seg] (the point selected, whose handles are shown), more: [[path, seg]] (the others
+    // selected with Shift: moved, deleted and lined up with it), kinds: { "path:seg": kind } (the
+    // kind a point was given: "anchor", "smooth", "corner") }. Each change is put at once (and
+    // undone one by one, the edit going on); the edit goes on after it.
     const canEditPoints = (obj) => !!obj && !!obj.freeform && movable(obj) && !obj.rot;
     function editPoints(obj) {
         if (!canEditPoints(obj) || !obj.box || !editable || busy) return;
@@ -466,9 +591,100 @@
             });
             return { fill: p.fill, stroke: p.stroke, segs };
         });
-        pointsEdit = { obj, paths, sel: null };
+        pointsEdit = { obj, paths, sel: null, more: [], kinds: {} };
         unmark(obj.box);
         mark(obj.box, obj);
+    }
+    // The points selected: the one whose handles are shown first.
+    const samePoint = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
+    function selectedPoints() {
+        const pe = pointsEdit;
+        if (!pe || !pe.sel) return [];
+        return [pe.sel, ...pe.more.filter((q) => !samePoint(q, pe.sel))];
+    }
+    // The kind of a point: アンカーポイント (no handles: the lines and curves meet at it),
+    // スムーズポイント (its handles on one line: the curve goes smoothly through it), コーナー
+    // ポイント (its handles each its own way). As it was given, else as its handles are.
+    function pointKind(p, i) {
+        const pe = pointsEdit;
+        const path = pe.paths[p];
+        const at = segEnd(path.segs[i]);
+        const hs = controlsOf(path, i)
+            .map(([s, k]) => path.segs[s].pts[k])
+            .filter((c) => Math.hypot(c[0] - at[0], c[1] - at[1]) > 0.5);
+        if (!hs.length) return "anchor";
+        const given = pe.kinds[`${p}:${i}`];
+        if (given === "smooth" || given === "corner") return given;
+        if (hs.length < 2) return "corner";
+        const [a, b] = hs.map((c) => [c[0] - at[0], c[1] - at[1]]);
+        const cross = (a[0] * b[1] - a[1] * b[0]) / (Math.hypot(...a) * Math.hypot(...b));
+        return Math.abs(cross) < 0.02 && a[0] * b[0] + a[1] * b[1] < 0 ? "smooth" : "corner";
+    }
+    // The segments into and out of a point (-1: none, or a line it cannot curve: a path's close).
+    function sidesOf(path, i) {
+        const segs = path.segs;
+        const shut = closing(path);
+        const into = i === 0 ? shut : i;
+        const out = segs[i + 1] && segs[i + 1].op !== "Z" ? i + 1 : -1;
+        return [into, out];
+    }
+    // The points given a kind: アンカーポイント without handles (a curve with none left a line),
+    // スムーズポイント its handles on the line across it (as long as they were, else a third of
+    // the way to the points before and after), コーナーポイント handles toward the points before
+    // and after (those it has kept).
+    function setPointKind(list, kind) {
+        const pe = pointsEdit;
+        const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+        const unit = (v) => {
+            const n = Math.hypot(...v);
+            return n > 1e-9 ? [v[0] / n, v[1] / n] : null;
+        };
+        for (const [p, i] of list) {
+            const path = pe.paths[p];
+            const segs = path.segs;
+            const at = segEnd(segs[i]).slice();
+            const [into, out] = sidesOf(path, i);
+            const startOf = (s) => segEnd(segs[s - 1]);
+            pe.kinds[`${p}:${i}`] = kind;
+            if (kind === "anchor") {
+                if (into >= 0 && segs[into].op === "C") segs[into].pts[1] = at.slice();
+                if (out >= 0 && segs[out].op === "C") segs[out].pts[0] = at.slice();
+                // (A curve without handles at either end: a line.)
+                for (const s of [into, out]) {
+                    if (s < 0 || segs[s].op !== "C") continue;
+                    const [c1, c2, end] = segs[s].pts;
+                    const from = startOf(s);
+                    if (samePoint(c1, from) && samePoint(c2, end)) segs[s] = { op: "L", pts: [end] };
+                }
+                continue;
+            }
+            const prev = into >= 0 ? startOf(into) : null;
+            const next = out >= 0 ? segEnd(segs[out]) : null;
+            const hIn = into >= 0 && segs[into].op === "C" ? segs[into].pts[1] : null;
+            const hOut = out >= 0 && segs[out].op === "C" ? segs[out].pts[0] : null;
+            const len = (h, far) => (h && Math.hypot(...sub(h, at)) > 0.5 ? Math.hypot(...sub(h, at)) : far ? Math.hypot(...sub(far, at)) / 3 : 0);
+            const [lenIn, lenOut] = [len(hIn, prev), len(hOut, next)];
+            let [dirIn, dirOut] = [null, null];
+            if (kind === "smooth") {
+                // Along the handles it has, else the line from the point before to the next.
+                const across = unit(hIn && hOut && lenIn > 0.5 && lenOut > 0.5 && Math.hypot(...sub(hIn, at)) > 0.5 && Math.hypot(...sub(hOut, at)) > 0.5 ? sub(hOut, hIn) : sub(next || at, prev || at));
+                if (!across) continue;
+                [dirIn, dirOut] = [[-across[0], -across[1]], across];
+            } else {
+                const keep = (h) => (h && Math.hypot(...sub(h, at)) > 0.5 ? unit(sub(h, at)) : null);
+                dirIn = keep(hIn) || (prev && unit(sub(prev, at)));
+                dirOut = keep(hOut) || (next && unit(sub(next, at)));
+            }
+            if (into >= 0 && dirIn && lenIn > 0) {
+                if (segs[into].op === "L") segs[into] = { op: "C", pts: [startOf(into).slice(), at.slice(), at.slice()] };
+                segs[into].pts[1] = [at[0] + dirIn[0] * lenIn, at[1] + dirIn[1] * lenIn];
+            }
+            if (out >= 0 && dirOut && lenOut > 0) {
+                if (segs[out].op === "L") segs[out] = { op: "C", pts: [at.slice(), next.slice(), next.slice()] };
+                segs[out].pts[0] = [at[0] + dirOut[0] * lenOut, at[1] + dirOut[1] * lenOut];
+            }
+        }
+        putPoints();
     }
     function endPoints() {
         if (!pointsEdit) return;
@@ -551,24 +767,51 @@
             for (const i of vertices(path)) {
                 const [x, y] = segEnd(path.segs[i]);
                 const v = frame.appendChild(el("div", "ptvertex"));
-                if (pe.sel && pe.sel[0] === p && pe.sel[1] === i) v.classList.add("on");
+                const me = [p, i];
+                if (selectedPoints().some((q) => samePoint(q, me))) v.classList.add("on");
                 Object.assign(v.style, { left: `${x}px`, top: `${y}px` });
-                v.title = T("頂点（ドラッグで移動、Ctrl+クリックで削除）", "Point (drag to move it; Ctrl+click to delete it)");
+                v.title = T("頂点（ドラッグで移動、Shift+クリックで複数選択、Ctrl+クリックで削除、右クリックで頂点の種類）", "Point (drag to move it; Shift+click to select several; Ctrl+click to delete it; right-click for its kind)");
                 v.addEventListener("mousedown", (e) => {
                     if (e.button !== 0) return;
                     e.preventDefault();
                     e.stopPropagation();
                     if (e.ctrlKey) {
-                        deletePoint(p, i);
+                        deletePoints([me]);
                         return;
                     }
-                    pe.sel = [p, i];
-                    dragPoint(e, frame, () => segEnd(path.segs[i]), (dx, dy) => movePoint(path, i, dx, dy), [p, i]);
+                    const all = selectedPoints();
+                    const picked = all.some((q) => samePoint(q, me));
+                    // Shift: added to the points selected, or taken out of them.
+                    if (e.shiftKey) {
+                        const rest = all.filter((q) => !samePoint(q, me));
+                        if (picked) [pe.sel, pe.more] = [rest[0] || null, rest.slice(1)];
+                        else [pe.sel, pe.more] = [me, all];
+                        drawPoints(frame);
+                        return;
+                    }
+                    // One of those selected: moved with the others.
+                    [pe.sel, pe.more] = picked ? [me, all.filter((q) => !samePoint(q, me))] : [me, []];
+                    const group = selectedPoints();
+                    dragPoint(e, frame, () => segEnd(path.segs[i]), (dx, dy) => group.forEach(([gp, gi]) => movePoint(pe.paths[gp], gi, dx, dy)), group);
                 });
                 v.addEventListener("contextmenu", (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    showMenu(e.clientX, e.clientY, [[T("頂点の削除", "Delete Point"), () => deletePoint(p, i), "Ctrl+クリック"], null, [T("頂点編集の終了", "Exit Edit Point"), endPoints, "Esc"]]);
+                    // (One of those selected: for all of them.)
+                    if (!selectedPoints().some((q) => samePoint(q, me))) [pe.sel, pe.more] = [me, []];
+                    const list = selectedPoints();
+                    const kind = pointKind(p, i);
+                    const kindItem = (k, label) => [label, () => setPointKind(list, k), "", kind === k];
+                    drawPoints(frame);
+                    showMenu(e.clientX, e.clientY, [
+                        [T("頂点の削除", "Delete Point"), () => deletePoints(list), "Ctrl+クリック"],
+                        null,
+                        kindItem("anchor", T("アンカーポイント", "Anchor Point")),
+                        kindItem("smooth", T("スムーズポイント", "Smooth Point")),
+                        kindItem("corner", T("コーナーポイント", "Corner Point")),
+                        null,
+                        [T("頂点編集の終了", "Exit Edit Point"), endPoints, "Esc"],
+                    ]);
                 });
             }
         });
@@ -583,15 +826,27 @@
                     if (e.button !== 0) return;
                     e.preventDefault();
                     e.stopPropagation();
+                    // スムーズポイント: the other handle turned with it, on the same line (as long
+                    // as it was).
+                    const smooth = pointKind(...pe.sel) === "smooth";
+                    const other = controlsOf(path, pe.sel[1]).find(([s2, k2]) => s2 !== s || k2 !== k);
+                    const at = segEnd(path.segs[pe.sel[1]]);
                     dragPoint(
                         e,
                         frame,
                         () => path.segs[s].pts[k],
                         (dx, dy) => {
                             const q = path.segs[s].pts[k];
-                            path.segs[s].pts[k] = [q[0] + dx, q[1] + dy];
+                            const now = [q[0] + dx, q[1] + dy];
+                            path.segs[s].pts[k] = now;
+                            if (!smooth || !other) return;
+                            const o = path.segs[other[0]].pts[other[1]];
+                            const len = Math.hypot(o[0] - at[0], o[1] - at[1]);
+                            const v = [at[0] - now[0], at[1] - now[1]];
+                            const n = Math.hypot(...v);
+                            if (n > 1e-9) path.segs[other[0]].pts[other[1]] = [at[0] + (v[0] / n) * len, at[1] + (v[1] / n) * len];
                         },
-                        null,
+                        [],
                     );
                 });
             }
@@ -618,7 +873,7 @@
     // How near (px on the screen) a point dragged goes to the line across or down another one.
     const SNAP_PX = 6;
     // Where a point dragged to `[x, y]` (px of the shape's box) goes: across or down from another
-    // vertex near it (not the one dragged, `skip`: [path, seg]), and with 枠線に合わせる (or Alt)
+    // vertex near it (not those dragged, `skip`: [[path, seg]]), and with 枠線に合わせる (or Alt)
     // to a border of the cells; with the lines it was put on (`guides`).
     function snapPoint(x, y, skip, grid) {
         const pe = pointsEdit;
@@ -632,7 +887,7 @@
         };
         pe.paths.forEach((path, p) => {
             for (const i of vertices(path)) {
-                if (skip && skip[0] === p && skip[1] === i) continue;
+                if ((skip || []).some((q) => q[0] === p && q[1] === i)) continue;
                 const q = segEnd(path.segs[i]);
                 offer(0, q[0], q);
                 offer(1, q[1], q);
@@ -680,11 +935,25 @@
         document.addEventListener("mouseup", onUp, true);
         drawPoints(frame);
     }
-    function deletePoint(p, i) {
+    // The points `list` deleted (as many as the paths can lose: a line keeps two, a closed
+    // shape three).
+    function deletePoints(list) {
+        const pe = pointsEdit;
+        // (From the last of each path: the others keep where they are.)
+        const order = list.slice().sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+        let done = false;
+        for (const [p, i] of order) done = removePoint(p, i) || done;
+        if (!done) return;
+        pe.sel = null;
+        pe.more = [];
+        pe.kinds = {};
+        putPoints();
+    }
+    function removePoint(p, i) {
         const pe = pointsEdit;
         const path = pe.paths[p];
         const closed = path.segs[path.segs.length - 1].op === "Z";
-        if (vertices(path).length <= (closed ? 3 : 2)) return;
+        if (vertices(path).length <= (closed ? 3 : 2)) return false;
         const segs = path.segs;
         const shut = closing(path);
         if (i === 0) {
@@ -701,8 +970,7 @@
             if (segs[i].op === "C" && segs[i + 1] && segs[i + 1].op === "C") segs[i + 1].pts[0] = segs[i].pts[0];
             segs.splice(i, 1);
         }
-        pe.sel = null;
-        putPoints();
+        return true;
     }
     // A vertex added where the path was clicked (`at`): on the segment nearest it, split there.
     function addPoint(at) {
@@ -739,7 +1007,35 @@
             segs.splice(best.i, 1, { op: "C", pts: [a, ab, m] }, { op: "C", pts: [bc, c, p3] });
         } else segs.splice(best.i, 0, { op: "L", pts: [best.q] });
         pe.sel = [best.p, best.i];
+        pe.more = [];
+        pe.kinds = {};
         putPoints();
+    }
+    // 配置 while points are edited: the points selected lined up (or spread evenly between the
+    // first and the last), as the objects are.
+    function alignPoints(how) {
+        const pe = pointsEdit;
+        const list = selectedPoints().map(([p, i]) => ({ p, i, at: segEnd(pe.paths[p].segs[i]) }));
+        if (list.length < (how.startsWith("spread") ? 3 : 2) || busy) return;
+        const k = ["left", "center", "right", "spreadH"].includes(how) ? 0 : 1;
+        const vals = list.map((q) => q.at[k]);
+        const [lo, hi] = [Math.min(...vals), Math.max(...vals)];
+        const to = new Map();
+        if (how === "left" || how === "top") list.forEach((q) => to.set(q, lo));
+        else if (how === "right" || how === "bottom") list.forEach((q) => to.set(q, hi));
+        else if (how === "center" || how === "middle") list.forEach((q) => to.set(q, (lo + hi) / 2));
+        else {
+            const order = list.slice().sort((a, b) => a.at[k] - b.at[k]);
+            order.forEach((q, n) => to.set(q, lo + ((hi - lo) * n) / (order.length - 1)));
+        }
+        let moved = false;
+        for (const q of list) {
+            const by = to.get(q) - q.at[k];
+            if (Math.abs(by) < 0.01) continue;
+            movePoint(pe.paths[q.p], q.i, k ? 0 : by, k ? by : 0);
+            moved = true;
+        }
+        if (moved) putPoints();
     }
     function bezierAt(p0, c1, c2, p3, t) {
         const u = 1 - t;
@@ -752,18 +1048,7 @@
         const pe = pointsEdit;
         const obj = pe.obj;
         if (!view || busy || !obj.box) return;
-        let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-        const take = ([x, y]) => {
-            [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
-        };
-        for (const path of pe.paths) {
-            let from = null;
-            for (const seg of path.segs) {
-                if (seg.op === "C") for (let k = 1; k <= 24; k++) take(bezierAt(from, ...seg.pts, k / 24));
-                else if (seg.op !== "Z") take(segEnd(seg));
-                if (seg.op !== "Z") from = segEnd(seg);
-            }
-        }
+        const [[x0, y0], [x1, y1]] = outlineBox(pe.paths);
         const b = boxOfObject(obj.box);
         const [w, h] = [Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0))];
         const r = (v) => Math.round(v * 100) / 100;
@@ -771,7 +1056,7 @@
         const back = ([x, y]) => [r(obj.flipH ? w - (x - x0) : x - x0), r(obj.flipV ? h - (y - y0) : y - y0)];
         const paths = pe.paths.map((path) => ({ w, h, c: path.segs.map((s) => [s.op, ...s.pts.flatMap(back)]) }));
         pickAfter(keyOf(obj));
-        remember({ pickObj: { ...saved.pickObj, points: pe.sel } });
+        remember({ pickObj: { ...saved.pickObj, points: pe.sel, more: pe.more, kinds: pe.kinds } });
         if (!postEdit([{ op: "object", sheet: view.sheet.name, ...target(obj), ...anchorOf(Math.max(0, b.x + x0), Math.max(0, b.y + y0)), width: w, height: h, paths }])) endPoints();
     }
 
@@ -1778,6 +2063,7 @@
     const alignable = () => selectedObjects().filter((o) => movable(o) && o.box);
     // `how`: left, center, right, top, middle, bottom; spreadH, spreadV (three or more).
     function alignObjects(how) {
+        if (pointsEdit) return alignPoints(how);
         const list = alignable().map((obj) => ({ obj, ...seenBox(obj) }));
         if (list.length < (how.startsWith("spread") ? 3 : 2) || busy) return;
         const min = (k) => Math.min(...list.map((o) => o[k]));

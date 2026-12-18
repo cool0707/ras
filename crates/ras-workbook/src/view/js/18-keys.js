@@ -469,6 +469,13 @@
             askGoTo();
             return;
         }
+        // A curve or a freeform being drawn: Ctrl+Z takes its last point back, Ctrl+Y (or
+        // Ctrl+Shift+Z) puts it again.
+        if (drawingShape && ctrl && !e.altKey && (key === "z" || key === "Z" || key === "y" || key === "Y")) {
+            e.preventDefault();
+            freeformHistory(key === "y" || key === "Y" || e.shiftKey);
+            return;
+        }
         // A freeform being drawn: Enter ends it.
         if (drawingShape && drawingShape.points && key === "Enter") {
             e.preventDefault();
@@ -484,7 +491,7 @@
         }
         if (pointsEdit && pointsEdit.sel && (key === "Delete" || key === "Backspace")) {
             e.preventDefault();
-            deletePoint(...pointsEdit.sel);
+            deletePoints(selectedPoints());
             return;
         }
         // A shape being drawn: Esc stops.

@@ -1731,8 +1731,9 @@
             title: T("オブジェクトの配置", "Align"),
             menu: (anchor) => {
                 const pop = openPop(anchor, "aligns");
-                // (Two or more objects selected: lined up; three or more: spread.)
-                const n = alignable().length;
+                // (Two or more objects selected: lined up; three or more: spread. The points of
+                // a freeform being edited: those selected.)
+                const n = pointsEdit ? selectedPoints().length : alignable().length;
                 ALIGNS.forEach((group, i) => {
                     if (i) pop.appendChild(el("hr"));
                     for (const [how, iconName, label, title] of group) {

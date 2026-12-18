@@ -427,6 +427,12 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objghost.free { left: 0; top: 0; width: 0; height: 0; border: 0; overflow: visible; }
 .objghost.free svg { left: 0; top: 0; }
 .objghost.free path { fill: none; stroke: var(--new-line, #0a111d); stroke-width: calc(1.33px * var(--pz, 1)); }
+/* フリーフォーム drawn as a pen draws: its points, and the handles of the last one. */
+.objghost.free svg.pen { opacity: 1; }
+.objghost.free svg.pen path { stroke: #555; stroke-width: calc(1px * var(--pz, 1)); }
+.objghost.free svg.pen circle { r: calc(3.5px * var(--pz, 1)); fill: #fff; stroke: #000; stroke-width: calc(1px * var(--pz, 1)); }
+.objghost.free svg.pen rect { width: calc(6px * var(--pz, 1)); height: calc(6px * var(--pz, 1)); transform: translate(calc(-3px * var(--pz, 1)), calc(-3px * var(--pz, 1))); transform-box: fill-box; fill: #000; stroke: #fff; stroke-width: calc(1px * var(--pz, 1)); }
+.objghost.free svg.pen rect.last { fill: #fff; stroke: #000; }
 .objghost line { stroke: var(--accent); stroke-width: calc(1.5px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }
 body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .shape { position: absolute; box-sizing: border-box; }
@@ -540,6 +546,8 @@ body.busy, body.busy td, body.busy th { cursor: progress; }
 .menu button kbd { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--muted-fg); font: inherit; vertical-align: baseline; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
 .menu button:disabled { color: var(--disabled-fg); cursor: default; }
+.menu button.choice span::before { content: ""; display: inline-block; width: 18px; }
+.menu button.choice.checked span::before { content: "✓"; }
 .menu hr { margin: 4px -4px; border: 0; border-top: 1px solid var(--border); }
 /* 挿入 > 図形: Excel's gallery, 12 shapes a row, its groups under lines (scrolled when it is taller than the window). */
 .menu.shapes { width: 316px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px 8px; }

@@ -2577,6 +2577,23 @@ fn objects_filled_lined_turned_and_reordered() {
         .unwrap_err()
         .contains("points")
     );
+    // A pen drawing (ドラッグでハンドルを出した曲線): its paths come with the points, and are kept.
+    let pen = edit(
+        r#"{"op":"shape","shape":"freeform","at":"A20","points":[[0,0],[40,0]],"paths":[{"w":40,"h":30,"c":[["M",0,0],["C",10,30,30,30,40,0]]}]}"#,
+    );
+    let drawn = shape(&pen, "フリーフォーム: 図形 2");
+    assert!(
+        drawn.contains(r#"<a:path w="381000" h="285750"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:cubicBezTo><a:pt x="95250" y="285750"/><a:pt x="285750" y="285750"/><a:pt x="381000" y="0"/></a:cubicBezTo></a:path>"#),
+        "{drawn}"
+    );
+    assert!(drawn.contains("<a:noFill/>"), "{drawn}");
+    assert!(
+        parse_ops(
+            &json!({"op":"shape","shape":"freeform","at":"A1","points":[[0,0],[1,1]],"paths":[{"w":1,"h":1,"c":[["L",0,0]]}]}),
+            Some("Data")
+        )
+        .is_err()
+    );
 
     // The width alone keeps the line's color; the arrow's head stays.
     let arrow = edit(r#"{"op":"shape","shape":"arrow","at":"A20","width":40}"#);
