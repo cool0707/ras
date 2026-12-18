@@ -13,9 +13,12 @@ ras run Report.rebuildReport                          # 実行する（モジュ
 ras run ask --msgbox vbYes --inputbox "2026/4"        # ダイアログの応答を、表示される順に指定する
 ras run Report.rebuildReport --json                   # 結果を JSON で出力する
 ras run Report.rebuildReport --view                   # 実行後のブックをグリッドで表示する HTML も作る
+ras run --vba Legacy.xlsm Module1.Main                # プロジェクトなしで、ブックの VBA を変換して実行する（試験的）
 ```
 
 `debug.print` の出力、表示したダイアログと応答、実行時エラー（VBA のエラー番号・説明・`.ras` の位置）に続けて、変更されたセルを表示します。変更されたブックは `build/debug/workbooks/` に保存します。
+
+`--vba <ブック>` は、RAS のプロジェクトではなく、ブックに入っている VBA を RAS に変換して動かします（試験的。仕様 §14.10.12）。変換できなかった文は、そこに届いたときに実行時エラーになり、それまでの処理は動きます。変換の結果（動かないプロシージャ・文の一覧）は、実行の前に標準エラーに出ます。変換したプロジェクトは一時フォルダーに書きます（`--vba-dir <フォルダー>` で場所を指定できます）。元のブックは書き換えません。
 
 ```
 rows 3

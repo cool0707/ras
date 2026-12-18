@@ -13,9 +13,12 @@ ras run Report.rebuildReport                          # run one (the module name
 ras run ask --msgbox vbYes --inputbox "2026/4"        # give dialog responses, in the order they are shown
 ras run Report.rebuildReport --json                   # print the result as JSON
 ras run Report.rebuildReport --view                   # also make an HTML that shows the workbook after the run as a grid
+ras run --vba Legacy.xlsm Module1.Main                # without a project: convert the VBA of a workbook and run it (experimental)
 ```
 
 It shows the output of `debug.print`, the dialogs shown and their responses, and any run-time error (VBA error number, description, and the position in the `.ras`), followed by the changed cells. The changed workbook is saved in `build/debug/workbooks/`.
+
+`--vba <workbook>` runs the VBA inside a workbook instead of a RAS project, by converting it to RAS (experimental; §14.10.12 of the specification). A statement that could not be converted raises a run-time error when it is reached, and what precedes it runs. What the conversion gave (the procedures and statements that cannot run) goes to the standard error before the run. The converted project is written to a temporary folder (`--vba-dir <folder>` chooses the place). The workbook itself is not rewritten.
 
 ```
 rows 3

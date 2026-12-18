@@ -57,7 +57,7 @@ pub mod xml;
 pub use error::OvbaError;
 pub use forms::{
     export_user_form, import_user_form, is_generated_form, read_user_forms, unpack_user_forms,
-    RAS_FORM_MARKER,
+    unpack_user_forms_bytes, RAS_FORM_MARKER,
 };
 pub use opc::{
     custom_ui_callbacks, msforms_class, msforms_class_id, workbook_code_names, workbook_custom_ui,

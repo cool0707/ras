@@ -2187,6 +2187,69 @@ fn vba_arrays_in_any_run_as_in_the_vba_build() {
     );
 }
 
+const TYPED_BOUNDS: &str = r#"function sum(xs: int[]): int {
+    let t = 0;
+    for (const x of xs) t += x;
+    return t;
+}
+
+function grow(byref xs: string[]) {
+    redimPreserve(xs, lBound(xs), uBound(xs) + 1);
+    xs[uBound(xs)] = "new";
+}
+
+export function run() {
+    // VBA's `Dim a(1 To 3) As Long`: the elements are zeros, the subscripts 1..3.
+    let a: int[] = [];
+    redim(a, 1, 3);
+    console.log(a[1], lBound(a), uBound(a), a.length);
+    for (let i = 1; i <= 3; i++) a[i] = i * i;
+    a[3] += 1;
+    console.log(a[1], a[3], a[^1], sum(a));
+    // An array is a value: the copy has the same bounds.
+    const b = a;
+    b[1] = 100;
+    console.log(a[1], b[1], lBound(b));
+    let s = "";
+    try { a[0] = 1; } catch (e) { s += `low ${e.code}|`; }
+    try { a[4] = 1; } catch (e) { s += `high ${e.code}|`; }
+    console.log(s);
+    redimPreserve(a, 1, 5);
+    console.log(a[3], a[5], uBound(a));
+    let names: string[] = [];
+    redim(names, 0, 1);
+    names[1] = "x";
+    grow(names);
+    console.log(names.length, names[0] == "", names[1], names[2]);
+    const v: any = a;
+    console.log(lBound(v), uBound(v), v[2]);
+}
+"#;
+
+#[test]
+fn typed_arrays_take_the_bounds_of_redim() {
+    let files = [("Main", TYPED_BOUNDS)];
+    let (_prog, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("typedbounds", &files, &out);
+    let (stdout, stderr, ok) = p.run("Main.run", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec![
+            "0 1 3 3",
+            "1 10 10 15",
+            "1 100 1",
+            "low 9|high 9|",
+            "10 0 5",
+            "3 true x new",
+            "1 5 4",
+        ]
+    );
+}
+
 const PROPS_COUNTER: &str = r#"let n = 0;
 const labels = new Map<string, string>();
 

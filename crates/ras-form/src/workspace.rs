@@ -525,18 +525,7 @@ pub fn pull_with(
     crate::progress::collapse(&mut spec);
     crate::picker::collapse(&mut spec);
     crate::placeholder::collapse(&mut spec);
-    let decl = ras_compiler::FormDecl {
-        name: spec.form.name.clone(),
-        controls: spec
-            .controls
-            .iter()
-            .map(|c| ras_compiler::FormControl {
-                name: c.name.clone(),
-                control_type: c.control_type.trim().to_string(),
-            })
-            .collect(),
-        resizable: crate::sizing::resizable(&spec.form),
-    };
+    let decl = decl_of(&spec);
     // A form written from `forms/` was compiled from the `.ras` file: that file is the source
     // of its code, the VBA in the workbook only what it compiled to.
     let keep_code = ras_ovba::is_generated_form(&form.code) && code_path.exists();
@@ -583,6 +572,22 @@ pub fn pull_with(
         code,
         decl,
     }))
+}
+
+/// The form of a design as the compiler takes it: its name and its controls.
+pub(crate) fn decl_of(spec: &crate::FormSpec) -> ras_compiler::FormDecl {
+    ras_compiler::FormDecl {
+        name: spec.form.name.clone(),
+        controls: spec
+            .controls
+            .iter()
+            .map(|c| ras_compiler::FormControl {
+                name: c.name.clone(),
+                control_type: c.control_type.trim().to_string(),
+            })
+            .collect(),
+        resizable: crate::sizing::resizable(&spec.form),
+    }
 }
 
 /// `form.name`-style check used for new forms: a VBA identifier of at most

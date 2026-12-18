@@ -353,7 +353,16 @@ function based(rows, lb) {
     return rows;
 }
 function lowerBound(a) {
-    return a.$lb || 0;
+    return a.$lb || a.$lo || 0;
+}
+/**
+ * Marks a list as a typed array whose first element has the subscript `lo` (`redim(a, 1, n)` on an
+ * `int[]`, VBA's `ReDim a(1 To n)`). The mark is not enumerable: `length`, `for...of` and the
+ * array methods see the same list.
+ */
+function lowered(list, lo) {
+    if (lo !== 0) Object.defineProperty(list, "$lo", { value: lo, writable: true, configurable: true });
+    return list;
 }
 /** The elements of rows of columns in VBA's order (down the first column, then the next). */
 function columnMajor(rows) {
@@ -376,7 +385,10 @@ function rowAt(a, subs) {
 function toVbArray(v) {
     if (v instanceof VbArray) return v;
     if (!Array.isArray(v)) return raise(13);
-    if (v.$lb === undefined) return new VbArray([0], [v.length - 1], v.slice());
+    if (v.$lb === undefined) {
+        const lo = v.$lo || 0;
+        return new VbArray([lo], [lo + v.length - 1], v.slice());
+    }
     const lb = v.$lb;
     return new VbArray([lb, lb], [lb + v.length - 1, lb + cols(v) - 1], columnMajor(v));
 }
@@ -409,6 +421,20 @@ function redim(cur, preserve, bounds) {
     while (data.length < size) data.push(null);
     return new VbArray(lo, hi, data);
 }
+/**
+ * `redim` / `redimPreserve` of a typed array of one dimension (`int[]`): a list of `lo`..`hi` whose
+ * new elements are `zero()`, the initial value of the element type (as VBA's `ReDim` of a
+ * `Long()` gives zeros).
+ */
+function redimTyped(cur, preserve, bounds, zero) {
+    const lo = subscript(bounds[0]);
+    const hi = subscript(bounds[1]);
+    if (hi < lo) raise(9);
+    const old = preserve && Array.isArray(cur) ? cur : [];
+    const out = [];
+    for (let k = 0; k <= hi - lo; k++) out.push(k < old.length ? old[k] : zero());
+    return lowered(out, lo);
+}
 /** `erase(a)`: the array without its elements and dimensions (`IsArray` stays true; `UBound` is error 9). */
 function erase(cur) {
     if (!(cur instanceof VbArray || Array.isArray(cur))) raise(13);
@@ -433,7 +459,10 @@ function bound(a, dimension, upper) {
 }
 
 function clone(v) {
-    if (Array.isArray(v)) return v.$lb === undefined ? v.map(clone) : based(v.map(clone), v.$lb);
+    if (Array.isArray(v)) {
+        if (v.$lo !== undefined) return lowered(v.map(clone), v.$lo);
+        return v.$lb === undefined ? v.map(clone) : based(v.map(clone), v.$lb);
+    }
     if (v instanceof VbArray) return new VbArray(v.lo.slice(), v.hi.slice(), v.data.map(clone));
     if (v instanceof Struct) {
         const out = new v.constructor();
@@ -864,12 +893,15 @@ function charCode(s, i) {
 
 /** Checks an array index: outside the array is error 9, as in VBA. */
 function ix(a, i) {
-    if (a == null || !(i >= 0 && i < a.length)) raise(9, `${i}`);
-    return i;
+    if (a == null) raise(9, `${i}`);
+    // (A typed array with VBA bounds, `redimTyped`: its first element has the subscript `$lo`.)
+    const at = a.$lo === undefined ? i : i - a.$lo;
+    if (!(at >= 0 && at < a.length)) raise(9, `${i}`);
+    return at;
 }
 /** `a[^k]`: the k-th element from the end; outside the array is error 9 (spec §4.5). */
 function ixEnd(a, k) {
-    return ix(a, a == null ? -1 : a.length - k);
+    return ix(a, a == null ? -1 : a.length - k + (a.$lo || 0));
 }
 /** `s[^k]`: VBA's `Mid$(s, Len(s) - k + 1, 1)`, error 5 before the first character. */
 function charEnd(s, k) {
@@ -4193,7 +4225,7 @@ process.on("exit", () => {
 
 module.exports = {
     RasError, RDate, CVErr, Struct, Collection, Nothing, Null, isNullish, coalesce, like, letValue, VbArray,
-    raise, makeError, unsupported, caught, based, redim, erase, byVal,
+    raise, makeError, unsupported, caught, based, redim, redimTyped, erase, byVal,
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,

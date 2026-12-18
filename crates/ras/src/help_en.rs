@@ -154,6 +154,8 @@ const EN: &[(&str, &str)] = &[
     ("COM オブジェクト（createObject / new）を RAS のクラスで置き換える（例: --replace-object ADODB.Connection=Mocks.FakeConnection）", "Replace a COM object (createObject / new) with a RAS class (e.g. --replace-object ADODB.Connection=Mocks.FakeConnection)"),
     ("実行後のブックをグリッドで表示する HTML（build/view/）を作る。変更されたセルを強調する", "Make an HTML page (build/view/) that shows the workbook after the run as a grid, with the changed cells highlighted"),
     ("変更されたセルの差分を出力しない", "Do not print the changed cells"),
+    ("プロジェクトの代わりに、ブック（.xlsm など）の VBA を RAS に変換して実行する（試験的。変換できない文は、そこでエラーになる）", "Instead of a project, convert the VBA of a workbook (.xlsm and so on) to RAS and run it (experimental; a statement that cannot be converted raises an error there)"),
+    ("--vba で変換したプロジェクトを書き出すフォルダー（省略時は一時フォルダー）", "The folder to write the project converted with --vba to (a temporary folder when omitted)"),
     // ras test
     ("実行するテストファイル（またはフォルダー）。省略時はすべてのテストファイル", "The test files (or folders) to run. All test files when omitted"),
     ("フルネーム（describe > test）に指定した文字列を含むテストだけを実行する", "Run only the tests whose full name (describe > test) contains this text"),

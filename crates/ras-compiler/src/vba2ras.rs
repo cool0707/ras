@@ -41,6 +41,24 @@ pub struct Converted {
     pub raw: Vec<String>,
     /// The procedures converted to RAS: (first line, last line in `text`, 1-based; name in the VBA).
     pub procs: Vec<(usize, usize, String)>,
+    /// [`convert_running`] only: what could not be converted inside a procedure that was
+    /// converted all the same.
+    pub stubs: Vec<Stub>,
+}
+
+/// A statement of the VBA that [`convert_running`] could not convert: the converted procedure
+/// raises an error where it stood (or, with `raises` false, differs from the VBA in what
+/// `reason` says).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stub {
+    /// 1-based line in the converted text (the comment above the statement).
+    pub line: usize,
+    /// Why it could not be converted.
+    pub reason: String,
+    /// The statement in the VBA (its first line).
+    pub source: String,
+    /// Whether running it raises an error.
+    pub raises: bool,
 }
 
 /// Converts the code of a form (its code pane, without `Attribute` lines) to a RAS code-behind.
@@ -107,7 +125,16 @@ pub struct PublicName {
 /// Converts a module of VBA (its code pane, without `Attribute` lines). Names that the
 /// `peers` make public are imported from them.
 pub fn convert(vba: &str, target: &Target, peers: &[Peer]) -> Converted {
-    convert_with(vba, target, peers, None)
+    convert_with(vba, target, peers, None, false)
+}
+
+/// [`convert_keeping`] for running the VBA of a workbook as it is, without anyone correcting
+/// the result (spec §14.10.12): a statement that cannot be converted becomes a statement that
+/// raises an error when it is reached, and the rest of its procedure is converted
+/// ([`Converted::stubs`]). A procedure named in `keep` stays VBA (calling it raises an error);
+/// one that cannot stay VBA (of a class, a `Property`) gets a body that raises an error.
+pub fn convert_running(vba: &str, target: &Target, peers: &[Peer], keep: &[String]) -> Converted {
+    convert_with(vba, target, peers, Some(keep), true)
 }
 
 /// [`convert`] for the take-over of a workbook's VBA (spec §14.7.4): what RAS cannot express
@@ -116,10 +143,16 @@ pub fn convert(vba: &str, target: &Target, peers: &[Peer]) -> Converted {
 /// conversion did not compile), each as a `` vba`…` `` block with a `declare function` for
 /// the code that calls it.
 pub fn convert_keeping(vba: &str, target: &Target, peers: &[Peer], keep: &[String]) -> Converted {
-    convert_with(vba, target, peers, Some(keep))
+    convert_with(vba, target, peers, Some(keep), false)
 }
 
-fn convert_with(vba: &str, target: &Target, peers: &[Peer], keep: Option<&[String]>) -> Converted {
+fn convert_with(
+    vba: &str,
+    target: &Target,
+    peers: &[Peer],
+    keep: Option<&[String]>,
+    run: bool,
+) -> Converted {
     if vba.trim().is_empty() {
         return Converted::default();
     }
@@ -129,6 +162,7 @@ fn convert_with(vba: &str, target: &Target, peers: &[Peer], keep: Option<&[Strin
     let items = parser.module();
     let mut em = Emitter::new(&host, *target, peers, &lines);
     em.fallback = keep.is_some();
+    em.run = run;
     em.keep = keep
         .unwrap_or_default()
         .iter()

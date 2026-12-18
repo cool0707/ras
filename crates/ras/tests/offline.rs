@@ -7455,3 +7455,133 @@ fn book_replay_plays_a_recording_again_and_checks_it() {
     assert_ne!(code, 0);
     assert!(err.contains("3 行目"), "{err}");
 }
+
+/// A workbook with hand-written standard modules, and hand-written code in the modules of
+/// its sheet and of the workbook.
+fn vba_book(modules: &[(&str, &str)], documents: &[(&str, &str)]) -> Vec<u8> {
+    let book = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Sheet1"]);
+    let req = ras_ovba::PackRequest {
+        book: "Book.xlsm".into(),
+        output: Some("Book.xlsm".into()),
+        modules: modules
+            .iter()
+            .map(|(name, code)| ras_ovba::VbaModule {
+                name: name.to_string(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: format!(
+                    "Attribute VB_Name = \"{name}\"\r\n{}",
+                    code.replace('\n', "\r\n")
+                ),
+            })
+            .collect(),
+        document_code: documents
+            .iter()
+            .map(|(name, code)| ras_ovba::DocumentCode {
+                code_name: name.to_string(),
+                code: code.replace('\n', "\r\n"),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    ras_ovba::pack_bytes(&req, book).unwrap().0
+}
+
+#[test]
+fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
+    if !has_node() {
+        return;
+    }
+    let dir = temp_dir("run-vba");
+    let book = vba_book(
+        &[
+        (
+            "Report",
+            "Option Explicit\n\nPublic Sub Main()\n    Dim ws As Worksheet, i As Long, total As Double\n    Dim dict As Object, data As Variant, key As Variant\n    Set ws = ThisWorkbook.Worksheets(\"Sheet1\")\n    For i = 1 To 4\n        ws.Cells(i, 1).Value = \"K\" & (i Mod 2)\n        ws.Cells(i, 2) = i * 1.5\n    Next i\n    Set dict = CreateObject(\"Scripting.Dictionary\")\n    data = ws.Range(\"A1:B4\").Value\n    For i = LBound(data, 1) To UBound(data, 1)\n        dict(data(i, 1)) = dict(data(i, 1)) + data(i, 2)\n        total = total + data(i, 2)\n    Next i\n    For Each key In dict.Keys\n        Debug.Print key & \"=\" & dict(key)\n    Next key\n    Debug.Print \"total \" & Twice(total)\nEnd Sub\n\nPublic Sub Jumps()\n    Dim n As Long\n    Debug.Print \"before\"\nAgain:\n    n = n + 1\n    If n < 3 Then GoTo Again\n    Debug.Print \"after\"\nEnd Sub\n",
+        ),
+        (
+            "Util",
+            "Public Function Twice(ByVal x As Double) As Double\n    Twice = x * 2\nEnd Function\n",
+        ),
+        ],
+        &[
+            (
+                "Sheet1",
+                "Private Sub Worksheet_Change(ByVal Target As Range)\n    If Target.Address = \"$D$1\" Then Range(\"E1\").Value = Twice(Target.Value)\nEnd Sub\n",
+            ),
+            (
+                "ThisWorkbook",
+                "Private Sub Workbook_Open()\n    Debug.Print \"opened \" & Me.Name\nEnd Sub\n",
+            ),
+        ],
+    );
+    std::fs::write(dir.join("Legacy.xlsm"), &book).unwrap();
+    let out_dir = dir.join("converted");
+    let out_arg = out_dir.to_str().unwrap();
+
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--vba",
+            "Legacy.xlsm",
+            "--vba-dir",
+            out_arg,
+            "Report.Main",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("K1=6\nK0=9\ntotal 30\n"), "{out}");
+    assert!(out.contains("  B4\t（空） → 6"), "{out}");
+    assert!(
+        err.contains("プロシージャ 5 個（うち一部が動かないもの 1 個、動かないもの 0 個）"),
+        "{err}"
+    );
+    assert!(
+        err.contains("Report.Jumps: `If n < 3 Then GoTo Again` は動きません"),
+        "{err}"
+    );
+    // The workbook itself is not written, and the project is where it was asked for.
+    assert_eq!(std::fs::read(dir.join("Legacy.xlsm")).unwrap(), book);
+    assert!(out_dir.join("src/Report.ras").is_file());
+    assert!(!dir.join("ras.toml").exists());
+
+    // The event procedures of the sheet and of the workbook are its handlers.
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--vba",
+            "Legacy.xlsm",
+            "--vba-dir",
+            out_arg,
+            "--event",
+            "open",
+            "--event",
+            "enter:Sheet1!D1=21",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("opened Legacy.xlsm\n"), "{out}");
+    assert!(out.contains("  E1\t（空） → 42"), "{out}");
+
+    // What could not be converted raises an error where it stands; what precedes it has run.
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--vba",
+            "Legacy.xlsm",
+            "--vba-dir",
+            out_arg,
+            "Report.Jumps",
+        ],
+    );
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(out.contains("before\n"), "{out}");
+    assert!(!out.contains("after\n"), "{out}");
+    assert!(
+        format!("{out}{err}").contains("変換できないため実行できません"),
+        "{out}{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

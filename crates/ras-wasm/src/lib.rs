@@ -693,6 +693,55 @@ pub fn ras_version() -> String {
     RAS_VERSION.into()
 }
 
+/// The VBA of the workbook `bytes` named `name` converted to a RAS project that runs it as it is
+/// (`ras_form::vbarun`, spec §14.10.12), as JSON: `{ files, modules, skipped, errors, counts,
+/// messages }`. `files` (`{ path, text }`) is the project as [`read_web`] gives an embedded one;
+/// `modules` tells what became of each component (`{ name, path, procedures, partial: [{
+/// procedure, stubs: [{ line, reason, source, raises }] }], kept, notes, warnings }`); with
+/// `errors` the project does not compile and nothing can run; `counts` is `{ procedures, partial,
+/// kept }`, and `messages` the lines that tell all this to a person. `{ error }` when the
+/// workbook cannot be read or has no VBA.
+#[wasm_bindgen(js_name = convertVba)]
+pub fn convert_vba(bytes: &[u8], name: &str) -> String {
+    let c = match ras_form::vbarun::convert_bytes(bytes, name) {
+        Ok(c) => c,
+        Err(e) => return json!({ "error": e }).to_string(),
+    };
+    let (procedures, partial, kept) = c.counts();
+    let modules: Vec<Json> = c
+        .modules
+        .iter()
+        .map(|m| {
+            json!({
+                "name": m.name,
+                "path": m.path,
+                "procedures": m.procedures,
+                "partial": m.partial.iter().map(|p| json!({
+                    "procedure": p.procedure,
+                    "stubs": p.stubs.iter().map(|s| json!({
+                        "line": s.line,
+                        "reason": s.reason,
+                        "source": s.source,
+                        "raises": s.raises,
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "kept": m.kept,
+                "notes": m.notes.iter().map(|(line, message)| json!({ "line": line, "message": message })).collect::<Vec<_>>(),
+                "warnings": m.warnings,
+            })
+        })
+        .collect();
+    json!({
+        "files": c.files.iter().map(|f| json!({ "path": f.path, "text": f.text })).collect::<Vec<_>>(),
+        "modules": modules,
+        "skipped": c.skipped,
+        "errors": c.errors,
+        "counts": { "procedures": procedures + kept, "partial": partial, "kept": kept },
+        "messages": c.messages(),
+    })
+    .to_string()
+}
+
 /// What RAS on web needs of a workbook (spec §14.10.11), as JSON: `{ embedded: false, vba,
 /// handwritten }` without embedded sources (`vba`: it has a VBA project; `handwritten`: its
 /// modules with code that RAS did not generate); with them, also `files` (`{ path, text }`, or
@@ -3704,6 +3753,50 @@ mod tests {
             json!({ "from": 5, "to": 15, "doc": "幅" })
         );
         assert_eq!(a.signature_help("src/main.ras", 7, 0), "null");
+    }
+
+    #[test]
+    fn the_vba_of_a_workbook_is_converted_to_a_project_that_compiles() {
+        let book = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Sheet1"]);
+        let req = ras_ovba::PackRequest {
+            book: "Book.xlsm".into(),
+            output: Some("Book.xlsm".into()),
+            modules: vec![ras_ovba::VbaModule {
+                name: "Main".into(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: "Attribute VB_Name = \"Main\"\r\nSub Go()\r\n    Range(\"A1\").Value = 1\r\n    GoSub X\r\nEnd Sub\r\n".into(),
+            }],
+            ..Default::default()
+        };
+        let (packed, _) = ras_ovba::pack_bytes(&req, book).unwrap();
+        let out: Json = serde_json::from_str(&convert_vba(&packed, "Legacy.xlsm")).unwrap();
+        assert_eq!(out["errors"], json!([]), "{out}");
+        assert_eq!(
+            out["counts"],
+            json!({ "procedures": 1, "partial": 1, "kept": 0 })
+        );
+        assert_eq!(
+            out["modules"][0]["partial"][0]["stubs"][0]["source"],
+            "GoSub X"
+        );
+        // The files are what `compile` takes, as those of an embedded project.
+        let files = out["files"].as_array().unwrap();
+        let toml = files.iter().find(|f| f["path"] == "ras.toml").unwrap()["text"].clone();
+        assert!(
+            toml.as_str()
+                .unwrap()
+                .contains("workbook = \"Legacy.xlsm\"")
+        );
+        let sources: Vec<&Json> = files.iter().filter(|f| f["path"] != "ras.toml").collect();
+        let compiled = compile_json(
+            &json!({ "files": sources, "toml": toml, "sheets": ["Sheet1"], "js": true })
+                .to_string(),
+        );
+        assert!(compiled["js"].is_array(), "{compiled}");
+        // No VBA: nothing to convert.
+        let plain = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsx, &["Sheet1"]);
+        let out: Json = serde_json::from_str(&convert_vba(&plain, "Plain.xlsx")).unwrap();
+        assert!(out["error"].is_string(), "{out}");
     }
 
     #[test]

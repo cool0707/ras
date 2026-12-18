@@ -1539,8 +1539,21 @@ impl<'p> Gen<'p> {
             // The variable gets the new array: `a = $rt.redim(a, preserve, [lo, hi, …])` (spec §4.6).
             let place = self.place(&args[0]);
             let cur = self.place_get(&place);
+            // A typed array of one dimension stays a list, with the bounds the VBA gives it.
+            let typed = match self.ty(&args[0]) {
+                Type::Array(elem) if !elem.is_array() && args.len() == 3 => Some(*elem),
+                _ => None,
+            };
             let v = if intr == Erase {
                 format!("$rt.erase({cur})")
+            } else if let Some(elem) = typed {
+                let zero = self.zero(&elem);
+                let b: Vec<String> = args[1..].iter().map(|x| self.expr(x)).collect();
+                format!(
+                    "$rt.redimTyped({cur}, {}, [{}], () => {zero})",
+                    intr == RedimPreserve,
+                    b.join(", ")
+                )
             } else {
                 let b: Vec<String> = args[1..].iter().map(|x| self.expr(x)).collect();
                 format!(

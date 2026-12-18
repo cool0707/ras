@@ -676,6 +676,69 @@ fn cmd_run(root: &Path, args: &run::RunArgs) -> Result<ExitCode, String> {
     run::run(root, &out, args)
 }
 
+/// `ras run --vba <book>`: converts the VBA of a workbook to a RAS project in memory
+/// (`ras_form::vbarun`, spec §14.10.12), writes it to a folder with a copy of the workbook, and
+/// runs it there as `ras run` runs a project. What cannot run is listed first.
+fn cmd_run_vba(args: &run::RunArgs) -> Result<ExitCode, String> {
+    let Some(book) = &args.vba else {
+        return Ok(ExitCode::from(2));
+    };
+    let book = std::path::absolute(book).map_err(|e| format!("{}: {e}", book.display()))?;
+    let bytes = std::fs::read(&book).map_err(|e| format!("{}: {e}", book.display()))?;
+    let file_name = book
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let converted = ras_form::vbarun::convert_bytes(&bytes, &file_name)
+        .map_err(|e| format!("{}: {e}", book.display()))?;
+    for line in converted.messages() {
+        eprintln!("{line}");
+    }
+    let dir = match &args.vba_dir {
+        Some(dir) => std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
+        None => {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            book.hash(&mut hasher);
+            let stem = book
+                .file_stem()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            std::env::temp_dir()
+                .join("ras-vba")
+                .join(format!("{stem}-{:08x}", hasher.finish() as u32))
+        }
+    };
+    // What an earlier conversion left is not part of this one.
+    for sub in ["src", ras_compiler::OBJECTS_DIR, "forms"] {
+        let sub = dir.join(sub);
+        if sub.is_dir() {
+            std::fs::remove_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
+        }
+    }
+    for file in &converted.files {
+        let path = dir.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, &file.text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let copy = dir.join(&file_name);
+    std::fs::write(&copy, &bytes).map_err(|e| format!("{}: {e}", copy.display()))?;
+    eprintln!(
+        "{}",
+        trf!(
+            "変換したプロジェクト: {}",
+            "The converted project: {}",
+            dir.display()
+        )
+    );
+    if !converted.errors.is_empty() {
+        return Ok(ExitCode::from(2));
+    }
+    cmd_run(&dir, args)
+}
+
 /// Loads, validates and generates the forms of `forms/` with the code compiled from their
 /// `.ras` code-behinds; `None` (after printing the problems) when there are errors.
 fn load_forms(
@@ -1889,6 +1952,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             None => Err(trf!("`{code}` という診断のコードはありません（`ras explain` でコードの一覧を表示します）", "There is no diagnostic code `{code}` (`ras explain` lists the codes)")),
         },
         Command::Doc(args) => doc::cmd(find_root(project).ok().as_deref(), args),
+        Command::Run(args) if args.vba.is_some() => cmd_run_vba(args),
         Command::Run(args) => cmd_run(&find_root(project)?, args),
         Command::Excel { action } => excel::cmd(&find_root(project)?, action),
         Command::Test(args) => test::cmd(&find_root(project)?, args),

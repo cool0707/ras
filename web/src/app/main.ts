@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, debugFormula, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, convertVba, debugFormula, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -34,6 +34,8 @@ interface WebInfo {
     ras?: string;
     sha256?: string;
     freshness?: { fresh: boolean; stale: string[]; edited: string[]; missing: string[]; handwritten: string[] };
+    /** The sources are the workbook's VBA converted here (`convertVba`, spec §14.10.12), with what tells of the conversion. */
+    converted?: string[];
 }
 
 /** The workbook open in the page. */
@@ -698,14 +700,20 @@ function showTrustBar() {
         if (web.vba)
             notice(
                 t(
-                    "このブックのマクロは Web では動きません。ras pack --web で書き込んだブックのマクロが動きます。マクロなしで表示しています。",
-                    "The macros of this workbook do not run on the web: those of a workbook written with ras pack --web do. It is shown without its macros.",
+                    "このブックのマクロは VBA で書かれています（ras pack --web で書き込んだブックではありません）。マクロなしで表示しています。VBA を変換して動かすこともできます（試験的。変換できない処理は動きません）。",
+                    "The macros of this workbook are written in VBA (it was not written with ras pack --web). It is shown without its macros. The VBA can be converted and run (experimental; what cannot be converted does not run).",
                 ),
+                "",
+                [button(t("VBA を変換する", "Convert the VBA"), () => void convertMacros())],
             );
         else notice(null);
         return;
     }
-    const lines = [t(`セキュリティの警告: このブックにはマクロが含まれています（RAS ${web.ras} が書き込んだソース）。信頼できるブックのときだけ有効にしてください。`, `Security warning: this workbook has macros (sources written by RAS ${web.ras}). Enable them only if you trust the workbook.`)];
+    const lines = [
+        web.converted
+            ? t("セキュリティの警告: このブックの VBA を変換したマクロを動かします。信頼できるブックのときだけ有効にしてください。", "Security warning: the macros converted from the VBA of this workbook will run. Enable them only if you trust the workbook.")
+            : t(`セキュリティの警告: このブックにはマクロが含まれています（RAS ${web.ras} が書き込んだソース）。信頼できるブックのときだけ有効にしてください。`, `Security warning: this workbook has macros (sources written by RAS ${web.ras}). Enable them only if you trust the workbook.`),
+    ];
     lines.push(...freshnessLines(web));
     const remember = el("input");
     remember.type = "checkbox";
@@ -716,6 +724,7 @@ function showTrustBar() {
 
 /** What the bar tells of how the VBA of the workbook stands to the embedded sources. */
 function freshnessLines(web: WebInfo): string[] {
+    if (web.converted) return web.converted;
     const f = web.freshness;
     const lines: string[] = [];
     if (!f) return lines;
@@ -726,6 +735,34 @@ function freshnessLines(web: WebInfo): string[] {
     if (f.missing.length) lines.push(t(`注意: 埋め込まれたソースのモジュールがブックにありません: ${list(f.missing)}`, `Note: modules of the embedded sources are not in the workbook: ${list(f.missing)}`));
     if (f.handwritten.length) lines.push(t(`注意: 手書きの VBA のモジュールは Web では動きません: ${list(f.handwritten)}`, `Note: modules of hand-written VBA do not run on the web: ${list(f.handwritten)}`));
     return lines;
+}
+
+/**
+ * The VBA of a workbook without embedded sources converted to a RAS project (`convertVba`,
+ * spec §14.10.12): the project then stands for embedded sources, and the bar asks whether to
+ * enable its macros, with what of the VBA cannot run.
+ */
+async function convertMacros() {
+    const of = book;
+    if (!of || of.web.embedded) return;
+    let out: { error?: string; files?: { path: string; text: string }[]; errors?: string[]; messages?: string[] };
+    try {
+        out = JSON.parse(await busy(() => convertVba(settle(), of.name), t("VBA を変換しています…", "Converting the VBA…")));
+    } catch (e) {
+        out = { error: String((e as Error).message || e) };
+    }
+    if (book !== of) return;
+    if (out.error || !out.files || out.errors?.length) {
+        notice([t("このブックの VBA は変換できませんでした。マクロなしで表示しています。", "The VBA of this workbook could not be converted. It is shown without its macros."), ...(out.error ? [out.error] : (out.messages ?? []).slice(0, 12))].join("\n"), "error");
+        return;
+    }
+    // (The bar shows the first of what cannot run; the output pane has all of it.)
+    const lines = out.messages ?? [];
+    const shown = lines.slice(0, 8);
+    if (lines.length > shown.length) shown.push(t(`…ほか ${lines.length - shown.length} 行（［出力］に表示しています）`, `… and ${lines.length - shown.length} more lines (shown in the output)`));
+    if (lines.length > 8) print(`${lines.join("\n")}\n`);
+    of.web = { ...of.web, embedded: true, files: out.files, ras: rasVersion(), converted: shown };
+    showTrustBar();
 }
 
 /** `ras.toml` of the embedded sources with `workbook` set to the workbook's name (where the run finds it). */

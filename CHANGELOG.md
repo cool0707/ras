@@ -28,6 +28,8 @@
 
 - VBA の取り込み、`vba/` の書き戻しと `ras sync --pull`、`ras setup`、`ras pack --via-excel`
 - `ras typegen`: タイプライブラリから型定義を作る（`@progId`）
+- `ras run --vba <ブック>` と RAS on web の［VBA を変換する］: RAS のソースを持たないブックの VBA を変換して、Excel なしで動かす（試験的。変換できない文は、その文だけが実行時エラーになる。§14.10.12）
+- JavaScript での実行で、型のある配列への `redim`（`ReDim a(1 To n)`）が VBA と同じ添字の範囲と初期値を持つようにした
 - リボン（`ribbon.xml` と `@ribbon` のコールバック、`ribbonUI()`）
 - プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`）
 - `ras project rename`（プロジェクトの名前の変更）、`ras book grep`（全シートの検索）

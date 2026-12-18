@@ -116,6 +116,13 @@ pub(super) struct Emitter<'a> {
     pub(super) loop_flags: Vec<Option<String>>,
     /// What RAS cannot express stays VBA (`` vba`…` `` blocks) instead of a TODO comment.
     pub(super) fallback: bool,
+    /// The conversion is for running the VBA as it is (`convert_running`): what cannot be
+    /// converted inside a procedure raises an error there.
+    pub(super) run: bool,
+    /// Where the emitter is in a procedure: 0 outside, 1 in its header, 2 in its body.
+    pub(super) in_proc: u8,
+    /// What `run` could not convert inside the procedures.
+    pub(super) stubs: Vec<Stub>,
     /// Procedures (lower-cased) to keep as VBA whatever their conversion gives.
     pub(super) keep: HashSet<String>,
     /// Arrays (lower-cased) with more than one dimension, from their `Dim` / `ReDim`.
@@ -189,6 +196,9 @@ impl<'a> Emitter<'a> {
             jump_labels: Vec::new(),
             loop_flags: Vec::new(),
             fallback: false,
+            run: false,
+            in_proc: 0,
+            stubs: Vec::new(),
             keep: HashSet::new(),
             array_dims: HashMap::new(),
             array_vars: HashSet::new(),
@@ -235,11 +245,20 @@ impl<'a> Emitter<'a> {
             .into_iter()
             .map(|(from, to, name)| (from + shift, to + shift, name))
             .collect();
+        let stubs = self
+            .stubs
+            .into_iter()
+            .map(|s| Stub {
+                line: s.line + shift,
+                ..s
+            })
+            .collect();
         Converted {
             text,
             todos,
             raw: self.raw,
             procs,
+            stubs,
         }
     }
 
@@ -366,6 +385,37 @@ impl<'a> Emitter<'a> {
 
     /// Keeps original VBA lines as comments and records the problem.
     pub(super) fn todo(&mut self, from: usize, to: usize, reason: &str) {
+        if self.run && self.in_proc > 0 {
+            let last = to.min(self.lines.len().saturating_sub(1));
+            let source = self
+                .lines
+                .get(from)
+                .and_then(|l| l.src.lines().next())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            self.line(format!("// VBA: {reason}"));
+            let raises = self.in_proc == 2;
+            self.stubs.push(Stub {
+                line: self.out.len(),
+                reason: reason.to_string(),
+                source: source.clone(),
+                raises,
+            });
+            for l in from..=last {
+                for src in self.lines[l].src.lines() {
+                    self.line(format!("//   {}", src.trim()));
+                }
+            }
+            if raises {
+                let message = ras_i18n::trf!(
+                    "VBA の `{source}` は変換できないため実行できません（{reason}）",
+                    "The VBA `{source}` could not be converted and cannot run ({reason})"
+                );
+                self.line(format!("throw new Error({});", string_literal(&message)));
+            }
+            return;
+        }
         self.line(format!("// TODO(VBA): {reason}"));
         self.todos.push((self.out.len(), reason.to_string()));
         for l in from..=to.min(self.lines.len().saturating_sub(1)) {
@@ -895,7 +945,7 @@ impl<'a> Emitter<'a> {
                     }
                     // A procedure of a standard module with something that RAS cannot
                     // express stays VBA, with a declaration for the code that calls it.
-                    let mark = (self.out.len(), self.todos.len());
+                    let mark = (self.out.len(), self.todos.len(), self.stubs.len());
                     let saved = (self.imports.clone(), self.taken.clone());
                     self.procedure(p);
                     let lines = self.lines;
@@ -905,8 +955,9 @@ impl<'a> Emitter<'a> {
                                 |t| matches!(t, Tok::Word(w, _) if self.api.contains(&w.to_lowercase())),
                             )
                         });
+                    // (Run as it is: the call of the API raises the error, not the procedure.)
                     let keep = self.todos.len() > mark.1
-                        || calls_api
+                        || (calls_api && !self.run)
                         || self.keep.contains(&p.name.to_lowercase());
                     // (`Workbook_Open` is generated: it starts the project, spec §12.3. One that
                     // stays VBA is renamed, and the `Workbook.Open` handler calls it.)
@@ -921,6 +972,7 @@ impl<'a> Emitter<'a> {
                     if let (Some(text), true) = (&raw, open) {
                         self.out.truncate(mark.0);
                         self.todos.truncate(mark.1);
+                        self.stubs.truncate(mark.2);
                         (self.imports, self.taken) = saved;
                         let renamed = self.fresh("Workbook_Open_VBA");
                         let (head, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
@@ -940,6 +992,7 @@ impl<'a> Emitter<'a> {
                     } else if let Some(text) = raw {
                         self.out.truncate(mark.0);
                         self.todos.truncate(mark.1);
+                        self.stubs.truncate(mark.2);
                         (self.imports, self.taken) = saved;
                         self.raw_block(&text);
                         // (An event procedure is called by Excel only.)
@@ -1721,6 +1774,12 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn procedure(&mut self, p: &Proc) {
+        self.in_proc = 1;
+        self.procedure_text(p);
+        self.in_proc = 0;
+    }
+
+    fn procedure_text(&mut self, p: &Proc) {
         self.locals.clear();
         self.with_stack.clear();
         self.with_n = 0;
@@ -1927,6 +1986,41 @@ impl<'a> Emitter<'a> {
         self.line(format!("{header} {{"));
         self.indent += 1;
         let start = self.out.len();
+        self.in_proc = 2;
+        // Run as it is: a procedure whose conversion does not compile and that cannot stay VBA.
+        if self.run
+            && self.keep.contains(&p.name.to_lowercase())
+            && (matches!(self.target, Target::Class { .. })
+                || matches!(p.kind.as_str(), "Get" | "Let" | "Set"))
+        {
+            let reason = ras_i18n::tr!(
+                "変換した結果をコンパイルできませんでした",
+                "its conversion did not compile"
+            );
+            self.line(format!("// VBA: {reason}"));
+            self.stubs.push(Stub {
+                line: self.out.len(),
+                reason: reason.to_string(),
+                source: self.lines[p.line]
+                    .src
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                raises: true,
+            });
+            let message = ras_i18n::trf!(
+                "VBA のプロシージャ `{}` は変換できないため実行できません（{reason}）",
+                "The VBA procedure `{}` could not be converted and cannot run ({reason})",
+                p.name
+            );
+            self.line(format!("throw new Error({});", string_literal(&message)));
+            self.indent -= 1;
+            self.line("}");
+            self.result = None;
+            return;
+        }
         let body = forward_jumps(restructure(&p.body));
         // A variable of VBA belongs to the whole procedure wherever its `Dim` stands; one
         // declared inside a block (an `If`, a loop, what became a `try`) is declared here.
@@ -1989,6 +2083,23 @@ impl<'a> Emitter<'a> {
         self.line("}");
         self.result = None;
     }
+}
+
+/// `text` as a string literal of RAS.
+pub(super) fn string_literal(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' | '\r' | '\t' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Whether `[w]` in an expression is a name written in brackets (`[_Default]`, `[My Name]`)
