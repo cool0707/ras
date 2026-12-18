@@ -234,6 +234,10 @@
         const open = !fxOpen();
         setFxOpen(open);
         remember({ fxOpen: open });
+        if (!open && debugging()) {
+            setDebug(false);
+            remember({ fxDebug: false });
+        }
         if (entry && entry.where === "bar") {
             if (open) relayBar();
             else if (entry.laid) {
@@ -251,6 +255,239 @@
             entryInput().focus();
         }
     });
+    // ---- the formula bar's debugging (its bug button, with a page the editor or the web
+    // drew, which works formulas out): the formula of the active cell laid out an argument a
+    // line, every call of arguments other than constants broken, and beside the lines, as a
+    // debugger shows the values of a line, the value of each argument and what each call gives
+    // (and the formula), worked out as if in the cell (`{ type: "debug" }`, answered by the
+    // host: `formula_debug.rs`). Names of a LET are worked out with the names before them; what
+    // is inside a LAMBDA is not (its parameters have no values). An array shows its first values,
+    // and the rest under its triangle.
+
+    const DEBUG_PREVIEW = 5;
+    const isConstant = (t) => /^\s*(-?\d+(\.\d*)?(E[+-]?\d+)?%?|"(?:[^"]|"")*"|TRUE|FALSE)?\s*$/i.test(t);
+    // The lines of the formula, and the parts to work out: { lines: [{ text, notes: [{ i, name }] }],
+    // exprs: [formula] } (`i`: the part's place in exprs; `name`: the call it is what of).
+    function debugLines(text) {
+        const toks = formulaTokens(compactFormula(text));
+        const root = { parts: [] };
+        const stack = [];
+        let seq = root;
+        let group = null;
+        const put = (t) => {
+            const last = seq.parts.length - 1;
+            if (typeof seq.parts[last] === "string") seq.parts[last] += t;
+            else seq.parts.push(t);
+        };
+        for (const tk of toks) {
+            if (isCh(tk, "(")) {
+                const g = { args: [{ parts: [] }], closed: false };
+                seq.parts.push(g);
+                stack.push([seq, group]);
+                group = g;
+                seq = g.args[0];
+            } else if (group && isCh(tk, ",")) {
+                seq = { parts: [] };
+                group.args.push(seq);
+            } else if (group && isCh(tk, ")")) {
+                group.closed = true;
+                [seq, group] = stack.pop();
+            } else put(tk.t);
+        }
+        const flatSeq = (s) => s.parts.map((p) => (typeof p === "string" ? p : flatGroup(p))).join("");
+        const flatGroup = (g) => `(${g.args.map(flatSeq).join(",")}${g.closed ? ")" : ""}`;
+        const lines = [{ text: "", notes: [] }];
+        const exprs = [];
+        const index = new Map();
+        const part = (t, ctx) => {
+            const key = `=${ctx.length ? `LET(${ctx.join(",")},${t})` : t}`;
+            if (!index.has(key)) {
+                index.set(key, exprs.length);
+                exprs.push(key);
+            }
+            return index.get(key);
+        };
+        const cur = () => lines[lines.length - 1];
+        const note = (n) => {
+            const notes = cur().notes;
+            if (!notes.some((x) => x.i === n.i)) notes.push(n);
+        };
+        function lay(s, depth, ctx, off) {
+            for (const p of s.parts) {
+                if (typeof p === "string") {
+                    cur().text += p;
+                    continue;
+                }
+                const m = /([\p{L}_][\p{L}\p{N}_.]*)$/u.exec(cur().text);
+                const name = m ? m[1] : "";
+                const upper = name.toUpperCase().replace(/^_XLFN\./, "");
+                if (!p.closed || p.args.every((a) => isConstant(flatSeq(a)))) {
+                    cur().text += flatGroup(p);
+                    continue;
+                }
+                const inner = off || upper === "LAMBDA";
+                const let_ = upper === "LET";
+                const pad = FX_INDENT.repeat(depth + 1);
+                const bound = [];
+                cur().text += "(";
+                p.args.forEach((a, i) => {
+                    lines.push({ text: pad, notes: [] });
+                    const t = flatSeq(a);
+                    const ctxHere = let_ ? ctx.concat(bound) : ctx;
+                    lay(a, depth + 1, ctxHere, inner);
+                    const aName = let_ && i % 2 === 0 && i < p.args.length - 1;
+                    if (!inner && !aName && !isConstant(t)) note({ i: part(t, ctxHere) });
+                    if (let_ && i % 2 === 1) bound.push(flatSeq(p.args[i - 1]), t);
+                    if (i < p.args.length - 1) cur().text += ",";
+                });
+                lines.push({ text: `${FX_INDENT.repeat(depth)})`, notes: [] });
+                if (!off) note({ i: part(name + flatGroup(p), ctx), name: name || "( )" });
+            }
+        }
+        lay(root, 0, [], false);
+        const whole = compactFormula(text).replace(/^=/, "");
+        if (whole) {
+            const i = part(whole, []);
+            if (!lines.some((l) => l.notes.some((n) => n.i === i))) cur().notes.push({ i, name: "=" });
+        }
+        return { lines, exprs };
+    }
+
+    // A value as a debugger shows it: { text } of a few spans, an array's first values, the
+    // rest under the triangle.
+    function debugValue(v, into) {
+        const one = (x) => {
+            if (x === null || x === undefined) return el("span", "dv-empty", T("(空)", "(empty)"));
+            if (typeof x === "number") return el("span", "dv-num", String(Number(x.toPrecision(15))));
+            if (typeof x === "string") return el("span", "dv-str", `"${x}"`);
+            if (typeof x === "boolean") return el("span", "dv-bool", x ? "TRUE" : "FALSE");
+            if (x.e) return el("span", "dv-err", x.e);
+            return el("span", "dv-empty", "?");
+        };
+        if (!v || typeof v !== "object" || !Array.isArray(v.a)) return into.appendChild(one(v));
+        const { rows, cols, a } = v;
+        const wrap = into.appendChild(el("span", "dv-arr"));
+        const head = wrap.appendChild(el("span", "dv-head"));
+        head.appendChild(el("span", "dv-tri"));
+        head.appendChild(el("span", "dv-size", rows === 1 || cols === 1 ? `(${rows * cols})` : `(${rows}×${cols})`));
+        const line = rows === 1 || cols === 1;
+        const items = line ? (rows === 1 ? a[0] || [] : a.map((r) => r[0])) : a;
+        const preview = head.appendChild(el("span", "dv-preview"));
+        preview.append("[");
+        items.slice(0, DEBUG_PREVIEW).forEach((x, k) => {
+            if (k) preview.append(", ");
+            if (line) preview.appendChild(one(x));
+            else {
+                preview.append("[");
+                x.slice(0, DEBUG_PREVIEW).forEach((y, j) => {
+                    if (j) preview.append(", ");
+                    preview.appendChild(one(y));
+                });
+                if (cols > DEBUG_PREVIEW) preview.append(", …");
+                preview.append("]");
+            }
+        });
+        if ((line ? rows * cols : rows) > DEBUG_PREVIEW) preview.append(", …");
+        preview.append("]");
+        // (Opened: the values one a line, a table for two dimensions.)
+        head.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const open = wrap.classList.toggle("open");
+            let more = wrap.querySelector(":scope > .dv-more");
+            if (!open) {
+                if (more) more.remove();
+                return;
+            }
+            more = wrap.appendChild(el("div", "dv-more"));
+            if (line) {
+                items.forEach((x, k) => {
+                    const row = more.appendChild(el("div", "dv-item"));
+                    row.appendChild(el("span", "dv-key", `${k + 1}: `));
+                    row.appendChild(one(x));
+                });
+            } else {
+                const table = more.appendChild(el("table", "dv-table"));
+                const tr = table.appendChild(el("tr"));
+                tr.appendChild(el("th"));
+                for (let j = 0; j < cols; j++) tr.appendChild(el("th", null, String(j + 1)));
+                a.forEach((r, k) => {
+                    const row = table.appendChild(el("tr"));
+                    row.appendChild(el("th", null, String(k + 1)));
+                    for (const y of r) row.appendChild(el("td")).appendChild(one(y));
+                });
+            }
+            const shown = line ? items.length : a.length;
+            const all = line ? rows * cols : rows;
+            if (shown < all) more.appendChild(el("div", "dv-key", T(`…ほか ${all - shown} 件`, `… ${all - shown} more`)));
+        });
+        return wrap;
+    }
+
+    // The debugging shown, and what was asked for it (the answer to the last question alone is taken).
+    let debugAsked = 0;
+    let debugShown = null;
+    const fxDebug = $("fxdebug");
+    const debugging = () => fxDebug.classList.contains("on");
+    // The formula of the cell `r`, `c` of `sheet` in the bar, debugged.
+    function showDebug(sheet, formula, r, c) {
+        const fx = $("fx");
+        const { lines, exprs } = debugLines(formula);
+        const box = fx.appendChild(el("div", "fxdbg"));
+        const slots = [];
+        for (const l of lines) {
+            const row = box.appendChild(el("div", "dl"));
+            row.appendChild(el("span", "dc", l.text));
+            if (!l.notes.length) continue;
+            const vals = row.appendChild(el("span", "dvals"));
+            for (const n of l.notes) {
+                const chip = vals.appendChild(el("span", "dchip"));
+                if (n.name) chip.appendChild(el("span", "dname", n.name === "=" ? "=" : `${n.name} →`));
+                const slot = chip.appendChild(el("span", "dslot", "…"));
+                slots.push([slot, n.i]);
+            }
+        }
+        const id = ++debugAsked;
+        debugShown = { id, slots };
+        vscode.postMessage({ type: "debug", id, sheet: sheet.name, at: address(r, c), exprs });
+    }
+    window.addEventListener("message", (e) => {
+        const m = e.data;
+        if (!m || m.type !== "debug" || !debugShown || m.id !== debugShown.id) return;
+        for (const [slot, i] of debugShown.slots) {
+            slot.textContent = "";
+            slot.classList.remove("dslot");
+            if (m.error) {
+                slot.appendChild(el("span", "dv-err", m.error));
+                break;
+            }
+            debugValue((m.values || [])[i], slot);
+        }
+    });
+    if (vscode) {
+        fxDebug.hidden = false;
+        fxDebug.innerHTML =
+            '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>';
+    }
+    function setDebug(on) {
+        fxDebug.classList.toggle("on", on);
+        fxDebug.title = on ? T("数式のデバッグを終える", "Stop debugging the formula") : T("数式をデバッグする（引数と戻り値の値を表示）", "Debug the formula (show the values of its arguments and what its calls return)");
+        fxDebug.setAttribute("aria-label", fxDebug.title);
+        fxDebug.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    setDebug(!!saved.fxDebug && !!vscode);
+    fxDebug.addEventListener("mousedown", (e) => e.preventDefault());
+    fxDebug.addEventListener("click", () => {
+        const on = !debugging();
+        setDebug(on);
+        remember({ fxDebug: on });
+        if (on && !fxOpen()) {
+            setFxOpen(true);
+            remember({ fxOpen: true });
+        }
+        if (!entry && view && sel) showCell(view.sheet, activeTd && activeTd.cell, sel.ar, sel.ac);
+    });
+
     // (The height dragged to is kept.)
     if (typeof ResizeObserver === "function") {
         new ResizeObserver(() => {

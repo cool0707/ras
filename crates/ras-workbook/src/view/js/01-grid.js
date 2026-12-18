@@ -246,8 +246,11 @@
         if (cell.f) {
             // (Its references in colors, and boxed on the grid, only while it is edited, as
             // Excel shows them.)
-            const shown = fxShown(cell.f);
-            refSpans(fx, shown, [], "", parenMarks(shown, null));
+            if (debugging() && /^=/.test(cell.f)) showDebug(sheet, cell.f, r, c);
+            else {
+                const shown = fxShown(cell.f);
+                refSpans(fx, shown, [], "", parenMarks(shown, null));
+            }
         } else if (anchor && anchor.f) {
             // A cell a formula spilled into: the formula, grayed, as Excel shows it.
             fx.appendChild(el("span", "spilled", fxShown(anchor.f)));

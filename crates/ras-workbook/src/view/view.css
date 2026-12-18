@@ -96,12 +96,35 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
    theme's.) */
 .par.p0 { color: var(--par0); } .par.p1 { color: var(--par1); } .par.p2 { color: var(--par2); } .par.bad { color: #e51400; }
 .par.match { border-radius: 2px; background: var(--par-match); box-shadow: inset 0 0 0 1px var(--par-match-line); }
-:root { --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
+:root { --dbg-bg: rgba(255, 200, 0, .18); --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
 #grid .par, .paper .par { --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
 #fxlabel { flex: none; height: 16px; margin: 5px 0; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/16px Georgia, "Times New Roman", serif; }
 #fxmore { flex: none; width: 24px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 0 var(--r-md) 0 0; background: var(--chev) center / 14px no-repeat; cursor: pointer; }
 #fxmore:hover { background-color: var(--hover); }
 #bar.open #fxmore { background-image: var(--chev-up); }
+#fxdebug { flex: none; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; background: none; color: var(--muted-fg); cursor: pointer; }
+#fxdebug:hover { background: var(--hover); color: var(--fg); }
+#fxdebug.on { color: var(--accent); background: var(--accent-tint); }
+/* The formula debugged (the bug button): its lines, and beside them the values of what is on
+   them, as a debugger shows them (tinted chips: the value of an argument, `SUM →` what a call
+   gives); an array's first values, opened under its triangle. */
+.fxdbg { white-space: normal; }
+.fxdbg .dl { display: flex; align-items: flex-start; gap: 12px; }
+.fxdbg .dc { flex: none; white-space: pre; }
+.fxdbg .dvals { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-style: italic; }
+.fxdbg .dchip { padding: 0 6px; border-radius: var(--r-sm); background: var(--dbg-bg); color: var(--fg); }
+.fxdbg .dname { margin-right: 4px; color: var(--muted-fg); }
+.fxdbg .dslot { color: var(--muted-fg); }
+.dv-num { color: var(--p-num); } .dv-str { color: var(--p-key); } .dv-bool { color: var(--p-num); } .dv-err { color: var(--danger); } .dv-empty, .dv-key, .dv-size { color: var(--muted-fg); }
+.dv-arr { display: inline; }
+.dv-head { cursor: pointer; }
+.dv-tri { display: inline-block; width: 10px; height: 10px; margin-right: 2px; vertical-align: -1px; background: var(--chev-right) center / 10px no-repeat; }
+.dv-arr.open > .dv-head .dv-tri { background-image: var(--chev); }
+.dv-size { margin-right: 4px; }
+.dv-more { max-height: 200px; overflow: auto; margin: 2px 0 4px 12px; padding: 2px 6px; border-left: 1px solid var(--line); font-style: normal; }
+.dv-table { border-collapse: collapse; font: inherit; }
+.dv-table th { position: static; padding: 0 6px; background: none; color: var(--muted-fg); font: inherit; box-shadow: none; text-align: right; }
+.dv-table td { padding: 0 6px; background: none; text-align: right; }
 #bar.open #fxbox { height: var(--fxh, 106px); min-height: 48px; max-height: 70vh; resize: vertical; }
 #bar.open #fx { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; }
 #main { flex: 1; display: flex; min-height: 0; }

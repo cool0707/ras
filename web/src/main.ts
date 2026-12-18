@@ -12,7 +12,7 @@ import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import init, { Analysis, Book, compile, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
+import init, { Analysis, Book, compile, debugFormula, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
 import type { EventDescriptor } from "../../editors/vscode/src/userForm/events";
 import { bodyIndent, findHandler } from "../../editors/vscode/src/userForm/events";
 import type { RuntimeMessage } from "../../editors/vscode/src/formRunner/protocol";
@@ -1382,6 +1382,18 @@ function bookEdited(bytes: Uint8Array) {
 /** What the page of the book tab posts (as `{ rasView: message }`): edits, undo and redo, links. */
 function bookMessage(m: { type?: string; ops?: unknown; url?: string }, frame: Window) {
     const fail = (message: string) => frame.postMessage({ type: "error", message }, "*");
+    if (m.type === "debug") {
+        // The formula bar's debugging: the values of the parts of a formula of the workbook shown.
+        const d = m as unknown as { id: unknown; sheet: string; at: string; exprs: unknown };
+        const after = lastRun && !showBefore ? lastRun : null;
+        const bytes = after ? after.after.bytes : bookRun ? bookRun.bytes : workbook.bytes;
+        try {
+            frame.postMessage({ type: "debug", id: d.id, values: JSON.parse(debugFormula(bytes, String(d.sheet), String(d.at), JSON.stringify(d.exprs))) }, "*");
+        } catch (e) {
+            frame.postMessage({ type: "debug", id: d.id, error: String((e as Error).message || e) }, "*");
+        }
+        return;
+    }
     if (m.type === "link") {
         if (typeof m.url === "string" && /^(https?:\/\/|mailto:)/i.test(m.url)) window.open(m.url, "_blank", "noopener");
         return;

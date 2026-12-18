@@ -2569,6 +2569,18 @@ impl Book {
         }
     }
 
+    /// A formula worked out as if it were in the cell `at` of sheet `si` (the formula bar's
+    /// debugging: the arguments of a formula's calls, the calls, the formula), nothing stored.
+    pub fn evaluate_at(&mut self, si: usize, at: CellRef, formula: &str) -> Value {
+        self.flush();
+        let body = formula.trim();
+        let body = fmla::from_file(body.strip_prefix('=').unwrap_or(body));
+        match gridcraft_formula::parse(&body) {
+            Ok(e) => self.evaluate_expr(si, at, &e),
+            Err(_) => Value::Error(CellError::Name),
+        }
+    }
+
     // ---- saving
 
     /// `Range.AutoFill`: the cells of `from` continued over `to` (`from` made longer one way),

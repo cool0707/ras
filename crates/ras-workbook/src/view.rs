@@ -963,7 +963,7 @@ pub fn page_parts(file: &str) -> (String, String) {
     let head = format!(
         "<!doctype html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
          <div id=\"ribbon\"></div>\n\
-         <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><div id=\"fxbox\"><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div><button id=\"fxmore\" type=\"button\"></button></div></div>\n\
+         <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><div id=\"fxbox\"><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div><button id=\"fxdebug\" type=\"button\" hidden></button><button id=\"fxmore\" type=\"button\"></button></div></div>\n\
          <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"circ\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
          <script id=\"ras-data\" type=\"application/json\">"
