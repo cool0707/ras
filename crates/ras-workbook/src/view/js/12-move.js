@@ -517,7 +517,7 @@
         comment.dataset.field = "comment";
         comment.rows = 3;
         comment.value = it.comment || "";
-        const ref = field(form, T("参照範囲:", "Refers to:"));
+        const ref = field(form, T("参照範囲:", "Refers to:"), "formula");
         ref.dataset.field = "ref";
         ref.value = o.item ? `=${String(it.ref).replace(/^=/, "")}` : selectionRef();
         for (const box of [name, ref]) box.addEventListener("input", () => box.setCustomValidity(""));
@@ -612,9 +612,7 @@
         const table = form.appendChild(el("div", "namelist"));
         const refLine = form.appendChild(el("label", "nameref"));
         refLine.appendChild(el("span", "lbl", T("参照範囲:", "Refers to:")));
-        const refBox = refLine.appendChild(el("input"));
-        refBox.type = "text";
-        refBox.spellcheck = false;
+        const refBox = formulaBox(refLine, "");
         refBox.dataset.field = "ref";
         refBox.addEventListener("input", () => refBox.setCustomValidity(""));
         refBox.addEventListener("change", () => {

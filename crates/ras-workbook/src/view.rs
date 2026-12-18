@@ -117,6 +117,7 @@ const CSS: &str = include_str!("view/view.css");
 /// the order of their numbers). Each piece goes on from the one before; none stands alone.
 const JS: &str = concat!(
     include_str!("view/js/01-grid.js"),
+    include_str!("view/js/02-formula.js"),
     include_str!("view/js/02-selection.js"),
     include_str!("view/js/03-entry.js"),
     include_str!("view/js/04-edits.js"),
@@ -585,7 +586,7 @@ fn data_parted(
     let protection = crate::patch::book_protection(book.workbook());
     let circular = circular_of(book);
     let shape_colors = new_shape_colors(&book.workbook().theme_colors());
-    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images, "newShape": shape_colors, "people": book.people() });
+    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "circular": circular, "diff": diff, "active": Json::Null, "images": images, "newShape": shape_colors, "people": book.people(), "calculation": crate::patch::calculation_of(book) });
     // (Put in as they are: written into the object above, every cell would be copied.)
     data["sheets"] = Json::Array(sheets);
     Ok(data)

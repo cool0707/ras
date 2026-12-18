@@ -1971,6 +1971,10 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         openFileMenu(frame, Number(m.x) || 0, Number(m.y) || 0);
         return;
     }
+    if (m.type === "fileMenuClose") {
+        closeFileMenu();
+        return;
+    }
     if (m.type === "shortcut") {
         // (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Alt+F8 pressed on the sheet: the page's, not the browser's.)
         if (m.key === "save" || m.key === "saveAs") await saveBook(m.key === "saveAs");

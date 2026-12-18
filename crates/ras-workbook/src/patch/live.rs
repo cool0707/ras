@@ -166,6 +166,8 @@ enum Step {
     Op(Box<Op>),
     /// Steps put back from the last (what an edit made again took).
     Group(Vec<Step>),
+    /// The settings of the calculation (`calcPr`), as the file had them.
+    Calc(Box<umya_spreadsheet::CalculationProperties>),
 }
 
 impl Step {
@@ -196,6 +198,7 @@ impl Step {
             }
             Step::Command(c) => Step::Command(book.run_command(c)?),
             Step::Order(o) => Step::Order(book.sort_back(&o)?),
+            Step::Calc(p) => Step::Calc(Box::new(book.put_calculation(*p))),
             Step::Op(op) => {
                 let mut steps = Vec::new();
                 on_model(book, &op, &mut steps, &mut Redraw::default())?;
@@ -1114,6 +1117,13 @@ fn taken_and_made(
             made(book)?;
             redraw.book = true;
         }
+        // The settings of the calculation: put back as they were.
+        Op::Calculation { .. } => {
+            steps.push(Step::Calc(Box::new(book.calculation())));
+            made(book)?;
+            redraw.book = true;
+        }
+        Op::Calculate => made(book)?,
         // A name: the names, and the formulas that follow one renamed.
         Op::Name { .. } => {
             steps.push(book_now(book, &[BookPart::Names]));

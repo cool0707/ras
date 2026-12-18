@@ -450,6 +450,12 @@
             askPhoneticEdit();
             return;
         }
+        // F9: 再計算実行 (what waits to be calculated, in manual calculation).
+        if (view && editable && key === "F9" && !e.altKey && !ctrl && !dialog) {
+            e.preventDefault();
+            calculateNow();
+            return;
+        }
         // (F5 only where cells are edited: elsewhere it reloads the page, or goes on debugging.)
         if (view && ((key === "F5" && editable && !e.altKey && !ctrl && !e.shiftKey) || (ctrl && !e.altKey && !e.shiftKey && (key === "g" || key === "G")))) {
             e.preventDefault();
@@ -1029,6 +1035,7 @@
             null,
             sheet.protection ? [T("シート保護の解除…", "Unprotect Sheet…"), () => askUnprotect(sheet), ""] : [T("シートの保護…", "Protect Sheet…"), () => askProtect(sheet), ""],
             [T("シート見出しの色…", "Tab Color…"), () => openColors(b, "tab", T("色なし", "No Color"), (color) => postEdit([{ op: "tabColor", sheet: sheet.name, color }])), ""],
+            [T("シートの設定…", "Sheet Settings…"), () => openSheetPane("general"), ""],
             null,
             [T("非表示", "Hide"), () => hideSheet(sheet), ""],
             ...(data.sheets.some(unhidable) ? [[T("再表示…", "Unhide…"), askUnhideSheets, ""]] : []),

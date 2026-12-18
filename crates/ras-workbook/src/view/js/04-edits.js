@@ -597,9 +597,11 @@
         cancel.addEventListener("click", () => (form.cancel || closeDialog)());
         return buttons;
     }
+    // (`type` "formula": a formula box, as the formula bar is.)
     function field(form, label, type) {
         const line = form.appendChild(el("label"));
         line.appendChild(el("span", "lbl", label));
+        if (type === "formula") return formulaBox(line, "");
         const input = line.appendChild(el(type === "textarea" ? "textarea" : "input"));
         if (type !== "textarea") input.type = type || "text";
         input.spellcheck = false;

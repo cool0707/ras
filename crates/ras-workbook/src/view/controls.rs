@@ -598,6 +598,7 @@ impl Controls {
             flip: (false, false),
             form,
             adjust: None,
+            prst: None,
             freeform: None,
             paint: None,
             text_box: None,

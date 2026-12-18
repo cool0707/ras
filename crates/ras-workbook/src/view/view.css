@@ -186,14 +186,6 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .paper { position: relative; flex: none; overflow: hidden; background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 .paper .ppbody { position: absolute; transform-origin: 0 0; }
 .paper .ppnotes { position: absolute; }
-.dlg.pagedlg .hfoptions { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin-bottom: 6px; }
-.dlg.pagedlg .hfpick { display: flex; gap: 4px; margin-bottom: 4px; }
-.dlg.pagedlg .hfpick button { min-width: 0; padding: 2px 10px; }
-.dlg.pagedlg .hfpick button.on { background: var(--selected); border-color: var(--accent); }
-.dlg.pagedlg .hfpick button[hidden], .dlg.pagedlg .hfgroup[hidden] { display: none; }
-.dlg.pagedlg .hfpic { display: block; margin: -2px 0 4px 4.5em; font-size: 11px; color: #555; }
-.dlg.pagedlg .hfpic:empty { display: none; }
-.dlg.pagedlg .hfpic button { min-width: 0; margin-left: 6px; padding: 0 6px; }
 .paper .ppnote { margin-bottom: 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper .ppiece { position: absolute; overflow: hidden; }
 .paper .ppiece table { background: #fff; }
@@ -239,27 +231,6 @@ body.printing .paper, #printroot .paper { box-shadow: none; break-after: page; b
 .printbar .printcount { min-width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
 .printbar .printinfo { color: var(--muted-fg); margin-right: 8px; white-space: nowrap; }
 .printstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }
-.dlg.pagedlg { width: 500px; max-width: calc(100vw - 32px); box-sizing: border-box; }
-.dlg.pagedlg .tablist { margin-bottom: 10px; }
-.dlg.pagedlg .dlgpage { min-height: 250px; }
-.dlg.pagedlg .dlgpage[hidden] { display: none; }
-.dlg.pagedlg fieldset { margin: 0 0 10px; padding: 4px 12px 8px; border: 1px solid var(--border); border-radius: var(--r-md); }
-.dlg.pagedlg legend { padding: 0 4px; color: var(--muted-fg); font-size: 12px; font-weight: 500; }
-.dlg.pagedlg label.radio { display: flex; flex-wrap: wrap; }
-.dlg.pagedlg input.num { flex: none; width: 72px; margin: 0; }
-.dlg.pagedlg label.radio { justify-content: flex-start; }
-.dlg.pagedlg input.short { width: 96px; flex: none; }
-.dlg.pagedlg .lbl { flex: none; min-width: 7em; }
-.dlg.pagedlg fieldset.margins { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
-.dlg.pagedlg fieldset.margins .lbl { min-width: 5em; }
-.dlg.pagedlg fieldset.hfset label { align-items: flex-start; }
-.dlg.pagedlg fieldset.hfset .lbl { min-width: 4em; padding-top: 4px; }
-.dlg.pagedlg textarea { flex: 1; min-width: 0; resize: vertical; font: 12px/1.4 Consolas, "MS Gothic", monospace; }
-.dlg.pagedlg .hfcodes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.dlg.pagedlg .hfcodes .lbl { min-width: 0; }
-.dlg.pagedlg .hfcodes button { min-width: 0; height: 24px; padding: 0 8px; }
-.dlg.pagedlg .hint { margin: 8px 0 0; color: var(--muted-fg); font-size: 12px; }
-.dlg.pagedlg span.hint { margin: 0 0 0 4px; }
 #ribbon .rfield { display: flex; align-items: center; gap: 4px; height: 24px; white-space: nowrap; }
 #ribbon .rfield > span:first-child { min-width: 5.2em; }
 #ribbon select.rfit, #ribbon input.rfit { width: 84px; box-sizing: border-box; }
@@ -446,6 +417,8 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objghost svg { position: absolute; left: calc(-1px * var(--pz, 1)); top: calc(-1px * var(--pz, 1)); overflow: visible; }
 /* A shape being put: itself, see-through in the color of a new shape (Excel's). */
 .objghost.preview { border: 0; overflow: visible; }
+.objghost.ctlghost { border: 0; opacity: .6; }
+.objghost.ctlghost svg { position: static; overflow: hidden; }
 .objghost.preview svg { left: 0; top: 0; }
 .objghost.preview svg, .objghost.free svg { opacity: .5; }
 .objghost.preview path.fill { fill: var(--new-fill, #4472c4); stroke: var(--new-line, #0a111d); stroke-width: calc(1.33px * var(--pz, 1)); }
@@ -1007,7 +980,7 @@ body.copying, body.copying td { cursor: copy; }
 .dlg .msg { margin: 4px 0 8px; }
 
 /* Completing formulas: the functions and names that begin with the word, the arguments. */
-.fnlist { position: fixed; z-index: 19; width: min(350px, 90vw); max-height: 260px; overflow-x: hidden; overflow-y: auto; scrollbar-color: auto; scrollbar-width: auto; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md); color: var(--fg); font-size: 12px; }
+.fnlist { position: fixed; z-index: 35; width: min(350px, 90vw); max-height: 260px; overflow-x: hidden; overflow-y: auto; scrollbar-color: auto; scrollbar-width: auto; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md); color: var(--fg); font-size: 12px; }
 .fnlist .item { display: flex; gap: 8px; align-items: center; padding: 2px 4px; border-radius: var(--r-sm); cursor: default; white-space: nowrap; }
 .fnlist .item.on { background: var(--hover); box-shadow: inset 0 0 0 1px var(--input); }
 .fnlist .item .name { flex: none; }
@@ -1026,7 +999,7 @@ body.copying, body.copying td { cursor: copy; }
 .fnlist .cv { flex: none; width: 20px; height: 14px; border-radius: var(--r-sm); background: var(--muted) center / 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 4h10M3 8h10M3 12h6' fill='none' stroke='%2371717a' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E"); box-shadow: inset 0 0 0 1px var(--border); }
 .fnlist .fx, .fnlist .nm { flex: none; width: 20px; font-size: 10px; color: #fff; text-align: center; border-radius: var(--r-sm); background: #5a7fb0; font-style: italic; }
 .fnlist .nm { background: #8a8a8a; font-style: normal; }
-.fnhint { position: fixed; z-index: 19; max-width: 520px; padding: 2px 6px; background: var(--hint-bg); border: 1px solid var(--tip-line); color: var(--tip-fg); font: 12px Consolas, "MS Gothic", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fnhint { position: fixed; z-index: 35; max-width: 520px; padding: 2px 6px; background: var(--hint-bg); border: 1px solid var(--tip-line); color: var(--tip-fg); font: 12px Consolas, "MS Gothic", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fnhint .on { font-weight: bold; }
 
 /* A toggle of a menu of the ribbon (枠線に合わせる): checked. */
@@ -1442,3 +1415,24 @@ body.pbdragging { user-select: none; }
 .advdlg label.radio { padding-left: 16px; }
 .dlg.infodlg { max-width: 420px; }
 .infodlg p { margin: 4px 0 0; line-height: 1.6; }
+
+/* A box a formula is typed in (a dialog's: `formulaField`), as the formula bar: laid out over
+   several lines, its references and parentheses in colors, its bug button (debugging). */
+.fxwrap { position: relative; display: flex; flex: 1 1 0; align-items: flex-start; min-width: 80px; }
+:is(.dlg, body) .fxwrap.fxwrap > textarea.fxfield { flex: 1; min-width: 0; width: 100%; height: 28px; box-sizing: border-box; margin: 0; padding: 4px 8px; resize: none; overflow-x: hidden; overflow-y: hidden; white-space: pre; overflow-wrap: normal; font: 12px/18px Consolas, "MS Gothic", monospace; }
+:is(.dlg, body) .fxwrap.fxwrap:has(> .fxbug) > textarea.fxfield { padding-right: 30px; }
+.fxwrap > textarea.fxfield.painted { color: transparent; caret-color: var(--fg); }
+.fxwrap > textarea.fxfield.painted::selection { color: transparent; background: #b4d5fe; }
+.fxwrap > .paint { color: var(--fg); }
+:is(.dlg, body) .fxwrap > button.fxbug { min-width: 0; position: absolute; z-index: 2; top: 2px; right: 2px; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none; box-shadow: none; color: var(--muted-fg); cursor: pointer; }
+:is(.dlg, body) .fxwrap > button.fxbug:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+:is(.dlg, body) .fxwrap > button.fxbug.on { color: var(--accent); background: var(--accent-tint); }
+.fxfielddbg { position: fixed; z-index: 35; box-sizing: border-box; max-width: calc(100vw - 8px); max-height: 40vh; overflow: auto; padding: 6px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md); color: var(--fg); font: 12px/16px Consolas, "MS Gothic", monospace; }
+
+/* ページ設定 in the pane: the header's and footer's sections, a box of two lines each. */
+#pane .prow > textarea.phf { flex: 1; min-width: 0; margin: 4px 0; padding: 4px 8px; border: 1px solid var(--input); border-radius: var(--r-md); background-color: var(--surface); color: var(--fg); box-shadow: var(--shadow-sm); font: 12px/1.4 Consolas, "MS Gothic", monospace; resize: vertical; }
+#pane .prow > textarea.phf:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+#pane .phfpic { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+#pane .phfpic button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted-fg); cursor: pointer; }
+#pane .phfpic button:hover { background: var(--hover); color: var(--fg); }
+#pane .phfcodes button { padding: 0 8px; }

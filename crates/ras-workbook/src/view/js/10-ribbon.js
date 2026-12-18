@@ -619,6 +619,9 @@
                 const r = file.getBoundingClientRect();
                 vscode.postMessage({ type: "fileMenu", x: r.left, y: r.bottom });
             });
+            // A click anywhere on this page (another tab, the grid…) closes that menu: the ribbon
+            // keeps the focus here, so the page that holds this one sees no blur.
+            document.addEventListener("mousedown", () => vscode.postMessage({ type: "fileMenuClose" }), true);
         }
         // The grid keeps the keys: a click on a button does not take them.
         ribbon.addEventListener("mousedown", (e) => {
@@ -1189,6 +1192,7 @@
                     sub.classList.add("colors");
                     fillColors(sub, "tab", T("色なし", "No Color"), (color) => sheet && postEdit([{ op: "tabColor", sheet: sheet.name, color }]));
                 });
+                item(pop, T("シートの設定…", "Sheet Settings…"), () => openSheetPane("general"));
                 head(pop, T("保護", "Protection"));
                 if (sheet && sheet.protection) item(pop, T("シート保護の解除…", "Unprotect Sheet…"), () => askUnprotect(sheet));
                 else item(pop, T("シートの保護…", "Protect Sheet…"), () => sheet && askProtect(sheet));

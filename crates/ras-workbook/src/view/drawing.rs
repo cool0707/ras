@@ -257,6 +257,8 @@ pub struct Obj {
     pub form: Option<serde_json::Value>,
     /// The adjust handles of a preset shape (`adjust_of`), for the grid's 調整ハンドル.
     pub adjust: Option<serde_json::Value>,
+    /// The preset of a shape (prstGeom's `prst`), which the grid draws it with as it is sized.
+    pub prst: Option<String>,
     /// The paths of a freeform (`freeform_of`), for the grid's 頂点の編集.
     pub freeform: Option<serde_json::Value>,
     /// The fill and line of a shape or a picture as they are drawn (`paint_of`), for the grid's
@@ -517,6 +519,7 @@ fn anchor_object(
                 flip: (false, false),
                 form: None,
                 adjust: None,
+                prst: None,
                 freeform: None,
                 paint: None,
                 text_box: None,
@@ -543,6 +546,7 @@ fn anchor_object(
                 flip: (false, false),
                 form: None,
                 adjust: None,
+                prst: None,
                 freeform: None,
                 paint: None,
                 text_box: None,
@@ -588,6 +592,14 @@ fn anchor_object(
             form: None,
             adjust: matches!(obj.name(), "sp" | "cxnSp")
                 .then(|| adjust_of(obj))
+                .flatten(),
+            prst: matches!(obj.name(), "sp" | "cxnSp")
+                .then(|| {
+                    obj.child("spPr")?
+                        .child("prstGeom")?
+                        .attr("prst")
+                        .map(str::to_string)
+                })
                 .flatten(),
             freeform: (obj.name() == "sp").then(|| freeform_of(obj)).flatten(),
             paint: matches!(obj.name(), "sp" | "cxnSp" | "pic").then(|| paint_of(ctx, obj)),
