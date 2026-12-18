@@ -306,7 +306,9 @@ pub enum Op {
     /// A shape put on the sheet (挿入 > 図形; `kind` a preset geometry (`rect`, `ellipse`, ...) or
     /// one of `drawing::SHAPES`: `textBox`, `verticalTextBox`, `line`, `arrow`, the other
     /// connectors, `freeform`), saying `text`. `flip`: a line drawn right to left, bottom to top.
-    /// `path`: a freeform's (曲線, フリーフォーム, フリーハンド).
+    /// `path`: a freeform's (曲線, フリーフォーム, フリーハンド); `curves`: its paths as an
+    /// `object` edit's `paths` give them (a freeform drawn with Bézier curves, by the pen), in
+    /// place of those its points make.
     Shape {
         sheet: String,
         kind: String,
@@ -314,6 +316,7 @@ pub enum Op {
         text: String,
         flip: (bool, bool),
         path: Option<FreeformPath>,
+        curves: Option<Vec<umya_spreadsheet::structs::drawing::spreadsheet::FreeformPath>>,
         /// Its name and id (None: as Excel names and numbers a new one; the id where the
         /// drawing has it already too).
         name: Option<String>,
@@ -1917,9 +1920,11 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 } else {
                     None
                 };
+                let curves = if kind == "freeform" { freeform_paths(o.get("paths"))? } else { None };
                 Op::Shape {
                     sheet,
                     kind,
+                    curves,
                     path,
                     place: place_of(o)?.ok_or(ras_i18n::tr!("図形の位置 `at`（セル）か `range` がありません", "The position of the shape, `at` (a cell) or `range`, is missing"))?,
                     text: text("text").unwrap_or_default(),

@@ -450,6 +450,13 @@
             askPhoneticEdit();
             return;
         }
+        // Alt+F10: オブジェクトの選択と表示, opened or closed.
+        if (view && editable && e.altKey && !ctrl && !e.shiftKey && key === "F10" && !dialog) {
+            e.preventDefault();
+            if (paneMode() === "list" && $("pane") && !$("pane").hidden) closePane();
+            else openPane("list");
+            return;
+        }
         // F9: 再計算実行 (what waits to be calculated, in manual calculation).
         if (view && editable && key === "F9" && !e.altKey && !ctrl && !dialog) {
             e.preventDefault();
@@ -460,6 +467,13 @@
         if (view && ((key === "F5" && editable && !e.altKey && !ctrl && !e.shiftKey) || (ctrl && !e.altKey && !e.shiftKey && (key === "g" || key === "G")))) {
             e.preventDefault();
             askGoTo();
+            return;
+        }
+        // A curve or a freeform being drawn: Ctrl+Z takes its last point back, Ctrl+Y (or
+        // Ctrl+Shift+Z) puts it again.
+        if (drawingShape && ctrl && !e.altKey && (key === "z" || key === "Z" || key === "y" || key === "Y")) {
+            e.preventDefault();
+            freeformHistory(key === "y" || key === "Y" || e.shiftKey);
             return;
         }
         // A freeform being drawn: Enter ends it.
@@ -477,7 +491,7 @@
         }
         if (pointsEdit && pointsEdit.sel && (key === "Delete" || key === "Backspace")) {
             e.preventDefault();
-            deletePoint(...pointsEdit.sel);
+            deletePoints(selectedPoints());
             return;
         }
         // A shape being drawn: Esc stops.

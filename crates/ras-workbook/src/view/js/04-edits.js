@@ -44,6 +44,12 @@
             return;
         }
         setClip(null);
+        // The points of a freeform being edited: the edit goes on after the step undone (or
+        // done again), the points selected still so where they are.
+        if (pointsEdit && view) {
+            const pe = pointsEdit;
+            remember({ pickObj: { sheet: view.sheet.name, keys: [keyOf(pe.obj)], points: pe.sel, more: pe.more, kinds: {} } });
+        }
         setBusy(true);
         vscode.postMessage({ type, near: nearRows() });
     }

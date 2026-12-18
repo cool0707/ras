@@ -308,6 +308,7 @@ impl Book {
                 text,
                 flip,
                 path,
+                curves,
                 name,
                 id,
                 ..
@@ -344,6 +345,23 @@ impl Book {
                     .worksheet_drawing_mut()
                     .add_object(s, &add)
                     .map_err(|e| add_failed(&e, &sheet, name.as_deref().unwrap_or_default()))?;
+                // Drawn with Bézier curves: its paths those given (in its box as put).
+                if let Some(curves) = curves {
+                    let edit = ObjectEdit {
+                        path: Some(curves.clone()),
+                        ..ObjectEdit::default()
+                    };
+                    ws.worksheet_drawing_mut()
+                        .edit_object(s, Which::Id(id), &edit)
+                        .map_err(|e| {
+                            edit_failed(
+                                &e,
+                                &sheet,
+                                name.as_deref().unwrap_or_default(),
+                                &ObjectChange::default(),
+                            )
+                        })?;
+                }
                 Ok((Vec::new(), Some(Added::Object(id))))
             }
             Op::Picture {

@@ -76,6 +76,13 @@
             b.setAttribute("role", "menuitem");
             b.appendChild(el("span", null, item[0]));
             if (item[2]) b.appendChild(el("kbd", null, item[2]));
+            // (A choice: `item[3]` true or false, checked or not.)
+            if (item[3] !== undefined) {
+                b.setAttribute("role", "menuitemradio");
+                b.setAttribute("aria-checked", String(!!item[3]));
+                b.classList.add("choice");
+                b.classList.toggle("checked", !!item[3]);
+            }
             b.disabled = busy && item[0] !== T("コピー", "Copy");
             b.addEventListener("click", () => {
                 closeMenu();

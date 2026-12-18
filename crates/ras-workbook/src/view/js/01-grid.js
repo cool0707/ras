@@ -301,6 +301,8 @@
     // `add` (Ctrl or Shift held): added to the objects selected, or taken out of them if it is
     // one (as Excel selects several shapes and controls; only those that can be moved).
     function selectObject(box, obj, add) {
+        // (Selected on the sheet: the selection pane acts on the objects selected again.)
+        if (!listPicking && listCurrent) setCurrent(null);
         if (add && selected && selectedObj && movable(selectedObj) && movable(obj)) {
             if (entry) cancelEntry();
             if (obj === selectedObj || others.includes(obj)) {

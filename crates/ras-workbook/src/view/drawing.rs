@@ -272,6 +272,79 @@ pub struct Obj {
     /// プロパティ (`props_of`): `placement` (twoCell, oneCell, absolute), `print`, `locked`,
     /// `lockText` (a shape's; null for others).
     pub props: Option<serde_json::Value>,
+    /// Hidden (`Shape.Visible` False): not drawn (its `html` is empty), listed by the grid's
+    /// オブジェクトの選択と表示.
+    pub hidden: bool,
+    /// The id of an object of the drawing (its `cNvPr`'s), which edits find it by.
+    pub id: Option<u32>,
+    /// The objects of a group (`members_of`), for オブジェクトの選択と表示.
+    pub members: Option<serde_json::Value>,
+}
+
+impl Obj {
+    /// An object with nothing but what it is: its anchor, HTML, name, macro, kind and element.
+    pub(crate) fn plain(
+        anchor: Anchor,
+        html: String,
+        name: String,
+        macro_name: String,
+        kind: &'static str,
+        element: &'static str,
+    ) -> Obj {
+        Obj {
+            anchor,
+            html,
+            name,
+            macro_name,
+            kind,
+            chart: None,
+            activex: None,
+            assignable: false,
+            shape_id: None,
+            text: None,
+            element,
+            rot: 0.0,
+            flip: (false, false),
+            form: None,
+            adjust: None,
+            prst: None,
+            freeform: None,
+            paint: None,
+            text_box: None,
+            props: None,
+            hidden: false,
+            id: None,
+            members: None,
+        }
+    }
+}
+
+/// The objects of a group in drawing order (the last one on top), as オブジェクトの選択と表示
+/// lists them: `[{ id, name, el, hidden, items }]` (`items`: those of a group in it).
+pub(crate) fn members_of(group: Element<'_>) -> serde_json::Value {
+    let list: Vec<serde_json::Value> = group
+        .elements()
+        .filter(|c| OBJECTS.contains(&c.name()))
+        .map(|c| {
+            let pr = c
+                .elements()
+                .find(|n| n.name().starts_with("nv"))
+                .and_then(|n| n.child("cNvPr"));
+            let mut j = serde_json::json!({
+                "id": pr.and_then(|p| p.attr("id")).and_then(|v| v.parse::<u32>().ok()),
+                "name": pr.and_then(|p| p.attr("name")).unwrap_or(""),
+                "el": c.name(),
+            });
+            if pr.is_some_and(|p| p.flag("hidden", false)) {
+                j["hidden"] = serde_json::json!(true);
+            }
+            if c.name() == "grpSp" {
+                j["items"] = members_of(c);
+            }
+            j
+        })
+        .collect();
+    serde_json::Value::Array(list)
 }
 
 /// The pictures of a page: each one once (`data:` URLs), the objects refer to them by number
@@ -499,6 +572,27 @@ fn anchor_object(
         .unwrap_or("")
         .trim_start_matches("[0]!")
         .to_string();
+    let id = nv
+        .and_then(|c| c.attr("id"))
+        .and_then(|v| v.parse::<u32>().ok());
+    // Hidden: not drawn, listed all the same (オブジェクトの選択と表示 shows it again).
+    if nv.is_some_and(|c| c.flag("hidden", false)) {
+        let (kind, element) = match obj.name() {
+            "pic" => ("picture", "pic"),
+            "grpSp" => ("group", "grpSp"),
+            "cxnSp" => ("shape", "cxnSp"),
+            "graphicFrame" if obj.find("relIds").is_some() => ("group", "graphicFrame"),
+            "graphicFrame" => ("chart", "graphicFrame"),
+            _ => ("shape", "sp"),
+        };
+        let mut o = Obj::plain(anchor, String::new(), name, macro_name, kind, element);
+        o.hidden = true;
+        o.id = id;
+        o.members = (obj.name() == "grpSp").then(|| members_of(obj));
+        o.props = Some(props_of(a, obj));
+        out.push(o);
+        return;
+    }
     if obj.name() == "graphicFrame" {
         let size = (env.size)(&anchor);
         // SmartArt: the shapes Excel keeps drawn.
@@ -524,6 +618,9 @@ fn anchor_object(
                 paint: None,
                 text_box: None,
                 props: Some(props_of(a, obj)),
+                hidden: false,
+                id,
+                members: None,
             });
             return;
         }
@@ -551,6 +648,9 @@ fn anchor_object(
                 paint: None,
                 text_box: None,
                 props: Some(props_of(a, obj)),
+                hidden: false,
+                id,
+                members: None,
             });
         }
         return;
@@ -605,6 +705,9 @@ fn anchor_object(
             paint: matches!(obj.name(), "sp" | "cxnSp" | "pic").then(|| paint_of(ctx, obj)),
             text_box: (obj.name() == "sp").then(|| text_box_of(ctx, obj)),
             props: Some(props_of(a, obj)),
+            hidden: false,
+            id,
+            members: (obj.name() == "grpSp").then(|| members_of(obj)),
         });
     }
 }

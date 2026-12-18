@@ -648,6 +648,80 @@ fn parts_of(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+/// Hidden objects and the objects of groups, as オブジェクトの選択と表示 lists them: a hidden one
+/// listed (not drawn), a group with the objects in it (one of them hidden, a group in it).
+#[test]
+fn hidden_objects_and_the_objects_of_groups_are_listed() {
+    let sp = |id: u32, name: &str, hidden: bool, x: i64| {
+        format!(
+            "<xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr><xdr:cNvPr id=\"{id}\" name=\"{name}\"{}/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x=\"{x}\" y=\"0\"/><a:ext cx=\"609600\" cy=\"381000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"4472C4\"/></a:solidFill></xdr:spPr></xdr:sp>",
+            if hidden { " hidden=\"1\"" } else { "" }
+        )
+    };
+    let grp = |id: u32, name: &str, inner: &str| {
+        format!(
+            "<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id=\"{id}\" name=\"{name}\"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1828800\" cy=\"381000\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"1828800\" cy=\"381000\"/></a:xfrm></xdr:grpSpPr>{inner}</xdr:grpSp>"
+        )
+    };
+    let anchor = |row: u32, obj: &str| {
+        format!(
+            "<xdr:twoCellAnchor>{}{}{obj}<xdr:clientData/></xdr:twoCellAnchor>",
+            marker("from", 0, 0, row, 0),
+            marker("to", 3, 0, row + 2, 0)
+        )
+    };
+    let added = anchor(30, &sp(40, "隠れた四角", true, 0))
+        + &anchor(
+            34,
+            &grp(
+                41,
+                "グループ 1",
+                &(sp(42, "四角 A", false, 0)
+                    + &grp(43, "グループ 2", &sp(44, "四角 B", true, 609600))
+                    + &sp(45, "四角 C", false, 1219200)),
+            ),
+        );
+    let parts = parts_of(&sample())
+        .into_iter()
+        .map(|(name, data)| {
+            if name != "xl/drawings/drawing1.xml" {
+                return (name, data);
+            }
+            let xml = String::from_utf8(data).unwrap();
+            let xml = xml.replace("</xdr:wsDr>", &format!("{added}</xdr:wsDr>"));
+            (name, xml.into_bytes())
+        })
+        .collect();
+    let data = view_of(&zip_of(parts));
+    let objects = data["sheets"][0]["objects"].as_array().unwrap();
+    let find = |name: &str| objects.iter().find(|o| o["name"] == name).unwrap();
+    // Hidden: listed with its id, not drawn.
+    let hidden = find("隠れた四角");
+    assert_eq!(hidden["hidden"], true);
+    assert_eq!(hidden["id"], 40);
+    assert_eq!(hidden["html"], "");
+    assert_eq!(hidden["kind"], "shape");
+    // The group: its objects in drawing order, a hidden one not drawn.
+    let group = find("グループ 1");
+    assert!(group.get("hidden").is_none());
+    assert_eq!(group["id"], 41);
+    assert_eq!(
+        group["members"],
+        json!([
+            { "id": 42, "name": "四角 A", "el": "sp" },
+            { "id": 43, "name": "グループ 2", "el": "grpSp", "items": [
+                { "id": 44, "name": "四角 B", "el": "sp", "hidden": true },
+            ] },
+            { "id": 45, "name": "四角 C", "el": "sp" },
+        ])
+    );
+    let html = group["html"].as_str().unwrap();
+    assert!(!html.contains("left:33.33"), "{html}");
+    // The others have their ids too; a control has none (its shape's number instead).
+    assert!(find("楕円 1")["id"].is_u64());
+    assert!(find("Button 1").get("id").is_none());
+}
+
 /// A workbook the stand-in saved, drawn with the drawings of the workbook it was read from: the
 /// controls follow the cells as they are now.
 #[test]
