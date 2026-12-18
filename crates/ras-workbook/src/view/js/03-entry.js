@@ -1675,7 +1675,7 @@
         const w = scan.word;
         const prev = text[scan.wordStart - 1] || "";
         const items = [];
-        if (!scan.inString && w && /^[\p{L}_]/u.test(w) && prev !== "!" && prev !== "$" && !/^[A-Z]{1,3}\d+$/i.test(w) && caret === scan.wordStart + w.length && !/^[\p{L}\p{N}_.(]/u.test(text[caret] || "")) {
+        if (!scan.inString && w && /^[\p{L}_]/u.test(w) && prev !== "!" && prev !== "$" && !/^[A-Z]{1,3}\d+$/i.test(w) && caret === scan.wordStart + w.length && !/^[\p{L}\p{N}_.]/u.test(text[caret] || "")) {
             const up = w.toUpperCase();
             for (const f of FUNCTIONS) if (f.name.startsWith(up)) items.push({ name: f.name, fn: true, desc: f.desc });
             for (const n of namesOf(view.sheet)) if (n.name.toUpperCase().startsWith(up)) items.push({ name: n.name, fn: false, desc: n.ref });
@@ -1755,8 +1755,14 @@
         if (!a || !entry) return;
         const item = a.items[a.at];
         const input = entryInput();
-        const text = item.fn ? `${item.name}(` : item.name;
+        // (Before the ( of a call already there, as RAND|(: the name alone, the caret past the ( .)
+        const paren = input.value[a.end] === "(";
+        const text = item.fn && !paren ? `${item.name}(` : item.name;
         input.setRangeText(text, a.start, a.end, "end");
+        if (item.fn && paren) {
+            const at = a.start + text.length + 1;
+            input.setSelectionRange(at, at);
+        }
         input.dispatchEvent(new Event("input"));
     }
     // The keys of the list while it is open: true when one was taken.
