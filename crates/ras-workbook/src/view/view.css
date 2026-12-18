@@ -973,6 +973,15 @@ body.copying, body.copying td { cursor: copy; }
 .dlg.pivotnew label.radio { display: flex; align-items: center; gap: 6px; margin: 2px 0; padding: 2px 0; }
 .dlg.pivotnew label.pvat { margin-left: 22px; }
 .dlg.pivotnew label.pvat input[type="text"] { width: 258px; }
+/* An empty pivot table: the box over its cells (06-pivot.js, placePivotHolds). */
+.pvholds { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.pvhold { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 8px 8px; overflow: hidden; border: 1px solid #333; background: #fff; color: #888; font: 12px/1.4 "Yu Gothic UI", "Segoe UI", sans-serif; text-align: center; }
+.pvhold[hidden] { display: none; }
+.pvholdname { max-width: 90%; padding: 1px 12px; overflow: hidden; border: 1px solid #999; white-space: nowrap; text-overflow: ellipsis; }
+.pvholdart { display: flex; align-items: center; min-height: 0; margin-top: auto; }
+.pvholdart svg { width: 120px; max-width: 100%; max-height: 100%; }
+.pvholdtip { max-width: 92%; margin-bottom: auto; }
+.pvholdtip:empty { display: none; }
 .dlg.pvitems .pvitemlist { max-height: 260px; overflow: auto; border: 1px solid var(--border); padding: 4px 8px; margin-bottom: 8px; }
 .dlg.pvitems .pvitemlist label { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .dlg.pvitems .pvitemlist .pvall { border-bottom: 1px solid var(--border); padding-bottom: 4px; }

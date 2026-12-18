@@ -23,6 +23,53 @@
         pivotShown = key;
         if (paneMode() === "pivot" || paneMode() === "format") renderPane();
     }
+    // A pivot table with no field on it yet (none on its rows, columns or values) shows, as
+    // Excel's does, a box over its cells: its name, a picture of the fields put on a table, and
+    // what to do. (Under the objects; the cells under it are clicked through it.)
+    const PIVOT_HOLD_ART =
+        '<svg viewBox="0 0 120 96" aria-hidden="true"><g fill="none" stroke-width="1.5">' +
+        '<rect x="4" y="8" width="44" height="30" rx="2" fill="#dbe8f7" stroke="#7ea6d6"/>' +
+        '<path d="M4 18h44M4 28h44M19 8v30M33 8v30" stroke="#7ea6d6"/>' +
+        '<rect x="62" y="4" width="54" height="88" rx="2" fill="#f4f7fb" stroke="#9aa9bb"/>' +
+        '<path d="M70 14h38M70 22h30" stroke="#9aa9bb"/>' +
+        '<rect x="70" y="30" width="7" height="7" stroke="#9aa9bb"/><rect x="70" y="42" width="7" height="7" fill="#fff" stroke="#9aa9bb"/><rect x="70" y="54" width="7" height="7" stroke="#9aa9bb"/>' +
+        '<path d="M71.5 45.5l2 2 3.5-4" stroke="#3a7d44"/><path d="M82 33.5h26M82 45.5h26M82 57.5h20" stroke="#a9c6ea" stroke-width="3"/>' +
+        '<rect x="70" y="68" width="17" height="9" stroke="#9aa9bb"/><rect x="91" y="68" width="17" height="9" stroke="#9aa9bb"/><rect x="70" y="80" width="17" height="9" stroke="#9aa9bb"/><rect x="91" y="80" width="17" height="9" stroke="#9aa9bb"/>' +
+        '<circle cx="50" cy="44" r="14" fill="#fff" stroke="#9aa9bb"/><path d="M44 44l4 4 8-8" stroke="#3a7d44" stroke-width="2"/>' +
+        "</g></svg>";
+    const pivotEmpty = (p) => !p.rows.length && !p.columns.length && !p.values.length;
+    function placePivotHolds() {
+        const v = view;
+        if (!v) return;
+        const holds = v.pivotHolds || (v.pivotHolds = new Map());
+        const empty = (v.sheet.pivots || []).filter((p) => p.cells && pivotEmpty(p));
+        for (const [name, div] of holds)
+            if (!empty.some((p) => p.name === name)) {
+                div.remove();
+                holds.delete(name);
+            }
+        if (!empty.length) return;
+        const layer = v.pivotLayer || (v.pivotLayer = v.wrap.insertBefore(el("div", "pvholds"), v.wrap.querySelector(".objs")));
+        for (const p of empty) {
+            let div = holds.get(p.name);
+            if (!div) {
+                div = layer.appendChild(el("div", "pvhold"));
+                div.appendChild(el("div", "pvholdname"));
+                div.appendChild(el("div", "pvholdart")).innerHTML = PIVOT_HOLD_ART;
+                div.appendChild(el("div", "pvholdtip"));
+                holds.set(p.name, div);
+            }
+            div.firstChild.textContent = p.name;
+            div.lastChild.textContent = editable
+                ? T("レポートを作成するには、[ピボットテーブルのフィールド] リストからフィールドを選択してください", "To build a report, choose fields from the PivotTable Field List")
+                : "";
+            const [r1, c1, r2, c2] = p.cells;
+            const b = boxOf(r1, c1, r2, c2);
+            div.hidden = !b;
+            if (b) Object.assign(div.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+            pinTo(div, pinOf(v, b));
+        }
+    }
     const pivotSheetText = (name) => `'${name.replace(/'/g, "''")}'!`;
     // The functions of the values, by the names the edits take, with the names Excel gives them.
     function pivotFunctions() {
