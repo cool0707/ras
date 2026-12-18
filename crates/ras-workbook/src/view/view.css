@@ -609,7 +609,7 @@ select:not([size]):not([multiple]):disabled { background-image: var(--chev-off);
 .menu .picker .pickfoot button { min-width: 64px; }
 
 /* The ribbon, as Excel's: tabs, and under the tab shown its groups (a label under each). */
-#ribbon { position: relative; z-index: 12; flex: none; background: var(--chrome); border-bottom: 1px solid var(--line); user-select: none; }
+#ribbon { position: relative; z-index: 12; flex: none; background: var(--chrome); user-select: none; }
 #ribbon .rtabs { display: flex; gap: 2px; padding: 2px 6px 0; }
 #ribbon .rtab { position: relative; padding: 4px 10px 5px; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
 #ribbon .rtab:hover { color: var(--fg); background: var(--hover-a); border-radius: var(--r-sm) var(--r-sm) 0 0; }
