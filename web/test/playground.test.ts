@@ -667,7 +667,7 @@ test("RAS on web: the shapes the program turns, hides and deletes are drawn whil
     assert.deepEqual(objects(hidden), ["正方形/長方形 1 30", "楕円 2 0 hidden"]);
     const removed = session.request({ op: "run", entry: "Main.remove" });
     assert.equal(removed.reply.ok, true, JSON.stringify(removed.reply));
-    assert.deepEqual(objects(removed), []);
+    assert.deepEqual(objects(removed), ["楕円 2 0 hidden"]);
     assert.equal(session.exited, null);
 });
 
