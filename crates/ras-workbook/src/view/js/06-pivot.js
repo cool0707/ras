@@ -66,8 +66,10 @@
     // A field whose items are numbers (or that has none to list) sums; any other counts.
     const pivotSums = (f) => !!f && f.numbers;
 
-    // 挿入 > ピボットテーブル: the data (a table, or the cells around the active cell) and the cell
-    // to put it at; it is made empty, and its fields are then chosen in the pane.
+    // 挿入 > ピボットテーブル: the data (a table, or the cells around the active cell) and where
+    // to put it: on a new sheet (A3 of it, the sheet put before the one shown, as Excel puts
+    // it), or at a cell of a sheet there is; it is made empty, and its fields are then chosen
+    // in the pane.
     function askPivot() {
         if (!editable || busy || !sel || !view || sel.kind !== "cells" || !oneArea()) return;
         if (entry) commit(null);
@@ -78,13 +80,44 @@
         const sheet = view.sheet;
         const table = (sheet.tables || []).find((t) => t.ref && sel.ar >= t.ref[0] && sel.ar <= t.ref[2] && sel.ac >= t.ref[1] && sel.ac <= t.ref[3]);
         const s = single(sel) ? regionAround(sel.ar, sel.ac) : sel;
-        const form = openDialog(T("ピボットテーブルの作成", "Create PivotTable"), "pivotdlg");
+        const form = openDialog(T("ピボットテーブルの作成", "Create PivotTable"), "pivotdlg pivotnew");
+        form.appendChild(el("div", "pvq", T("分析するデータを選択してください", "Choose the data that you want to analyze")));
         const source = field(form, T("テーブル/範囲:", "Table/Range:"));
         source.value = table ? table.name : pivotSheetText(sheet.name) + absText(s).slice(1);
+        form.appendChild(el("div", "pvq", T("ピボットテーブル レポートを配置する場所を選択してください", "Choose where you want the PivotTable report to be placed")));
+        const place = (value, label, on) => {
+            const line = form.appendChild(el("label", "radio"));
+            const radio = line.appendChild(el("input"));
+            radio.type = "radio";
+            radio.name = "pvplace";
+            radio.value = value;
+            radio.checked = on;
+            line.appendChild(document.createTextNode(label));
+            return radio;
+        };
+        // (A new sheet, as Excel chooses unless the structure of the workbook is protected.)
+        const newSheet = place("new", T("新しいワークシート", "New Worksheet"), !bookProtection);
+        const existing = place("existing", T("既存のワークシート", "Existing Worksheet"), !!bookProtection);
+        newSheet.disabled = !!bookProtection;
         const at = field(form, T("場所:", "Location:"));
+        at.parentElement.classList.add("pvat");
         // (By the data, a column away from it, as there is room there.)
         at.value = pivotSheetText(sheet.name) + `$${colName(Math.min(s.c2 + 2, MAXC - 1))}$${s.r1 + 1}`;
-        form.appendChild(el("div", "hint", T("場所は、ピボットテーブルの左上のセルです。新しいシートに置くときは、先にシートを挿入してから、そのシートのセルを指定してください。", "The location is the top left cell of the PivotTable. To put it on a new sheet, insert the sheet first and give a cell of it.")));
+        const onNew = () => newSheet.checked;
+        const placing = () => {
+            at.disabled = onNew();
+            at.setCustomValidity("");
+        };
+        for (const r of [newSheet, existing])
+            r.addEventListener("change", () => {
+                placing();
+                if (!onNew()) {
+                    at.focus();
+                    at.select();
+                }
+            });
+        placing();
+        form.appendChild(el("div", "hint", T("場所は、ピボットテーブルの左上のセルです。", "The location is the top left cell of the PivotTable.")));
         dialogButtons(form);
         const sourceText = () => {
             const t = source.value.trim().replace(/^=/, "");
@@ -93,12 +126,33 @@
             // (A table or a name: the workbook looks it up.)
             return t && !t.includes("!") ? { text: t, ref: null } : null;
         };
+        // The name Excel gives the new sheet: Sheet<n>, the first n not taken.
+        const newSheetName = () => {
+            const taken = (name) => data.sheets.some((x) => x.name.toLowerCase() === name.toLowerCase() || (x.codeName || "").toLowerCase() === name.toLowerCase());
+            let n = data.sheets.length + 1;
+            while (taken(`Sheet${n}`)) n++;
+            return `Sheet${n}`;
+        };
         form.addEventListener("submit", (e) => {
             e.preventDefault();
             const src = sourceText();
             if (!src) {
                 source.setCustomValidity(T("参照が正しくありません", "Invalid reference"));
                 source.reportValidity();
+                return;
+            }
+            if (onNew()) {
+                closeDialog();
+                const name = newSheetName();
+                // (The new sheet is shown, A3 of it selected: its fields are listed.)
+                sels[name] = { kind: "cells", nr: 2, nc: 0, fr: 2, fc: 0, areas: [] };
+                remember({ sheet: name, sels });
+                if (paneMode() === null) remember({ pane: "pivot" });
+                postEdit([
+                    { op: "sheet", action: "add", sheet: sheet.name, name },
+                    { op: "moveSheet", sheet: name, before: sheet.name },
+                    { op: "pivot", sheet: name, range: "A3", source: src.text },
+                ]);
                 return;
             }
             const dest = parseRef(at.value, sheet);

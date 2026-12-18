@@ -968,6 +968,11 @@ body.copying, body.copying td { cursor: copy; }
 .dlg.pivotdlg label { display: block; margin-bottom: 8px; }
 .dlg.pivotdlg label input[type="text"], .dlg.pivotdlg label select { display: block; width: 280px; margin-top: 4px; }
 .dlg.pivotdlg .hint { max-width: 300px; }
+.dlg.pivotnew .pvq { margin: 4px 0 6px; color: var(--muted-fg); }
+.dlg.pivotnew .pvq ~ .pvq { margin-top: 12px; }
+.dlg.pivotnew label.radio { display: flex; align-items: center; gap: 6px; margin: 2px 0; padding: 2px 0; }
+.dlg.pivotnew label.pvat { margin-left: 22px; }
+.dlg.pivotnew label.pvat input[type="text"] { width: 258px; }
 .dlg.pvitems .pvitemlist { max-height: 260px; overflow: auto; border: 1px solid var(--border); padding: 4px 8px; margin-bottom: 8px; }
 .dlg.pvitems .pvitemlist label { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .dlg.pvitems .pvitemlist .pvall { border-bottom: 1px solid var(--border); padding-bottom: 4px; }
