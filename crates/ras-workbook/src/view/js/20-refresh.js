@@ -460,11 +460,13 @@
         if (m && m.type === "print") return printSheet(m);
         if (m && m.type === "sheets" && Array.isArray(m.sheets)) {
             if (!fillSheets(m)) vscode.postMessage({ type: "redraw" });
+            followError();
             return;
         }
         if (m && m.type === "pages" && m.pages && typeof m.pages === "object") return takePages(m.pages);
         if (m && m.type === "patch" && m.patch) {
             if (!patchSheets(m.patch)) vscode.postMessage({ type: "redraw" });
+            followError();
             return;
         }
         if (!m || m.type !== "data" || !m.data || !Array.isArray(m.data.sheets)) return;
@@ -472,5 +474,6 @@
         restHeld = [];
         // (Out of step: the host makes the page again.)
         if (!refresh(m.data)) vscode.postMessage({ type: "redraw" });
+        followError();
     });
 })();

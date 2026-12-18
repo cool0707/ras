@@ -30,11 +30,13 @@
         if (runLocked()) return runEdit(ops);
         if (!keepClip) setClip(null);
         setBusy(true);
+        lastSets = ops.filter((o) => o.op === "set" && typeof o.range === "string").map((o) => ({ sheet: o.sheet, range: o.range }));
         vscode.postMessage({ type: "edit", ops, near: nearRows() });
         return true;
     }
     function postHistory(type) {
         if (!editable || busy) return;
+        lastSets = [];
         if (runLocked()) {
             showError(T("実行モードでは、元に戻す・やり直しはできません。", "Undo and redo are not available in run mode."));
             return;
@@ -61,8 +63,36 @@
         drawBoxes();
     }
 
+    // The cells the last edit entered something into (`{ sheet, range }`): those an error of the
+    // editor's is about.
+    let lastSets = [];
+    // The cells the error shown is about, with what they held when it was shown: once one of them
+    // holds something else (its formula entered again, cleared, undone), the error goes.
+    let errorCells = null;
+    // What the cells of `range` on the sheet named `name` hold (their formulas or their text).
+    function heldIn(name, range) {
+        const sheet = data.sheets.find((s) => s.name === name);
+        const ref = sheet && parseRef(range, sheet);
+        if (!ref || ref.kind !== "cells") return null;
+        const out = [];
+        for (const c of sheet.cells || []) if (c.r >= ref.r1 && c.r <= ref.r2 && c.c >= ref.c1 && c.c <= ref.c2) out.push(`${c.r},${c.c}:${c.f || ""}\u0000${c.t || ""}`);
+        return out.sort().join("\n");
+    }
+    // After the workbook was drawn again: the error goes when its cells changed.
+    function followError() {
+        // (The edit was made: an error told later is not of its cells.)
+        lastSets = [];
+        const box = $("error");
+        if (!errorCells || !box || box.hidden) return;
+        if (errorCells.some((w) => heldIn(w.sheet, w.range) !== w.held)) {
+            errorCells = null;
+            box.hidden = true;
+        }
+    }
+
     // What the editor could not do (Excel would show a dialog).
-    function showError(message) {
+    function showError(message, cells) {
+        errorCells = cells && cells.length ? cells.map((w) => ({ ...w, held: heldIn(w.sheet, w.range) })) : null;
         let box = $("error");
         if (!box) {
             box = el("div");
@@ -105,7 +135,11 @@
             setBusy(false);
             dragNotMade();
             remember({ pickObj: null, notice: null });
-            showError(String(m.message || T("変更できませんでした。", "Could not make the change.")));
+            // (Where it is: the cells the edit entered into, as the message does not say.)
+            const cells = lastSets;
+            lastSets = [];
+            const where = cells.length ? `${cells.map((w) => `${/^[A-Za-z_][\w.]*$/.test(w.sheet) ? w.sheet : `'${w.sheet.replace(/'/g, "''")}'`}!${w.range}`).join(", ")}: ` : "";
+            showError(where + String(m.message || T("変更できませんでした。", "Could not make the change.")), cells);
             focusGrid();
         }
     });
