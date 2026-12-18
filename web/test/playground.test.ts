@@ -649,11 +649,11 @@ test("RAS on web: the shapes the program turns, hides and deletes are drawn whil
     );
     const view = { name: "Shaped.xlsx", excel: true, run: true, drawings: file };
     const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Shaped.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
-    type Obj = { name?: string; rot?: number; html: string };
+    type Obj = { name?: string; rot?: number; hidden?: boolean; html: string };
     type Sheet = { name: string; objects?: Obj[]; head?: { objects?: Obj[] } };
     const objects = (r: ReturnType<typeof session.request>) => {
         const s = (JSON.parse(r.snapshot!.view!.json) as { sheets: Sheet[] }).sheets.find((x) => x.name === "Sheet1")!;
-        return (s.head?.objects ?? s.objects ?? []).map((o) => `${o.name} ${o.rot ?? 0}`);
+        return (s.head?.objects ?? s.objects ?? []).map((o) => `${o.name} ${o.rot ?? 0}${o.hidden ? " hidden" : ""}`);
     };
     assert.equal(session.request({ op: "start" }).reply.ok, true);
     const turned = session.request({ op: "run", entry: "Main.turn" });
@@ -663,7 +663,8 @@ test("RAS on web: the shapes the program turns, hides and deletes are drawn whil
     assert.deepEqual(objects(turned), ["正方形/長方形 1 30", "楕円 2 0"]);
     const hidden = session.request({ op: "run", entry: "Main.hide" });
     assert.equal(hidden.reply.ok, true, JSON.stringify(hidden.reply));
-    assert.deepEqual(objects(hidden), ["正方形/長方形 1 30"]);
+    // (A hidden one stays listed for the Selection Pane, not drawn.)
+    assert.deepEqual(objects(hidden), ["正方形/長方形 1 30", "楕円 2 0 hidden"]);
     const removed = session.request({ op: "run", entry: "Main.remove" });
     assert.equal(removed.reply.ok, true, JSON.stringify(removed.reply));
     assert.deepEqual(objects(removed), []);
