@@ -815,7 +815,18 @@ table.ns th { cursor: row-resize; }
 #zoom button { min-width: 20px; padding: 0 4px; border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
 #zoom button:hover { background: var(--hover-a); }
 #zoom button.pct { min-width: 44px; text-align: right; }
-#zoom input { width: 100px; margin: 0 2px; accent-color: var(--muted-fg); }
+/* The zoom slider: a 4px track, filled up to the knob (--fill, showZoom), and a small round knob. */
+#zoom input { -webkit-appearance: none; appearance: none; width: 100px; height: 14px; margin: 0 2px; background: none; cursor: pointer; }
+#zoom input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--muted-fg) var(--fill, 23%), var(--border) var(--fill, 23%)); }
+#zoom input::-moz-range-track { height: 4px; border-radius: 2px; background: var(--border); }
+#zoom input::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--muted-fg); }
+#zoom input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 50%; background: var(--muted-fg); }
+#zoom input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--muted-fg); }
+#zoom input:hover::-webkit-slider-thumb { background: var(--fg); }
+#zoom input:hover::-moz-range-thumb { background: var(--fg); }
+#zoom input:focus-visible { outline: none; }
+#zoom input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--ring); }
+#zoom input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--ring); }
 /* 標準 / 改ページ プレビュー, left of the zoom (the one shown pressed in). */
 #zoom button.viewbtn { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 20px; padding: 0 3px; border-radius: var(--r-sm); }
 #zoom button.viewbtn + button:not(.viewbtn) { margin-left: 8px; }
