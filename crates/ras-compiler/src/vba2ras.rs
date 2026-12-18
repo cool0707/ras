@@ -157,6 +157,14 @@ fn convert_with(
         return Converted::default();
     }
     let host = HostIndex::new();
+    // Run as it is: conditional compilation is decided as Excel for Windows decides it.
+    let decided;
+    let vba = if run {
+        decided = conditional(vba);
+        decided.as_str()
+    } else {
+        vba
+    };
     let lines = logical_lines(vba);
     let mut parser = Parser::new(&lines);
     let items = parser.module();

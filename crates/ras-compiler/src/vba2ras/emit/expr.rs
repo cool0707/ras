@@ -99,12 +99,15 @@ impl Emitter<'_> {
             Expr::Num(n, _) => (n.clone(), PRIMARY),
             Expr::Str(s) => (ras_string(s), PRIMARY),
             Expr::Formula(f) => (formula_string(f), PRIMARY),
-            Expr::Date(d) => {
-                return Err(ras_i18n::trf!(
-                    "日付リテラル #{d}# には対応していません（dateSerial などで書いてください）",
-                    "date literal #{d}# is not supported (write it with dateSerial or similar)"
-                ))
-            }
+            Expr::Date(d) => match date_literal(d) {
+                Some(text) => (text, PRIMARY),
+                None => {
+                    return Err(ras_i18n::trf!(
+                        "日付リテラル #{d}# を読めません（dateSerial などで書いてください）",
+                        "cannot read the date literal #{d}# (write it with dateSerial or similar)"
+                    ))
+                }
+            },
             Expr::Bool(b) => ((if *b { "true" } else { "false" }).into(), PRIMARY),
             Expr::Nothing => ("null".into(), PRIMARY),
             // `null` in a Variant is `Empty` (spec §2.1).
@@ -122,13 +125,6 @@ impl Emitter<'_> {
             },
             Expr::Ident(name, _) => (self.name_ref(name, false), PRIMARY),
             Expr::Member(obj, name) => (self.member(obj.as_deref(), name, false)?, PRIMARY),
-            Expr::Bang => {
-                return Err(ras_i18n::tr!(
-                    "`!` によるメンバー参照には対応していません",
-                    "member access with `!` is not supported"
-                )
-                .into())
-            }
             Expr::Call(callee, args) => (self.call(callee, args)?, PRIMARY),
             Expr::Paren(inner) => {
                 let (t, _) = self.expr(inner)?;
@@ -144,12 +140,17 @@ impl Emitter<'_> {
                 }
                 (format!("new {ty}()"), PRIMARY)
             }
-            Expr::TypeOf => {
-                return Err(ras_i18n::tr!(
-                    "TypeOf … Is には対応していません",
-                    "TypeOf … Is is not supported"
-                )
-                .into())
+            // `TypeOf x Is T`: `x instanceof T`.
+            Expr::TypeOf(inner, ty) => {
+                let x = self.operand(inner, REL)?;
+                let ty = self.ras_type(Some(ty), None, false);
+                if ty == "any" || !ty.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    return Err(ras_i18n::trf!(
+                        "TypeOf … Is {ty} には対応していません",
+                        "TypeOf … Is {ty} is not supported"
+                    ));
+                }
+                (format!("{x} instanceof {ty}"), REL)
             }
             Expr::Unary(op, inner) => match *op {
                 "-" => (format!("-{}", self.operand(inner, UNARY)?), UNARY),
@@ -757,5 +758,82 @@ impl Emitter<'_> {
             }
         }
         Ok(format!("{f}({})", parts.join(", ")))
+    }
+}
+
+/// A date literal of VBA (`1/2/2024`, `2024-01-02 10:30`, `Jan 2, 2024`, `10:30:00 PM`) as
+/// calls of `dateSerial` / `timeSerial`. VBA reads `a/b/c` as month/day/year.
+fn date_literal(text: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let lower = text.trim().to_ascii_lowercase();
+    let mut date: Option<(u32, u32, u32)> = None;
+    let mut time: Option<(u32, u32, u32)> = None;
+    let mut pm: Option<bool> = None;
+    let mut numbers: Vec<u32> = Vec::new();
+    let mut month: Option<u32> = None;
+    for word in lower.split([' ', ',']).filter(|w| !w.is_empty()) {
+        if word == "am" || word == "pm" {
+            pm = Some(word == "pm");
+        } else if word.contains(':') {
+            let mut parts = word.split(':').map(|p| p.parse::<u32>().ok());
+            let h = parts.next()??;
+            let m = parts.next().unwrap_or(Some(0))?;
+            let s = parts.next().unwrap_or(Some(0))?;
+            time = Some((h, m, s));
+        } else if word.contains(['/', '-']) {
+            let parts: Vec<&str> = word.split(['/', '-']).collect();
+            let n = |i: usize| parts.get(i).and_then(|p| p.parse::<u32>().ok());
+            let named = |i: usize| {
+                parts
+                    .get(i)
+                    .and_then(|p| MONTHS.iter().position(|m| p.starts_with(m)))
+                    .map(|m| m as u32 + 1)
+            };
+            date = Some(match parts.len() {
+                // `2024-01-02`: year first.
+                3 if parts[0].len() == 4 => (n(0)?, n(1)?, n(2)?),
+                // `2-Jan-2024`
+                3 if named(1).is_some() => (n(2)?, named(1)?, n(0)?),
+                3 => (n(2)?, n(0)?, n(1)?),
+                _ => return None,
+            });
+        } else if let Some(m) = MONTHS.iter().position(|m| word.starts_with(m)) {
+            month = Some(m as u32 + 1);
+        } else {
+            numbers.push(word.parse().ok()?);
+        }
+    }
+    if let (Some(m), [a, b]) = (month, numbers.as_slice()) {
+        // `Jan 2, 2024` / `2 Jan 2024`
+        date = Some((*b, m, *a));
+    } else if month.is_some() || !numbers.is_empty() {
+        return None;
+    }
+    if let Some((y, m, d)) = &mut date {
+        if !(1..=12).contains(m) || !(1..=31).contains(d) {
+            return None;
+        }
+        // Two digits: 0–29 are 2000–2029, 30–99 are 1930–1999.
+        if *y < 30 {
+            *y += 2000;
+        } else if *y < 100 {
+            *y += 1900;
+        }
+    }
+    if let (Some((h, _, _)), Some(pm)) = (&mut time, pm) {
+        if *h > 12 {
+            return None;
+        }
+        *h = *h % 12 + if pm { 12 } else { 0 };
+    }
+    let date = date.map(|(y, m, d)| format!("dateSerial({y}, {m}, {d})"));
+    let time = time.map(|(h, m, s)| format!("timeSerial({h}, {m}, {s})"));
+    match (date, time) {
+        (Some(d), Some(t)) => Some(format!("({d} + {t})")),
+        (Some(d), None) => Some(d),
+        (None, Some(t)) => Some(t),
+        (None, None) => None,
     }
 }

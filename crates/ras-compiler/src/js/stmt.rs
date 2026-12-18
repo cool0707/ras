@@ -33,7 +33,10 @@ impl<'p> Gen<'p> {
     /// A simple statement. Inside `try { } catch { resume; }` it ignores its own errors.
     fn simple(&mut self, s: &Stmt, text: String) {
         if self.resume > 0 {
-            self.wm(s.span, format!("try {{ {text} }} catch {{}}"));
+            self.wm(
+                s.span,
+                format!("try {{ {text} }} catch ($e) {{ $rt.skipped($e); }}"),
+            );
         } else {
             self.wm(s.span, text);
         }
@@ -213,7 +216,10 @@ impl<'p> Gen<'p> {
                 .unwrap_or(Type::Any);
             let z = self.zero(&ty);
             self.w(format!("let {name} = {z};"));
-            self.wm(s.span, format!("try {{ {assign}; }} catch {{}}"));
+            self.wm(
+                s.span,
+                format!("try {{ {assign}; }} catch ($e) {{ $rt.skipped($e); }}"),
+            );
         } else {
             self.simple(s, format!("{kw}{assign};"));
         }

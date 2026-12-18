@@ -410,3 +410,193 @@ pub(super) fn is_name_keyword(word: &str) -> bool {
     ]
     .contains(&word.to_ascii_lowercase().as_str())
 }
+
+/// Conditional compilation (`#If … Then` / `#ElseIf` / `#Else` / `#End If`, `#Const`) decided
+/// as 64-bit Excel for Windows compiles it (`VBA7`, `Win64` and `Win32` are true, `Mac` and
+/// `Win16` false): the lines left out and the directives themselves become blank lines.
+pub(super) fn conditional(text: &str) -> String {
+    if !text.lines().any(|l| l.trim_start().starts_with('#')) {
+        return text.to_string();
+    }
+    let mut consts: HashMap<String, i64> = [
+        ("vba7", -1),
+        ("win64", -1),
+        ("win32", -1),
+        ("vba6", 0),
+        ("win16", 0),
+        ("mac", 0),
+        ("true", -1),
+        ("false", 0),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    // One entry for each open `#If`: (the enclosing lines are kept, a branch was taken, this
+    // branch is kept).
+    let mut stack: Vec<(bool, bool, bool)> = Vec::new();
+    let mut out = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let active = stack.last().is_none_or(|s| s.2);
+        let Some(rest) = trimmed.strip_prefix('#') else {
+            out.push(if active { line } else { "" });
+            continue;
+        };
+        let (code, _) = split_comment(rest);
+        let mut code = code.trim().to_string();
+        // (A directive continued on the next line.)
+        let mut extra = 0;
+        while vbatext::is_continued(&code) {
+            let Some(next) = lines.next() else { break };
+            let t = code.trim_end();
+            code = format!("{} {}", &t[..t.len() - 1], split_comment(next).0.trim());
+            extra += 1;
+        }
+        let lower = code.to_ascii_lowercase();
+        let word = |w: &str| {
+            lower.starts_with(w)
+                && !lower[w.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        };
+        let cond = |from: usize, consts: &HashMap<String, i64>| {
+            let c = lower[from..].trim();
+            let c = c.strip_suffix("then").unwrap_or(c);
+            cond_value(c, consts) != 0
+        };
+        if word("if") {
+            let taken = active && cond(2, &consts);
+            stack.push((active, taken, taken));
+        } else if word("elseif") {
+            if let Some(top) = stack.last_mut() {
+                let taken = top.0 && !top.1 && cond(6, &consts);
+                top.1 |= taken;
+                top.2 = taken;
+            }
+        } else if word("else") {
+            if let Some(top) = stack.last_mut() {
+                top.2 = top.0 && !top.1;
+                top.1 = true;
+            }
+        } else if word("end") {
+            stack.pop();
+        } else if word("const") {
+            if let (true, Some((name, value))) = (active, lower[5..].split_once('=')) {
+                let v = cond_value(value, &consts);
+                consts.insert(name.trim().to_string(), v);
+            }
+        } else {
+            // Not a directive (`#1/2/2024#` cannot start a line; a file number neither).
+            out.push(if active { line } else { "" });
+            out.extend(std::iter::repeat_n("", extra));
+            continue;
+        }
+        out.push("");
+        out.extend(std::iter::repeat_n("", extra));
+    }
+    out.join("\n")
+}
+
+/// The value of a conditional compilation expression: constants, numbers, `Not`, `And`, `Or`,
+/// comparisons and parentheses. A name that is not defined is 0, as in VBA.
+fn cond_value(text: &str, consts: &HashMap<String, i64>) -> i64 {
+    let mut toks: Vec<String> = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c.is_alphanumeric() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            toks.push(chars[start..i].iter().collect::<String>().to_lowercase());
+        } else if (c == '<' || c == '>') && matches!(chars.get(i + 1), Some('=' | '>')) {
+            toks.push(chars[i..i + 2].iter().collect());
+            i += 2;
+        } else {
+            toks.push(c.to_string());
+            i += 1;
+        }
+    }
+    struct P<'a> {
+        toks: Vec<String>,
+        at: usize,
+        consts: &'a HashMap<String, i64>,
+    }
+    impl P<'_> {
+        fn peek(&self) -> &str {
+            self.toks.get(self.at).map(String::as_str).unwrap_or("")
+        }
+        fn or(&mut self) -> i64 {
+            let mut v = self.and();
+            while self.peek() == "or" {
+                self.at += 1;
+                v |= self.and();
+            }
+            v
+        }
+        fn and(&mut self) -> i64 {
+            let mut v = self.not();
+            while self.peek() == "and" {
+                self.at += 1;
+                v &= self.not();
+            }
+            v
+        }
+        fn not(&mut self) -> i64 {
+            if self.peek() == "not" {
+                self.at += 1;
+                return !self.not();
+            }
+            self.rel()
+        }
+        fn rel(&mut self) -> i64 {
+            let a = self.atom();
+            let op = self.peek().to_string();
+            let test: fn(i64, i64) -> bool = match op.as_str() {
+                "=" => |a, b| a == b,
+                "<>" => |a, b| a != b,
+                "<" => |a, b| a < b,
+                ">" => |a, b| a > b,
+                "<=" => |a, b| a <= b,
+                ">=" => |a, b| a >= b,
+                _ => return a,
+            };
+            self.at += 1;
+            let b = self.atom();
+            if test(a, b) {
+                -1
+            } else {
+                0
+            }
+        }
+        fn atom(&mut self) -> i64 {
+            let t = self.peek().to_string();
+            self.at += 1;
+            match t.as_str() {
+                "(" => {
+                    let v = self.or();
+                    self.at += 1;
+                    v
+                }
+                "-" => -self.atom(),
+                _ => t
+                    .parse()
+                    .ok()
+                    .or_else(|| self.consts.get(&t).copied())
+                    .unwrap_or(0),
+            }
+        }
+    }
+    P {
+        toks,
+        at: 0,
+        consts,
+    }
+    .or()
+}

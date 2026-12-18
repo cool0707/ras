@@ -3,6 +3,7 @@
 use super::*;
 
 mod expr;
+mod machine;
 mod stmt;
 
 #[derive(Clone, Debug)]
@@ -90,6 +91,8 @@ pub(super) struct Emitter<'a> {
     pub(super) result_used: bool,
     pub(super) with_stack: Vec<String>,
     pub(super) with_n: usize,
+    /// `Option Base 1`: an array declared without its lower bound starts at 1.
+    pub(super) option_base: bool,
     /// Inside a `catch (e)` converted from an `On Error GoTo` handler.
     pub(super) in_catch: bool,
     /// Names already used at module level (RAS names, lower-cased).
@@ -110,9 +113,12 @@ pub(super) struct Emitter<'a> {
     pub(super) base_indent: usize,
     /// The variables of a class module (lower-cased): fields, referred to with `this.`.
     pub(super) fields: HashSet<String>,
-    /// Labels (lower-cased) of the blocks being emitted that a `GoTo` leaves (`forward_jumps`).
-    pub(super) jump_labels: Vec<String>,
-    /// For each `For` / `For Each` being emitted: the variable set when `Exit For` leaves it.
+    /// The loops of VBA being emitted, innermost last.
+    pub(super) loops: Vec<LoopCtx>,
+    pub(super) loop_n: usize,
+    /// Emitting the states of a state machine (`emit/machine.rs`): declarations were made
+    /// before it.
+    pub(super) machine: bool,
     pub(super) loop_flags: Vec<Option<String>>,
     /// What RAS cannot express stays VBA (`` vba`…` `` blocks) instead of a TODO comment.
     pub(super) fallback: bool,
@@ -183,6 +189,10 @@ impl<'a> Emitter<'a> {
             result_used: false,
             with_stack: Vec::new(),
             with_n: 0,
+            option_base: lines.iter().any(|l| {
+                matches!(l.toks.as_slice(), [a, b, Tok::Num(n, _)]
+                    if a.is_kw("Option") && b.is_kw("Base") && n == "1")
+            }),
             in_catch: false,
             taken: HashSet::new(),
             exact_integer: false,
@@ -193,7 +203,9 @@ impl<'a> Emitter<'a> {
             statics: HashSet::new(),
             base_indent: 0,
             fields: HashSet::new(),
-            jump_labels: Vec::new(),
+            loops: Vec::new(),
+            loop_n: 0,
+            machine: false,
             loop_flags: Vec::new(),
             fallback: false,
             run: false,
@@ -722,7 +734,11 @@ impl<'a> Emitter<'a> {
                     let field = matches!(self.target, Target::Class { .. })
                         && matches!(item, Item::Stmt(s) if matches!(s.kind, StmtKind::Dim { .. }));
                     // (Kept as VBA by `module_stmt`.)
-                    if self.fallback && !field && vars.iter().any(fixed_array) {
+                    if self.fallback
+                        && !field
+                        && !(self.run && matches!(self.target, Target::Standard))
+                        && vars.iter().any(fixed_array)
+                    {
                         for v in vars {
                             self.api.insert(v.name.to_lowercase());
                             self.taken.insert(Self::user_ident(&v.name).to_lowercase());
@@ -1388,7 +1404,10 @@ impl<'a> Emitter<'a> {
                     return;
                 }
                 // An array of fixed size stays VBA, with the code that uses it (spec §14.7.4).
-                if self.fallback && vars.iter().any(fixed_array) {
+                if self.fallback
+                    && !(self.run && matches!(self.target, Target::Standard))
+                    && vars.iter().any(fixed_array)
+                {
                     if let Some(text) = self.raw_text(s.line, s.line) {
                         self.raw_block(&text);
                         return;
@@ -1438,9 +1457,12 @@ impl<'a> Emitter<'a> {
 
     /// Adds `export` to the `let` / `const` declarations written from line `start` on.
     pub(super) fn export_lines(&mut self, start: usize) {
+        let outer = self.indent * 4;
         for line in &mut self.out[start..] {
             let indent = line.len() - line.trim_start().len();
-            if line[indent..].starts_with("let ") || line[indent..].starts_with("const ") {
+            if indent == outer
+                && (line[indent..].starts_with("let ") || line[indent..].starts_with("const "))
+            {
                 line.insert_str(indent, "export ");
             }
         }
@@ -1480,7 +1502,30 @@ impl<'a> Emitter<'a> {
             if v.ty.as_ref().is_some_and(|t| t.new) {
                 self.line(format!("let {name}: {ty} = new {ty}();{comment}"));
             } else if let Some(dims) = v.dims.as_ref().filter(|d| !d.is_empty()) {
-                if self.indent == self.base_indent {
+                if self.indent == self.base_indent && matches!(self.target, Target::Standard) {
+                    // A variable of the module that is an array with a size: a function
+                    // gives it its bounds.
+                    match self.bounds(dims) {
+                        Ok(bounds) => {
+                            let init = self.fresh(&format!("{name}_init"));
+                            self.line(format!("let {name}: {ty} = {init}();{comment}"));
+                            self.line(format!("function {init}(): {ty} {{"));
+                            let start = if empty.is_empty() {
+                                " = dynamicArray()"
+                            } else {
+                                empty
+                            };
+                            self.line(format!("    let sized: {ty}{start};"));
+                            self.line(format!("    redim(sized, {bounds});"));
+                            self.line("    return sized;");
+                            self.line("}");
+                        }
+                        Err(reason) => {
+                            self.todo(s.line, s.line, &reason);
+                            self.line(format!("let {name}: {ty}{empty};{comment}"));
+                        }
+                    }
+                } else if self.indent == self.base_indent {
                     self.todo(s.line, s.line, ras_i18n::tr!("モジュールレベルの大きさを指定した配列には対応していません（使う前に redim で大きさを決めてください）", "module-level arrays with a size are not supported (set the size with redim before use)"));
                     self.line(format!("let {name}: {ty}{empty};{comment}"));
                 } else {
@@ -1519,6 +1564,7 @@ impl<'a> Emitter<'a> {
         for (lower, upper) in dims {
             parts.push(match lower {
                 Some(lower) => self.value_expr(lower)?.0,
+                None if self.option_base => "1".to_string(),
                 None => "0".to_string(),
             });
             parts.push(self.value_expr(upper)?.0);
@@ -1783,6 +1829,8 @@ impl<'a> Emitter<'a> {
         self.locals.clear();
         self.with_stack.clear();
         self.with_n = 0;
+        self.loop_n = 0;
+        self.loops.clear();
         self.result = None;
         self.result_type = None;
         self.result_used = false;
@@ -2021,40 +2069,45 @@ impl<'a> Emitter<'a> {
             self.result = None;
             return;
         }
-        let body = forward_jumps(restructure(&p.body));
-        // A variable of VBA belongs to the whole procedure wherever its `Dim` stands; one
-        // declared inside a block (an `If`, a loop, what became a `try`) is declared here.
-        let top: HashSet<String> = body
-            .iter()
-            .filter_map(|s| match &s.kind {
-                StmtKind::Dim { vars, .. } => Some(vars.iter().map(|v| v.name.to_lowercase())),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        let mut nested: Vec<VarDecl> = Vec::new();
-        each_stmt(&body, &mut |s| {
-            if let StmtKind::Dim { vars, .. } = &s.kind {
-                nested.extend(
-                    vars.iter()
-                        .filter(|v| !top.contains(&v.name.to_lowercase()))
-                        .cloned(),
-                );
+        let body = jumps(restructure(&p.body, true), false);
+        if self.run && unstructured(&body) {
+            // What the blocks of RAS cannot say runs as a state machine.
+            self.machine(&p.body);
+        } else {
+            // A variable of VBA belongs to the whole procedure wherever its `Dim` stands; one
+            // declared inside a block (an `If`, a loop, what became a `try`) is declared here.
+            let top: HashSet<String> = body
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    StmtKind::Dim { vars, .. } => Some(vars.iter().map(|v| v.name.to_lowercase())),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let mut nested: Vec<VarDecl> = Vec::new();
+            each_stmt(&body, &mut |s| {
+                if let StmtKind::Dim { vars, .. } = &s.kind {
+                    nested.extend(
+                        vars.iter()
+                            .filter(|v| !top.contains(&v.name.to_lowercase()))
+                            .cloned(),
+                    );
+                }
+            });
+            nested.retain(|v| !self.statics.contains(&v.name.to_lowercase()));
+            if !nested.is_empty() {
+                let at = Stmt {
+                    kind: StmtKind::Nothing,
+                    line: p.line,
+                    comment: None,
+                    blank_before: false,
+                };
+                self.var_decls(&nested, &at);
+                self.statics
+                    .extend(nested.iter().map(|v| v.name.to_lowercase()));
             }
-        });
-        nested.retain(|v| !self.statics.contains(&v.name.to_lowercase()));
-        if !nested.is_empty() {
-            let at = Stmt {
-                kind: StmtKind::Nothing,
-                line: p.line,
-                comment: None,
-                blank_before: false,
-            };
-            self.var_decls(&nested, &at);
-            self.statics
-                .extend(nested.iter().map(|v| v.name.to_lowercase()));
+            self.block(&body);
         }
-        self.block(&body);
         if let (Some((_, result)), Some(t)) = (self.result.clone(), ret_ty) {
             if self.result_used {
                 let init = match t.as_str() {
@@ -2083,6 +2136,16 @@ impl<'a> Emitter<'a> {
         self.line("}");
         self.result = None;
     }
+}
+
+/// A loop of VBA being emitted.
+pub(super) struct LoopCtx {
+    /// `For` / `For Each` (not `Do`).
+    pub(super) is_for: bool,
+    /// Its label, when a statement inside leaves or continues it across another loop.
+    pub(super) label: Option<String>,
+    /// The blocks and loops made of `GoTo` (`jumps`) open inside it.
+    pub(super) pseudo: usize,
 }
 
 /// `text` as a string literal of RAS.

@@ -2486,7 +2486,7 @@ export function demo(): int {
 2. **コンパイルできないプロシージャ:** 1 の後もエラーが残るプロシージャは、そのプロシージャだけを `vba` ブロック（と `declare function`）に置き換えて、取り込み直す。元の VBA に誤りがあるプロシージャ（VBA は使うまでコンパイルしないので、使われていないプロシージャの誤りは残りやすい）も、こうして元のまま残る。ブロックの中の、プロジェクトの名前（列挙型のメンバー・`Trim_` のような名前）は、生成される VBA の名前に書き換える。クラスのメソッドと `Property` は `vba` ブロックにできないので、エラーのまま残る。
 3. 同期の結果に、VBA のまま残したプロシージャの名前を表示する。
 
-変換の段階で VBA のまま残すもの（`vba` ブロック）には、ほかに次がある。`Declare`、条件付きコンパイルの範囲、変換できない文を含むプロシージャ（`Resume <ラベル>` のあるエラー処理、前へ飛ぶ `GoTo` など）、モジュールの大きさを指定した配列（`Private a(1 To 8) As String`）、大きさを指定した配列のフィールドを持つ `Type` とシート・`ThisWorkbook`・フォームの `Type`（それらのファイルには `struct` を書けない）。それらを使うプロシージャも VBA のまま残し、`declare function` の引数の型は `any` にする。ほかの `Type` は `struct` にする。
+変換の段階で VBA のまま残すもの（`vba` ブロック）には、ほかに次がある。`Declare`、条件付きコンパイルの範囲、変換できない文を含むプロシージャ（`Resume` / `Resume Next` のあるエラー処理、ブロックの中へ飛ぶ `GoTo`、`GoSub` など）、モジュールの大きさを指定した配列（`Private a(1 To 8) As String`）、大きさを指定した配列のフィールドを持つ `Type` とシート・`ThisWorkbook`・フォームの `Type`（それらのファイルには `struct` を書けない）。それらを使うプロシージャも VBA のまま残し、`declare function` の引数の型は `any` にする。ほかの `Type` は `struct` にする。
 
 取り込みとは別に、シートと `ThisWorkbook` のファイルの関数で、`Worksheet` / `Workbook` の隠れたメンバー（Excel 5 のイベント `OnSheetActivate`・`OnDoubleClick`・`OnEntry`・`OnCalculate` など、`Buttons` などの描画オブジェクトのコレクション）と同じ名前のものは、VBA では末尾に `_` を付けた名前で出力する（そのままでは「このメンバー識別子は既にオブジェクト モジュールの中に存在しています」でコンパイルできない）。
 
@@ -3031,7 +3031,33 @@ VS Code 拡張のシートプレビューでプロジェクトのブック（`ra
 * **変換できない文:** 取り込みはその文のあるプロシージャ全体を `vba` ブロック（§14.7.4）にするが、ここではその文だけを、実行時エラーを起こす文（`throw new Error("VBA の `…` は変換できないため実行できません（理由）")`）にし、プロシージャの残りは変換する。その文に届くまでの処理は動く。元の VBA の行は、その上に `// VBA: 理由` のコメントとして残す。
 * **コンパイルできないプロシージャ:** 変換したファイルをすべて合わせて型チェックし、取り込みと同じ型に基づく書き換え（§14.7.4）をした後もエラーの残るプロシージャは、`vba` ブロックにする（呼び出すと実行時エラーになる）。`vba` ブロックにできないもの（クラスのメソッド、`Property`）は、本体をエラーを起こす文だけにする。`Declare` した関数を呼ぶプロシージャは `vba` ブロックにせず、その呼び出しがエラーになる。
 * **結果:** 変換したファイルと、モジュールごとの結果（変換したプロシージャ、変換できない文のあるプロシージャとその文・理由、動かないプロシージャ、宣言部で変換できなかったもの）を返す。プロシージャの外（宣言部）にコンパイル エラーが残るときは、何も実行できない（エラーを表示する）。
-* **制限:** フォームの画像は表示しない。Excel 互換レイヤー（§14.10.8）に無いメンバー、`Declare` した DLL 関数、互換レイヤーが代わりを持たない COM オブジェクト（§14.10.5）は実行時エラーになる。`GoTo`（後ろへ飛ぶもの）・`GoSub`・`Resume` などは「変換できない文」になる。意味論の違い（§14.10.5）はデバッグ実行と同じ。
+* **制限:** フォームの画像は表示しない。Excel 互換レイヤー（§14.10.8）に無いメンバー、`Declare` した DLL 関数、互換レイヤーが代わりを持たない COM オブジェクト（§14.10.5）は実行時エラーになる。`End`（プログラム全体の終了）、`AddressOf`、ユーザー定義型どうしの `LSet` などは「変換できない文」になる。`Option Compare Text` は効かない（文字列の比較は大文字と小文字を区別する）。`Class_Terminate` は呼ばれない。意味論の違い（§14.10.5）はデバッグ実行と同じ。
+* **ブロックに書けない流れ（状態機械）:** 取り込みがブロックにできない文（§14.7.3: ブロックの中へ飛ぶ `GoTo`、行番号への `GoTo`、`GoSub` / `Return`、`On n GoTo` / `On n GoSub`、`Resume` / `Resume Next`、決まった形でない `On Error`）のあるプロシージャは、本体を状態機械にする。文の並びを `switch` の `case`（状態）に分け、ジャンプは状態の番号を入れて繰り返しをやり直す（`pc = 3; continue flow;`）。
+
+  ```typescript
+  let pc: int = 0;
+  flow: while (true) {
+      switch (pc) {
+          case 0:
+              n = n + 1;
+              if (!(n < 3)) {
+                  pc = 1;
+                  continue flow;
+              }
+              pc = 0;
+              continue flow;
+          case 1:
+              debug.print(n);
+      }
+      break;
+  }
+  ```
+
+  * ジャンプに関わる `If` / `Select Case` / `For` / `Do` / `With` は条件付きのジャンプに分解する（ジャンプに関わらないものはブロックのまま 1 つの状態に入る）。`For Each` は、先に要素を配列に取ってから添字で回す（回している間にコレクションを変えても、回す要素は変わらない）。`Dim` と `Const`、`Dim` の無い変数（`any`）は、プロシージャの先頭で宣言する。
+  * `GoSub` は戻る状態の番号を配列に積んでから飛び、`Return` はそれを取り出して戻る。`On n GoTo a, b` は `n` が 1 なら `a`、2 なら `b` へ飛び、それ以外は次の文へ進む。
+  * `On Error` か `Resume` のあるプロシージャは、文 1 つを 1 つの状態にし（状態の番号が、エラーの起きた文を表す）、`switch` を `try` で囲む。`catch` は、`On Error Resume Next` が効いていれば次の状態へ進み、`On Error GoTo <ラベル>` が効いていればエラーの起きた状態を覚えてハンドラの状態へ飛ぶ。どちらでもないとき、およびハンドラの実行中のエラーは、呼び出し元へ伝える。`Resume` は覚えた状態、`Resume Next` はその次の状態、`Resume <ラベル>` はラベルの状態へ飛ぶ。`On Error GoTo 0` はハンドラを外し、`On Error GoTo -1` はハンドラの実行中であることを取り消す。条件の評価でエラーになった `If` は、VBA と同じく `Then` の中へ進む。
+  * `Err.Number` / `Err.Description` / `Err.Source` は、捕まえたエラーの値を返す（JavaScript での実行では、`catch (e)` で捕まえたエラーと、`try { … } catch { resume; }` の中で失敗した文のエラーを `err` に入れる。`err.clear()`、`On Error`、`Resume` で消える）。
+* **条件付きコンパイル:** `#If … #ElseIf … #Else … #End If` と `#Const` は、64 ビットの Windows 版 Excel として決める（`VBA7`・`Win64`・`Win32` は真、`Mac`・`Win16` は偽、定義の無い名前は 0）。選ばれなかった行は変換しない。
 
 ### 14.11 ユーザーフォーム（`forms/`）
 
@@ -3236,12 +3262,13 @@ End Sub
   * イベント プロシージャ `<コントロール>_<イベント>` は `@on("<コントロール>.<イベント>")` を付けた関数（名前は `btnOKClick` のように付ける）に、`Me` は `this` に、コントロールの参照は `this.<コントロール名>` にする。既定メンバーで使われているコントロール（`txtName = "x"`、`If chkAll Then`）と `MSForms.ReturnBoolean` などの引数（`Cancel = True`）は `.value` を補う。
   * ホストの関数・メンバーは RAS の綴り（`MsgBox` → `msgBox`、`.ListIndex` → `.listIndex`）、型は RAS の型（`Long` → `int`、`Integer` → `int`（イベントの引数は `short`）、`Range` → `Excel.Range`、`TextBox` → `MSForms.TextBox`）にする。
   * `&` の連結はテンプレートリテラル、`/` は実数の除算（整数同士なら `as double` を補う）、`=` / `<>` は `==` / `!=`、`And` / `Or` / `Not` は `&&` / `||` / `!`（数値の演算は `&` / `|` / `~`）にする。
-  * `If` / `Select Case`（`if` の連鎖にする）/ `For` / `For Each` / `Do … Loop` / `While … Wend` / `With`（対象を繰り返し書くか、一時的な `const` に入れる）/ `Exit` を変換する。`On Error Resume Next` … `On Error GoTo 0` は `try { … } catch { resume; }`、`On Error GoTo <ラベル>` … `Exit Sub` / `<ラベル>:` … は `try { … } catch (e) { … }`（ハンドラ内の `Err.Number` / `Err.Description` は `e.code` / `e.description`）にする。
+  * `If` / `Select Case`（`if` の連鎖にする）/ `For` / `For Each` / `Do … Loop` / `While … Wend` / `With`（対象を繰り返し書くか、一時的な `const` に入れる）/ `Exit` を変換する。`On Error Resume Next` … `On Error GoTo 0` は `try { … } catch { resume; }`、`On Error GoTo <ラベル>` … `Exit Sub` / `<ラベル>:` … は `try { … } catch (e) { … }`（ハンドラ内の `Err.Number` / `Err.Description` は `e.code` / `e.description`）にする。ハンドラが `Resume <ラベル>` で後始末に戻る形（`Done:` … `Exit Sub` / `<ラベル>:` … `Resume Done`）は、`Done:` からを `try` の後ろに置く（後始末の中のエラーはハンドラへ行かなくなる）。`Exit Sub` が無くエラーが無くてもラベルの後ろへ進む形は、`try { … } catch (e) { }` の後ろにその文を置く。ハンドラが `Resume Next` だけなら `try { … } catch { resume; }` にする。`Do While a … Loop Until b` のように両側に条件のある繰り返しは、`while (a) { … if (b) { break; } }` にする。
   * `Function` の戻り値（`関数名 = 値`）は `return` かローカル変数 `result` にする。引数は `ByVal` が既定になるため、`ByVal` の無い引数はプロシージャ内で代入している場合だけ `byref` にする。
   * RAS が書き込んだフォームのコード（`.ras` の無いプロジェクトへ取り出したとき）は、生成したイベント プロシージャを `@on` に、変数の初期化（`RAS_ModInit`）を変数の初期値に戻す。行番号（`Erl` 用）は捨てる。
   * `Property` はアクセサー（`get` / `set`。§3.6）、`ParamArray` は可変長引数（§3.5）、`Like` は `like(…)`、`Null` は `dbNull`、`Empty` は `null`、`Static` 変数はプロシージャ名を付けたファイルの変数、`Public` 変数は `export let` にする。配列は宣言した下限のまま扱うため `any` にする（`Dim a()` → `dynamicArray()`、`ReDim` → `redim` / `redimPreserve`、`a(i, j)` → `a[i, j]`、`Erase` → `erase`。§4.6）。引数を取るプロパティへの代入（`lst.Selected(i) = True`）はそのまま書く（§3.6.3）。`Cells(…) = x` のように `Range` に代入しているものは `.value` を補う。`Set` を付けない代入の右辺がオブジェクトかもしれないときは `letValue(…)` で包む（§14.7.4）。
-  * 後ろのラベルへ飛ぶ `GoTo`（`GoTo Finally` … `Finally:`）は、ラベルまでをラベル付きの `do { … } while (false);` にし、`GoTo` を `break` にする。`Mid(s, i, n) = x` は `left` / `mid` の式にする。ブロックの中の `Dim` は、プロシージャの先頭での宣言にする（VBA の変数はプロシージャ全体で有効なため）。
-  * 変換できないもの（前へ飛ぶ `GoTo`、日付リテラル、シート・フォームのユーザー定義型、`Declare`、条件付きコンパイル、自作のイベントなど）は、元の行を `// TODO(VBA): <理由>` のコメントとして残し、コマンドの出力に警告（ファイルと行）として表示する。変換結果は必ずしもそのままコンパイルできるとは限らない。`ras check` で確認して直す。同期での取り込み（§14.7.1）では、こうしたものは VBA のまま `vba` ブロックに取り込み、型に基づく書き換えも行う（§14.7.4）。
+  * `GoTo` は、飛び先のラベルと同じ文の並びの中（その中のブロックの中からを含む）にあれば、ブロックにする。後ろのラベルへ飛ぶもの（`GoTo Finally` … `Finally:`）は、最初の `GoTo` からラベルまでをラベル付きの `toFinally: do { … } while (false);` にし、`GoTo` を `break toFinally;` にする。前のラベルへ飛ぶもの（`Again:` … `GoTo Again`）は、ラベルから最後の `GoTo` までを `againAgain: while (true) { … break; }` にし、`GoTo` を `continue againAgain;` にする。繰り返しの本体の最後のラベルへ飛ぶもの（`GoTo NextRow` … `NextRow:` / `Next`）は `continue;` にする。こうしてできたブロックや別の種類の繰り返しをまたぐ `Exit For` / `Exit Do` は、その繰り返しにラベル（`loop1:`）を付けて `break loop1;` にする。ブロックの中へ飛ぶ `GoTo`、範囲が互いに食い違う `GoTo`、`GoSub` / `Return`、`On … GoTo`、`Resume` / `Resume Next`、上の形に当てはまらない `On Error` は変換できない（§14.10.12 の実行では状態機械にする）。
+  * `Debug.Print a; b` は 1 つの文字列につなぎ（`;` はそのまま、`,` はタブ、`Spc(n)` は空白 n 個、`Tab(n)` はタブ。数値の前後に VBA が入れる空白は入らない）、日付リテラルは `dateSerial(…)` / `timeSerial(…)`（`#1/2/2024#` は月/日/年）、`Stop` は `debugger;`、`TypeOf x Is T` は `x instanceof T`、`x!Name` は `x["Name"]`、`LSet s = x` / `RSet s = x` は `left` / `right` と `space` の式（ユーザー定義型どうしの `LSet` は対象外）にする。`Option Base 1` のモジュールでは、下限を書かない配列の宣言と `ReDim` の下限を 1 にする（`Array(…)` の結果は 0 始まりのまま）。標準モジュールの大きさを指定した配列の変数（`Private a(1 To 8) As String`）は、添字の範囲を決める関数を初期値にする（`let a: string[] = a_init();`）。`Mid(s, i, n) = x` は `left` / `mid` の式にする。ブロックの中の `Dim` は、プロシージャの先頭での宣言にする（VBA の変数はプロシージャ全体で有効なため）。
+  * 変換できないもの（ブロックの中へ飛ぶ `GoTo`、`GoSub`、`End`、`Option Compare Text`、シート・フォームのユーザー定義型、`Declare`、条件付きコンパイル、自作のイベントなど）は、元の行を `// TODO(VBA): <理由>` のコメントとして残し、コマンドの出力に警告（ファイルと行）として表示する。変換結果は必ずしもそのままコンパイルできるとは限らない。`ras check` で確認して直す。同期での取り込み（§14.7.1）では、こうしたものは VBA のまま `vba` ブロックに取り込み、型に基づく書き換えも行う（§14.7.4）。
 * **リストの項目:** ブックには保存されていないので取り出せない。`--force` で既存の `.form.json` を置き換えるときは、同名の `ComboBox` / `ListBox` の `list` / `selectedIndex` と、画像の `picture.path` を既存のファイルから引き継ぐ（そのパスのファイルを書き込み時と同じ規則で変換した結果が、ブックの画像と一致する場合。PNG などを指定していたフォームは、取り込み直しても PNG を指したままになる）。
 * **取り込めないもの:** FormSpec で表せないプロパティ（`helpContextId`、`accelerator`、`Frame` の `scrollBars` など）は、コントロールごとに `unsupported` に名前を記録し、コマンドの出力に警告として表示する。フォントの内容（`textProps`）は、書き戻して同じになるもの（`font` の各項目、VBE が保存する `pitchAndFamily`、太字などに付く `CFE_AUTOCOLOR`、無効のコントロールの淡色の指定、`CommandButton` の中央揃え）だけなら報告しない。これらは `forms/` から書き戻すと既定値になる。組み込み以外のコントロール（ActiveX）は `type: "Control"` として記録され、生成できない。BMP / JPEG / アイコン以外の画像（メタファイルなど）は取り出せず、`unsupported` に `picture`（`mouseIcon`）が残る（この場合は置き換える画像か `{ "remove": true }` を書くまで生成できない）。
 * 取り出しただけではブックは変わらない。VBE で作ったフォームを `forms/` の内容で置き換えるには、`ras pack --overwrite`（または `ras sync --overwrite`）を実行する。

@@ -182,6 +182,11 @@ function locate(stack) {
 
 /** Converts whatever was thrown into the error object a RAS `catch (e)` sees. */
 function caught(e) {
+    const err = rasError(e);
+    noteErr(err);
+    return err;
+}
+function rasError(e) {
     let err;
     e = comError(e);
     if (e instanceof RasError) {
@@ -199,6 +204,16 @@ function caught(e) {
         err = new RasError(String(e), 51, "RAS");
     }
     return err;
+}
+/** The error a handler caught is what VBA's `Err` tells (`err.number` after the `catch`). */
+function noteErr(err) {
+    vbaErr.Number = typeof err.code === "number" ? err.code : 0;
+    vbaErr.Description = err.description === undefined ? String(err.message || "") : err.description;
+    vbaErr.Source = err.source === undefined ? "" : err.source;
+}
+/** A statement failed under `try { } catch { resume; }` (`On Error Resume Next`). */
+function skipped(e) {
+    noteErr(rasError(e));
 }
 
 // ---------------------------------------------------------------------------- values
@@ -4225,7 +4240,7 @@ process.on("exit", () => {
 
 module.exports = {
     RasError, RDate, CVErr, Struct, Collection, Nothing, Null, isNullish, coalesce, like, letValue, VbArray,
-    raise, makeError, unsupported, caught, based, redim, redimTyped, erase, byVal,
+    raise, makeError, unsupported, caught, skipped, based, redim, redimTyped, erase, byVal,
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,

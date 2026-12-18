@@ -7496,7 +7496,7 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
         &[
         (
             "Report",
-            "Option Explicit\n\nPublic Sub Main()\n    Dim ws As Worksheet, i As Long, total As Double\n    Dim dict As Object, data As Variant, key As Variant\n    Set ws = ThisWorkbook.Worksheets(\"Sheet1\")\n    For i = 1 To 4\n        ws.Cells(i, 1).Value = \"K\" & (i Mod 2)\n        ws.Cells(i, 2) = i * 1.5\n    Next i\n    Set dict = CreateObject(\"Scripting.Dictionary\")\n    data = ws.Range(\"A1:B4\").Value\n    For i = LBound(data, 1) To UBound(data, 1)\n        dict(data(i, 1)) = dict(data(i, 1)) + data(i, 2)\n        total = total + data(i, 2)\n    Next i\n    For Each key In dict.Keys\n        Debug.Print key & \"=\" & dict(key)\n    Next key\n    Debug.Print \"total \" & Twice(total)\nEnd Sub\n\nPublic Sub Jumps()\n    Dim n As Long\n    Debug.Print \"before\"\nAgain:\n    n = n + 1\n    If n < 3 Then GoTo Again\n    Debug.Print \"after\"\nEnd Sub\n",
+            "Option Explicit\n\nPublic Sub Main()\n    Dim ws As Worksheet, i As Long, total As Double\n    Dim dict As Object, data As Variant, key As Variant\n    Set ws = ThisWorkbook.Worksheets(\"Sheet1\")\n    For i = 1 To 4\n        ws.Cells(i, 1).Value = \"K\" & (i Mod 2)\n        ws.Cells(i, 2) = i * 1.5\n    Next i\n    Set dict = CreateObject(\"Scripting.Dictionary\")\n    data = ws.Range(\"A1:B4\").Value\n    For i = LBound(data, 1) To UBound(data, 1)\n        dict(data(i, 1)) = dict(data(i, 1)) + data(i, 2)\n        total = total + data(i, 2)\n    Next i\n    For Each key In dict.Keys\n        Debug.Print key & \"=\" & dict(key)\n    Next key\n    Debug.Print \"total \" & Twice(total)\nEnd Sub\n\nPublic Sub Quits()\n    Debug.Print \"before\"\n    End\n    Debug.Print \"after\"\nEnd Sub\n",
         ),
         (
             "Util",
@@ -7536,10 +7536,7 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
         err.contains("プロシージャ 5 個（うち一部が動かないもの 1 個、動かないもの 0 個）"),
         "{err}"
     );
-    assert!(
-        err.contains("Report.Jumps: `If n < 3 Then GoTo Again` は動きません"),
-        "{err}"
-    );
+    assert!(err.contains("Report.Quits: `End` は動きません"), "{err}");
     // The workbook itself is not written, and the project is where it was asked for.
     assert_eq!(std::fs::read(dir.join("Legacy.xlsm")).unwrap(), book);
     assert!(out_dir.join("src/Report.ras").is_file());
@@ -7573,7 +7570,7 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
             "Legacy.xlsm",
             "--vba-dir",
             out_arg,
-            "Report.Jumps",
+            "Report.Quits",
         ],
     );
     assert_ne!(code, 0, "{out}{err}");
@@ -7582,6 +7579,157 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
     assert!(
         format!("{out}{err}").contains("変換できないため実行できません"),
         "{out}{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `ras run --vba` runs what the blocks of RAS cannot say (spec §14.10.12): a `GoTo` in any
+/// direction and into a block, `GoSub` / `Return`, `On … GoTo`, `On Error` with `Resume`.
+#[test]
+fn run_vba_runs_jumps_and_error_handlers() {
+    if !has_node() {
+        return;
+    }
+    let dir = temp_dir("run-vba-jumps");
+    let module = r#"Option Explicit
+Option Base 1
+
+#If Mac Then
+Private Const PLATFORM As String = "mac"
+#Else
+Private Const PLATFORM As String = "win"
+#End If
+
+Private Totals(3) As Long
+
+Public Sub Jumps()
+    Dim i As Long, n As Long, s As String
+Again:
+    n = n + 1
+    If n < 3 Then GoTo Again
+    Debug.Print "n="; n
+    For i = 1 To 5
+        If i Mod 2 = 0 Then GoTo NextI
+        s = s & i
+NextI:
+    Next i
+    Debug.Print s
+    For i = 1 To 5
+        If i = 2 Then GoTo Skip
+        If i = 4 Then Exit For
+        s = s & "-" & i
+Skip:
+        s = s & "."
+    Next i
+    Debug.Print s
+    GoTo Inside
+    If n > 100 Then
+        Debug.Print "never"
+Inside:
+        Debug.Print "inside"
+    End If
+    GoSub Hello
+    GoSub Hello
+    On n GoTo L1, L2, L3
+    Debug.Print "no"
+L1: Debug.Print "L1"
+L2: Debug.Print "L2"
+L3: Debug.Print "L3"
+    Totals(3) = 7
+    Debug.Print PLATFORM; LBound(Totals); Totals(3)
+    Debug.Print Year(#3/5/2024#)
+    Exit Sub
+Hello:
+    Debug.Print "hello"
+    Return
+End Sub
+
+Public Function SafeDiv(ByVal a As Double, ByVal b As Double) As Double
+    On Error GoTo Failed
+    SafeDiv = a / b
+Done:
+    Debug.Print "cleanup"
+    Exit Function
+Failed:
+    Debug.Print "error "; Err.Number
+    SafeDiv = -1
+    Resume Done
+End Function
+
+Public Sub Errors()
+    Dim x As Double, k As Long, tries As Long
+    Debug.Print SafeDiv(6, 3)
+    Debug.Print SafeDiv(1, 0)
+    On Error Resume Next
+    x = 1 / k
+    If Err.Number <> 0 Then Debug.Print "skipped "; Err.Number
+    On Error GoTo 0
+    On Error GoTo Failed
+    x = 1 / k
+    Debug.Print "after Resume Next"
+    k = 2
+    x = 8 / (k - 2 + tries)
+    Debug.Print "x="; x
+    x = 1 / (k - 2)
+    Debug.Print "not reached"
+    Exit Sub
+Failed:
+    Debug.Print "handler "; Err.Number
+    If k = 0 Then
+        Resume Next
+    ElseIf tries = 0 Then
+        tries = 4
+        Resume
+    Else
+        Resume Fin
+    End If
+Fin:
+    Debug.Print "fin"
+    On Error GoTo 0
+    x = 1 / (k - 2)
+End Sub
+"#;
+    let book = vba_book(&[("Legacy", module)], &[]);
+    std::fs::write(dir.join("Legacy.xlsm"), &book).unwrap();
+    let out_dir = dir.join("converted");
+    let out_arg = out_dir.to_str().unwrap();
+    let run = |entry: &str| {
+        ras(
+            &dir,
+            &["run", "--vba", "Legacy.xlsm", "--vba-dir", out_arg, entry],
+        )
+    };
+
+    let (code, out, err) = run("Legacy.Jumps");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("プロシージャ 3 個（うち一部が動かないもの 0 個、動かないもの 0 個）"),
+        "{err}"
+    );
+    assert!(
+        out.contains("n=3\n135\n135-1..-3.\ninside\nhello\nhello\nL3\nwin17\n2024\n"),
+        "{out}"
+    );
+    assert!(!out.contains("never") && !out.contains("no\n"), "{out}");
+
+    // The error that no handler takes ends the run with its number, after the rest ran.
+    let (code, out, err) = run("Legacy.Errors");
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(
+        out.contains(
+            "cleanup\n2\nerror 11\ncleanup\n-1\nskipped 11\nhandler 11\nafter Resume Next\nhandler 11\nx=2\nhandler 11\nfin\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("not reached"), "{out}");
+    assert!(format!("{out}{err}").contains("11"), "{out}{err}");
+
+    // A procedure without such statements stays blocks; one with them is a state machine.
+    let text = std::fs::read_to_string(out_dir.join("src/Legacy.ras")).unwrap();
+    assert!(text.contains("switch (pc) {"), "{text}");
+    assert!(
+        text.contains("    try {\n        result = a / b;\n    } catch (e) {"),
+        "{text}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

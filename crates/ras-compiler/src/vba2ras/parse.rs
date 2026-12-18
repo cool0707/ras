@@ -192,14 +192,14 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if kw("Option") {
-                let base = self.starts_with(&["Option", "Base"]);
-                if base {
+                // (`Option Base 1` is read by the emitter; `Option Explicit` has no counterpart.)
+                if self.starts_with(&["Option", "Compare", "Text"]) {
                     items.push(Item::Todo {
                         from: start,
                         to: start,
                         reason: ras_i18n::tr!(
-                            "Option Base には対応していません（RAS の配列は 0 始まりです）",
-                            "Option Base is not supported (RAS arrays start at 0)"
+                            "Option Compare Text には対応していません（文字列の比較は大文字と小文字を区別します）",
+                            "Option Compare Text is not supported (strings are compared case-sensitively)"
                         )
                         .into(),
                     });
@@ -851,9 +851,10 @@ impl<'a> Parser<'a> {
                     return Ok(StmtKind::OnErrorResumeNext);
                 }
                 if self.eat_kw("GoTo") {
+                    let minus = self.eat_op("-");
                     let target = match self.bump() {
                         Some(Tok::Num(n, _)) => n.clone(),
-                        Some(Tok::Word(w, _)) => w.clone(),
+                        Some(Tok::Word(w, _)) if !minus => w.clone(),
                         _ => {
                             return Err(ras_i18n::tr!(
                                 "On Error GoTo の飛び先がありません",
@@ -863,32 +864,76 @@ impl<'a> Parser<'a> {
                         }
                     };
                     self.end_of_stmt()?;
-                    return Ok(if target == "0" {
-                        StmtKind::OnErrorGoTo0
-                    } else {
-                        StmtKind::OnErrorGoTo(target)
+                    return Ok(match (minus, target.as_str()) {
+                        (true, _) => StmtKind::OnErrorReset,
+                        (false, "0") => StmtKind::OnErrorGoTo0,
+                        _ => StmtKind::OnErrorGoTo(target),
                     });
                 }
+                return Err(ras_i18n::tr!(
+                    "この On Error は読めません",
+                    "cannot read this On Error"
+                )
+                .into());
             }
-            return Err(ras_i18n::tr!(
-                "On … GoTo / GoSub には対応していません",
-                "On … GoTo / GoSub is not supported"
-            )
-            .into());
-        }
-        if kw("GoTo") {
-            if let Some(Tok::Word(label, _)) = self.peek_at(1).cloned() {
-                self.ti += 2;
-                self.end_of_stmt()?;
-                return Ok(StmtKind::GoTo(label));
+            // `On n GoTo a, b, c` / `On n GoSub a, b, c`
+            let subject = self.expr()?;
+            let gosub = if self.eat_kw("GoSub") {
+                true
+            } else if self.eat_kw("GoTo") {
+                false
+            } else {
+                return Err(ras_i18n::tr!(
+                    "On … GoTo / GoSub を読めません",
+                    "cannot read On … GoTo / GoSub"
+                )
+                .into());
+            };
+            let mut labels = Vec::new();
+            loop {
+                labels.push(self.label()?);
+                if !self.eat_op(",") {
+                    break;
+                }
             }
+            self.end_of_stmt()?;
+            return Ok(StmtKind::OnGoTo {
+                subject,
+                labels,
+                gosub,
+            });
         }
-        if kw("GoTo") || kw("GoSub") || kw("Return") || kw("Resume") {
-            return Err(ras_i18n::trf!(
-                "{} には対応していません",
-                "{} is not supported",
-                head_word(&head)
-            ));
+        if kw("GoTo") || kw("GoSub") {
+            let gosub = kw("GoSub");
+            self.ti += 1;
+            let label = self.label()?;
+            self.end_of_stmt()?;
+            return Ok(if gosub {
+                StmtKind::GoSub(label)
+            } else {
+                StmtKind::GoTo(label)
+            });
+        }
+        if kw("Return") {
+            self.ti += 1;
+            self.end_of_stmt()?;
+            return Ok(StmtKind::Return);
+        }
+        if kw("Resume") {
+            self.ti += 1;
+            let how = if self.eat_kw("Next") {
+                Resume::Next
+            } else if self.at_stmt_end() || self.peek().is_some_and(|t| t.is_kw("Else")) {
+                Resume::Same
+            } else {
+                match self.label()? {
+                    // `Resume 0` is `Resume`.
+                    l if l == "0" => Resume::Same,
+                    l => Resume::Label(l),
+                }
+            };
+            self.end_of_stmt()?;
+            return Ok(StmtKind::Resume(how));
         }
         if kw("ReDim") {
             self.ti += 1;
@@ -926,12 +971,17 @@ impl<'a> Parser<'a> {
             self.end_of_stmt()?;
             return Ok(StmtKind::Erase(vars));
         }
-        if kw("Stop") || kw("End") && self.peek_at(1).is_none_or(|t| *t == Tok::Colon) {
-            return Err(ras_i18n::trf!(
-                "{} には対応していません",
-                "{} is not supported",
-                head_word(&head)
-            ));
+        if kw("Stop") {
+            self.ti += 1;
+            self.end_of_stmt()?;
+            return Ok(StmtKind::Stop);
+        }
+        if kw("End") && self.peek_at(1).is_none_or(|t| *t == Tok::Colon) {
+            return Err(ras_i18n::tr!(
+                "End（プログラム全体の終了）には対応していません",
+                "End (ending the whole program) is not supported"
+            )
+            .into());
         }
         // `RaiseEvent Changed(1)`: a call of the class's `event Changed(index: int);`.
         if kw("RaiseEvent") {
@@ -940,12 +990,54 @@ impl<'a> Parser<'a> {
             self.end_of_stmt()?;
             return Ok(StmtKind::Call(e));
         }
+        // `LSet s = x` / `RSet s = x`: `x` in the length of `s`, padded with spaces on the
+        // right (left). (`LSet` between variables of user-defined types is not this.)
         if kw("LSet") || kw("RSet") {
-            return Err(ras_i18n::trf!(
-                "{} には対応していません",
-                "{} is not supported",
-                head_word(&head)
-            ));
+            let left = kw("LSet");
+            self.ti += 1;
+            let target = self.postfix()?;
+            self.expect_op("=")?;
+            let value = self.expr()?;
+            self.end_of_stmt()?;
+            let call = |name: &str, args: Vec<Expr>| {
+                Expr::Call(
+                    Box::new(Expr::Ident(name.into(), None)),
+                    args.into_iter()
+                        .map(|a| Arg {
+                            name: None,
+                            value: Some(a),
+                        })
+                        .collect(),
+                )
+            };
+            let length = call("Len", vec![target.clone()]);
+            let pad = call("Space", vec![length.clone()]);
+            let value = match value {
+                Expr::Binary(..) => Expr::Paren(Box::new(value)),
+                other => other,
+            };
+            let value = if left {
+                call(
+                    "Left",
+                    vec![
+                        Expr::Binary("&".into(), Box::new(value), Box::new(pad)),
+                        length,
+                    ],
+                )
+            } else {
+                call(
+                    "Right",
+                    vec![
+                        Expr::Binary("&".into(), Box::new(pad), Box::new(value)),
+                        length,
+                    ],
+                )
+            };
+            return Ok(StmtKind::Assign {
+                target,
+                value,
+                set: false,
+            });
         }
         if let Some(k) = self.file_statement()? {
             return Ok(k);
@@ -979,6 +1071,48 @@ impl<'a> Parser<'a> {
         if self.at_stmt_end() || self.peek().is_some_and(|t| t.is_kw("Else")) {
             self.end_of_stmt()?;
             return Ok(StmtKind::Call(target));
+        }
+        // `Debug.Print a; b, c`: `;` joins what it separates, `,` goes to the next column.
+        let debug_print = matches!(&target, Expr::Member(Some(o), m)
+            if m.eq_ignore_ascii_case("Print") && matches!(&**o, Expr::Ident(d, None) if d.eq_ignore_ascii_case("Debug")));
+        if debug_print && self.print_has_semicolon() {
+            let mut text: Option<Expr> = None;
+            let join = |text: &mut Option<Expr>, e: Expr| {
+                *text = Some(match text.take() {
+                    None => e,
+                    Some(t) => Expr::Binary("&".into(), Box::new(t), Box::new(e)),
+                });
+            };
+            while !self.at_stmt_end() && !self.peek().is_some_and(|t| t.is_kw("Else")) {
+                if self.eat_op(";") {
+                    continue;
+                }
+                if self.eat_op(",") {
+                    join(&mut text, Expr::Ident("vbTab".into(), None));
+                    continue;
+                }
+                let mut e = self.expr()?;
+                // `Spc(n)`: n spaces; `Tab(n)`: the column n (a tab here).
+                if let Expr::Call(callee, args) = &e {
+                    if let Expr::Ident(n, None) = &**callee {
+                        if n.eq_ignore_ascii_case("Spc") {
+                            e = Expr::Call(
+                                Box::new(Expr::Ident("Space".into(), None)),
+                                args.clone(),
+                            );
+                        } else if n.eq_ignore_ascii_case("Tab") {
+                            e = Expr::Ident("vbTab".into(), None);
+                        }
+                    }
+                }
+                join(&mut text, e);
+            }
+            self.end_of_stmt()?;
+            let args = vec![Arg {
+                name: None,
+                value: Some(text.unwrap_or(Expr::Str(String::new()))),
+            }];
+            return Ok(StmtKind::Call(Expr::Call(Box::new(target), args)));
         }
         // `Foo a, b`: arguments without parentheses.
         let (callee, mut args) = match target {
@@ -1319,6 +1453,37 @@ impl<'a> Parser<'a> {
     pub(super) fn file_number(&mut self) -> PResult<Expr> {
         self.eat_op("#");
         self.expr()
+    }
+
+    /// A line label or a line number (the target of `GoTo`).
+    pub(super) fn label(&mut self) -> PResult<String> {
+        match self.bump() {
+            Some(Tok::Num(n, _)) => Ok(n.clone()),
+            Some(Tok::Word(w, _)) => Ok(w.clone()),
+            _ => Err(ras_i18n::tr!(
+                "飛び先のラベルがありません",
+                "the label to jump to is missing"
+            )
+            .into()),
+        }
+    }
+
+    /// Whether the rest of the statement (the items of `Debug.Print`) has a `;` of its own.
+    pub(super) fn print_has_semicolon(&self) -> bool {
+        let mut depth = 0usize;
+        let mut n = 0;
+        while let Some(t) = self.peek_at(n) {
+            match t {
+                Tok::Colon => break,
+                t if t.is_op("(") => depth += 1,
+                t if t.is_op(")") => depth = depth.saturating_sub(1),
+                t if t.is_op(";") && depth == 0 => return true,
+                t if t.is_kw("Else") && depth == 0 => break,
+                _ => {}
+            }
+            n += 1;
+        }
+        false
     }
 
     pub(super) fn end_of_stmt(&mut self) -> PResult<()> {
@@ -1724,9 +1889,15 @@ impl<'a> Parser<'a> {
                 let (name, _) = self.ident()?;
                 e = Expr::Member(Some(Box::new(e)), name);
             } else if self.eat_op("!") {
+                // `rs!Name`: the default member with the name as a string (`rs("Name")`).
                 let (name, _) = self.ident()?;
-                let _ = (e, name);
-                e = Expr::Bang;
+                e = Expr::Call(
+                    Box::new(e),
+                    vec![Arg {
+                        name: None,
+                        value: Some(Expr::Str(name)),
+                    }],
+                );
             } else if self.peek().is_some_and(|t| t.is_op("(")) {
                 self.ti += 1;
                 let mut args = Vec::new();
@@ -1815,8 +1986,7 @@ impl<'a> Parser<'a> {
                         )
                         .into());
                     }
-                    let _ = (e, self.type_name()?);
-                    Expr::TypeOf
+                    Expr::TypeOf(Box::new(e), self.type_name()?)
                 }
                 "addressof" => {
                     return Err(ras_i18n::tr!(
@@ -1885,10 +2055,3 @@ pub(super) const VBA_LIBRARIES: &[&str] = &[
     "financial",
     "constants",
 ];
-
-pub(super) fn head_word(t: &Tok) -> String {
-    match t {
-        Tok::Word(w, _) => w.clone(),
-        _ => String::new(),
-    }
-}

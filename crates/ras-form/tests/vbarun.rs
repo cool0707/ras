@@ -46,7 +46,7 @@ fn a_statement_that_cannot_be_converted_raises_an_error_and_the_rest_runs() {
     let c = run(&[module(
         "Main",
         ModuleKind::Standard,
-        "Sub Go()\n    Dim n As Long\n    n = 1\nAgain:\n    n = n + 1\n    If n < 3 Then GoTo Again\n    Debug.Print n\nEnd Sub\n\nFunction Twice(ByVal x As Long) As Long\n    Twice = x * 2\nEnd Function\n",
+        "Sub Go()\n    Dim n As Long\n    n = 1\n    If n > 3 Then End\n    Debug.Print n\nEnd Sub\n\nFunction Twice(ByVal x As Long) As Long\n    Twice = x * 2\nEnd Function\n",
     )]);
     assert_eq!(c.errors, Vec::<String>::new());
     let ras = text(&c, "src/Main.ras");
@@ -63,7 +63,7 @@ fn a_statement_that_cannot_be_converted_raises_an_error_and_the_rest_runs() {
     assert!(m.partial[0]
         .stubs
         .iter()
-        .any(|s| s.source == "If n < 3 Then GoTo Again"));
+        .any(|s| s.source == "If n > 3 Then End"));
     assert_eq!(c.counts(), (2, 1, 0));
     assert!(text(&c, "ras.toml").contains("workbook = \"Book.xlsm\""));
 }
