@@ -189,6 +189,11 @@
     function ghostAt(g, x0, y0, x1, y1, line) {
         const [x, y, w, h] = [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
         Object.assign(g.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+        if (g.ctl) {
+            const html = controlPreview(g.ctl, w, h);
+            if (g.html !== html) g.innerHTML = g.html = html;
+            return;
+        }
         if (g.def) {
             const def = g.def;
             const adj = adjustValues(def);
@@ -205,10 +210,54 @@
         }
     }
     function makeGhost(line, kind) {
+        if (kind && isControlKind(kind)) {
+            const g = view.layer.appendChild(el("div", "objghost ctlghost"));
+            g.ctl = kind;
+            return g;
+        }
         const def = kind ? previewOf(kind) : null;
         const g = view.layer.appendChild(el("div", `objghost${def ? " preview" : line ? " line" : ""}${def && line ? " conn" : ""}`));
         g.def = def;
         return g;
+    }
+    // A control as it is drawn when it is put (`control:<kind>`, `activeX:<kind>`) at w × h (px):
+    // the HTML of the sheet's controls (`controls.rs`), with the caption Excel gives it.
+    function controlPreview(drawn, w, h) {
+        const [how, kind] = drawn.split(":");
+        const ax = how === "activeX";
+        const arrow = (dir) => `<span class="btn"><svg viewBox="0 0 10 10"><path d="${{ up: "M2 7h6L5 3z", down: "M2 4h6L5 8z", left: "M7 2v6L3 5z", right: "M4 2v6l4-3z" }[dir]}"/></svg></span>`;
+        const across = w > h;
+        const font = ax ? "font-size:9pt;" : "";
+        const label = (ja, en) => (ax ? en : T(ja, en));
+        switch (kind) {
+            case "button":
+            case "commandButton":
+                return `<div class="ctl button${ax ? "" : " form"}" style="justify-content:center;align-items:center;text-align:center;${font}"><span>${label("ボタン", ax ? "CommandButton1" : "Button")}</span></div>`;
+            case "toggleButton":
+                return `<div class="ctl button" style="justify-content:center;align-items:center;text-align:center;${font}"><span>ToggleButton1</span></div>`;
+            case "checkBox":
+            case "optionButton": {
+                const round = kind === "optionButton";
+                const name = round ? label("オプション", ax ? "OptionButton1" : "Option Button") : label("チェック", ax ? "CheckBox1" : "Check Box");
+                return `<div class="ctl check${ax ? " flat" : " form"}" style="justify-content:flex-start;align-items:center;text-align:left;${font}"><span class="${round ? "radio" : "box"}"></span><span class="label">${name}</span></div>`;
+            }
+            case "label":
+                return `<div class="ctl label" style="justify-content:flex-start;align-items:flex-start;text-align:left;${font}"><span>${label("ラベル", ax ? "Label1" : "Label")}</span></div>`;
+            case "groupBox":
+                return `<div class="ctl gbox"><i class="frame"></i><span class="label">${label("グループ", "Group Box")}</span></div>`;
+            case "textBox":
+                return `<div class="ctl edit" style="${font}"><span></span></div>`;
+            case "comboBox":
+                return `<div class="ctl drop${ax ? "" : " form"}" style="${font}"><span class="value"></span>${arrow("down")}</div>`;
+            case "listBox":
+                return `<div class="ctl list" style="${font}"></div>`;
+            case "spinner":
+            case "spinButton":
+                return ax && across ? `<div class="ctl spin h">${arrow("left")}${arrow("right")}</div>` : `<div class="ctl spin v">${arrow("up")}${arrow("down")}</div>`;
+            case "scrollBar":
+                return across ? `<div class="ctl scroll h">${arrow("left")}<span class="track"><i class="thumb" style="--at:0"></i></span>${arrow("right")}</div>` : `<div class="ctl scroll v">${arrow("up")}<span class="track"><i class="thumb" style="--at:0"></i></span>${arrow("down")}</div>`;
+        }
+        return "";
     }
 
     // The mouse on the grid while a shape is drawn, or on a selected object's handles.
@@ -1387,7 +1436,8 @@
         // too.
         if (!d.ghost) {
             const def = presetOf(d.obj);
-            const sized = f.w >= 1 && f.h >= 1;
+            // (A control is drawn by its box: its copy is as it will be, of no width or height too.)
+            const sized = (f.w >= 1 && f.h >= 1) || !!d.box.querySelector(":scope > .ctl");
             if (def || sized) {
                 d.ghost = copyOfObject(d.box);
                 d.reshape = def ? drawnPaths(d.ghost, def) : null;

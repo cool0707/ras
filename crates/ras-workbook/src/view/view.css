@@ -446,6 +446,8 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objghost svg { position: absolute; left: calc(-1px * var(--pz, 1)); top: calc(-1px * var(--pz, 1)); overflow: visible; }
 /* A shape being put: itself, see-through in the color of a new shape (Excel's). */
 .objghost.preview { border: 0; overflow: visible; }
+.objghost.ctlghost { border: 0; opacity: .6; }
+.objghost.ctlghost svg { position: static; overflow: hidden; }
 .objghost.preview svg { left: 0; top: 0; }
 .objghost.preview svg, .objghost.free svg { opacity: .5; }
 .objghost.preview path.fill { fill: var(--new-fill, #4472c4); stroke: var(--new-line, #0a111d); stroke-width: calc(1.33px * var(--pz, 1)); }
