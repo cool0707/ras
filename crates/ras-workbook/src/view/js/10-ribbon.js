@@ -529,6 +529,7 @@
         code: '<path d="M5 4 1.5 8 5 12M11 4l3.5 4L11 12M9.5 2.5l-3 11"/>',
         gotoCell: '<path d="M2 8h9M8 4.5 11.5 8 8 11.5"/><path d="M13.5 2v12"/>',
         table: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13" stroke-width="2.2"/><path d="M1.5 9.5h13M6 6v7.5M10.5 6v7.5"/>',
+        pivot: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 5.5h13M5.5 1.5v13"/><path d="M8 8.5h4.5l-1.5-1.5M12.5 8.5 11 10M8.5 12.5V8" stroke-width=".9"/>',
         link: '<path d="M6.5 9.5 9.5 6.5"/><path d="M7.5 4.5 9 3a2.5 2.5 0 0 1 3.5 3.5L11 8M8.5 11.5 7 13a2.5 2.5 0 0 1-3.5-3.5L5 8"/>',
         note: '<path d="M2.5 2.5h11v8l-3 3h-8z"/><path d="M10.5 13.5v-3h3"/><path d="M5 6h6M5 8.5h4"/>',
         symbol: '<path d="M3 13.5h3.2v-1.6A5 5 0 1 1 9.8 11.9v1.6H13"/>',
@@ -1262,6 +1263,7 @@
         const insertTab = tab("insert", T("挿入", "Insert"));
         group(insertTab, T("テーブル", "Tables"));
         button("table", { icon: "table", label: T("テーブル", "Tables"), large: true, title: T("テーブル（Ctrl+T）: データの範囲をテーブルにします", "Table (Ctrl+T): makes a table of the range of data"), edits: true, act: askTable });
+        button("pivot", { icon: "pivot", label: T("ピボットテーブル", "PivotTable"), large: true, title: T("ピボットテーブル: データの範囲やテーブルを集計するピボットテーブルを作成します", "PivotTable: makes a PivotTable that sums up a range of data or a table"), edits: true, act: askPivot });
         group(insertTab, T("図", "Illustrations"));
         button("picture", { icon: "picture", label: T("画像", "Pictures"), large: true, title: T("画像: ファイルの画像（PNG・JPEG・GIF・BMP）をアクティブなセルの位置に挿入します（画像の貼り付けでも挿入できます）", "Pictures: inserts a picture file (PNG, JPEG, GIF, BMP) at the active cell (pasting a picture inserts it too)"), edits: true, act: askPicture });
         button("shapes", {

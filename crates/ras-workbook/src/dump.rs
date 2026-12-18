@@ -161,6 +161,7 @@ fn sheet_json(s: &SheetInfo) -> Json {
         "mergedCells": s.merged,
         "autoFilter": s.filter,
         "tables": s.tables.iter().map(|t| json!({ "name": t.name, "range": t.range, "columns": t.columns, "totalsRow": t.totals_row })).collect::<Vec<_>>(),
+        "pivotTables": s.pivots.iter().map(pivot_json).collect::<Vec<_>>(),
         "validations": s.validations.iter().map(rule_json).collect::<Vec<_>>(),
         "conditionalFormats": s.conditional.iter().map(rule_json).collect::<Vec<_>>(),
         "notes": s.notes.iter().map(|n| json!({ "cell": n.at.a1(), "text": n.text, "author": n.author })).collect::<Vec<_>>(),
@@ -191,6 +192,81 @@ fn summary(book: &mut Book, si: usize, opts: &Options) -> Result<SheetInfo, Stri
     Ok(info)
 }
 
+/// A pivot table as `dump --format json` gives it: where it is, its source and its fields.
+fn pivot_json(p: &Json) -> Json {
+    json!({
+        "name": p["name"],
+        "range": p["range"],
+        "source": p["source"],
+        "rows": p["rows"],
+        "columns": p["columns"],
+        "filters": p["filters"],
+        "values": p["values"].as_array().map(|v| v.iter().map(|d| json!({
+            "name": d["name"], "field": d["field"], "function": d["function"],
+        })).collect::<Vec<_>>()),
+        "layout": p["layout"],
+        "style": p["style"],
+    })
+}
+
+/// The line of a pivot table: `ピボットテーブル: 担当別 A3:E9（ソース: 売上、行: 担当、列: 商品、値: 合計 / 金額）`.
+fn pivot_line(p: &Json, indent: &str) -> String {
+    let list = |key: &str| -> String {
+        p[key]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Json::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    let mut parts = vec![ras_i18n::trf!(
+        "ソース: {}",
+        "source: {}",
+        p["source"].as_str().unwrap_or_default()
+    )];
+    for (key, ja, en) in [("rows", "行", "rows"), ("columns", "列", "columns")] {
+        let l = list(key);
+        if !l.is_empty() {
+            parts.push(format!("{}: {l}", if ras_i18n::is_ja() { ja } else { en }));
+        }
+    }
+    let filters: Vec<String> = p["filters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| match f["item"].as_str() {
+            Some(i) => format!("{}={i}", f["field"].as_str().unwrap_or_default()),
+            None => f["field"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect();
+    if !filters.is_empty() {
+        parts.push(ras_i18n::trf!(
+            "フィルター: {}",
+            "filters: {}",
+            filters.join(", ")
+        ));
+    }
+    let values: Vec<&str> = p["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    if !values.is_empty() {
+        parts.push(ras_i18n::trf!("値: {}", "values: {}", values.join(", ")));
+    }
+    ras_i18n::trf!(
+        "{indent}ピボットテーブル: {} {}（{}）\n",
+        "{indent}Pivot table: {} {} ({})\n",
+        p["name"].as_str().unwrap_or_default(),
+        p["range"].as_str().unwrap_or_default(),
+        parts.join(if ras_i18n::is_ja() { "、" } else { ", " })
+    )
+}
+
 /// The lines about what is on a sheet besides its cells.
 fn sheet_extras(s: &SheetInfo, indent: &str, out: &mut String) {
     if !s.merged.is_empty() {
@@ -219,6 +295,9 @@ fn sheet_extras(s: &SheetInfo, indent: &str, out: &mut String) {
                 ""
             }
         ));
+    }
+    for p in &s.pivots {
+        out.push_str(&pivot_line(p, indent));
     }
     for v in &s.validations {
         out.push_str(&ras_i18n::trf!(

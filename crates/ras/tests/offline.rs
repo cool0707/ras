@@ -1602,7 +1602,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
     ws.range("A1").removeSubtotal();
-    ws.pivotTables().count;
+    ws.queryTables.count;
     const file = application.getOpenFilename();
     application.run("Legacy");
     const conn = createObject("ADODB.Connection");
@@ -3806,6 +3806,117 @@ fn the_stand_in_reads_and_changes_tables_input_rules_and_conditional_formats() {
             "2 =4 255 16777215",
             "0 $C$4",
         ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pivot tables of the stand-in (`PivotCaches`, `PivotTables`, `PivotTable`, `PivotField`,
+/// `PivotItem`): made, changed, refreshed and deleted on the model of pivot tables of the
+/// workbook, laid out as Japanese Excel 2021 lays them out.
+#[test]
+fn the_stand_in_makes_and_changes_pivot_tables() {
+    if !has_node() {
+        return;
+    }
+    let mut b = Book::new_book();
+    b.set_values(
+        0,
+        at("A1:C6"),
+        &[
+            vec![text("地域"), text("商品"), text("数量")],
+            vec![text("東"), text("りんご"), Val::Num(3.0)],
+            vec![text("西"), text("みかん"), Val::Num(5.0)],
+            vec![text("東"), text("みかん"), Val::Num(2.0)],
+            vec![text("西"), text("りんご"), Val::Num(4.0)],
+            vec![text("東"), text("ぶどう"), Val::Num(1.0)],
+        ],
+    )
+    .unwrap();
+    let dir = project("standin-pivot", &mut b, &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function cells(ws: Excel.Worksheet, a: Excel.Range): string {
+    const out: string[] = [];
+    for (const row of a.rows) {
+        let line = "";
+        for (const c of row.cells) line += `${c.text}|`;
+        out.push(line);
+    }
+    return out.join(" ");
+}
+
+export function go() {
+    const ws = Sheet1;
+    const pc = ws.parent.pivotCaches().create(xlDatabase, ws.range("A1:C6"));
+    const pt = pc.createPivotTable(ws.range("F3"), "集計");
+    pt.pivotFields("地域").orientation = xlRowField;
+    pt.pivotFields("商品").orientation = xlColumnField;
+    const df = pt.addDataField(pt.pivotFields("数量"), "数量計", xlSum);
+    debug.print(pt.name, pt.tableRange1.address(false, false), pt.sourceData, ws.pivotTables().count, ws.range("G5").pivotTable.name, df.name, df.function, pt.dataBodyRange.address(false, false));
+    debug.print(cells(ws, pt.tableRange2));
+    pt.pivotFields("商品").pivotItems("ぶどう").visible = false;
+    df.function = xlCount;
+    df.caption = "件数";
+    debug.print(cells(ws, pt.tableRange2), pt.pivotFields("商品").hiddenItems().count);
+    pt.pivotFields("商品").orientation = xlPageField;
+    pt.pivotFields("商品").currentPage = "りんご";
+    debug.print(pt.pageFields().count, pt.pivotFields("商品").currentPage, pt.tableRange1.address(false, false), pt.tableRange2.address(false, false));
+    debug.print(cells(ws, pt.tableRange2));
+    ws.range("C2").value = 30;
+    df.function = xlSum;
+    debug.print(ws.range("G5").text, df.name);
+    pt.refreshTable();
+    pt.rowAxisLayout(xlTabularRow);
+    pt.columnGrand = false;
+    df.numberFormat = "#,##0";
+    debug.print(cells(ws, pt.tableRange2), df.name, df.numberFormat);
+    pt.addFields("商品", null, null, false);
+    debug.print(pt.rowFields(1).name, pt.pageFields().count, pt.pivotFields("地域").orientation, pt.dataFields(1).name, pt.pivotCache().sourceData, ws.parent.pivotCaches().count);
+    try {
+        ws.range("F5").clearContents();
+    } catch (e) {
+        debug.print("part", e.code);
+    }
+    pt.tableRange2.clear();
+    debug.print(ws.pivotTables().count);
+    try {
+        debug.print(ws.range("F5").pivotTable.name);
+    } catch (e) {
+        debug.print("none", e.code);
+    }
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // Japanese Excel sorts kanji by their codes (西 90BC, 東 938C), kana as in the
+            // syllabary.
+            "集計 F3:J7 Sheet1!R1C1:R6C3 1 集計 数量計 -4157 G5:J7",
+            "数量計|列ラベル|||| 行ラベル|ぶどう|みかん|りんご|総計| 西||5|4|9| 東|1|2|3|6| 総計|1|7|7|15|",
+            "件数|列ラベル||| 行ラベル|みかん|りんご|総計| 西|1|1|2| 東|1|1|2| 総計|2|2|4| 1",
+            // The filter goes above the table, which stays where it is.
+            "1 りんご F3:G6 F1:G6",
+            "商品|りんご| || 行ラベル|件数| 西|1| 東|1| 総計|2|",
+            // What the table shows changes when it is refreshed; a name given stays.
+            "3 件数",
+            "商品|りんご| || 地域|件数| 西|4| 東|30| 件数 #,##0",
+        ]
+        .into_iter()
+        .chain([
+            "商品 0 0 件数 Sheet1!R1C1:R6C3 1",
+            // Part of a pivot table cannot be cleared; all of it deletes it.
+            "part 1004",
+            "0",
+            "none 1004",
+        ])
+        .collect::<Vec<_>>(),
         "{out}"
     );
     let _ = std::fs::remove_dir_all(&dir);

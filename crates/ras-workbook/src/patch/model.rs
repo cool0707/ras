@@ -315,6 +315,32 @@ fn edit_one(
                 table,
                 range,
             } => super::insert::table_resize_on_model(book, sheet, table, *range)?,
+            Op::Pivot {
+                sheet,
+                at,
+                source,
+                name,
+                change,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.add_pivot(si, *at, source, name.as_deref(), change)?;
+            }
+            Op::PivotEdit {
+                sheet,
+                table,
+                change,
+            } => {
+                let si = sheet_index(book, sheet)?;
+                book.edit_pivot(si, table, change)?;
+            }
+            Op::PivotRefresh { sheet, table } => {
+                let si = sheet_index(book, sheet)?;
+                book.refresh_pivot(si, table.as_deref())?;
+            }
+            Op::PivotDelete { sheet, table } => {
+                let si = sheet_index(book, sheet)?;
+                book.delete_pivot(si, table)?;
+            }
             Op::Link {
                 sheet,
                 range,

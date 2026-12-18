@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Graphic`・`Excel.HeaderFooter`・`Excel.Page`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-972 / 1550 個のメンバーを互換レイヤーで使えます。
+1045 / 1665 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -1060,9 +1060,179 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `text` | `Phonetics.Text` | ✗ |
 | `visible` | `Phonetics.Visible` | ✓ |
 
+## Excel.PivotCache
+
+6 / 11 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `PivotCache.Application` | ✗ |
+| `createPivotTable` | `PivotCache.CreatePivotTable` | ✓ |
+| `index` | `PivotCache.Index` | ✓ |
+| `missingItemsLimit` | `PivotCache.MissingItemsLimit` | ✗ |
+| `parent` | `PivotCache.Parent` | ✓ |
+| `recordCount` | `PivotCache.RecordCount` | ✗ |
+| `refresh` | `PivotCache.Refresh` | ✓ |
+| `refreshDate` | `PivotCache.RefreshDate` | ✗ |
+| `refreshOnFileOpen` | `PivotCache.RefreshOnFileOpen` | ✗ |
+| `sourceData` | `PivotCache.SourceData` | ✓ |
+| `sourceType` | `PivotCache.SourceType` | ✓ |
+
+## Excel.PivotCaches
+
+4 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `PivotCaches.Application` | ✗ |
+| `count` | `PivotCaches.Count` | ✓ |
+| `create` | `PivotCaches.Create` | ✓ |
+| `item` | `PivotCaches.Item` | ✓ |
+| `parent` | `PivotCaches.Parent` | ✓ |
+
+## Excel.PivotField
+
+17 / 29 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `PivotField.Application` | ✗ |
+| `autoSort` | `PivotField.AutoSort` | ✓ |
+| `autoSortOrder` | `PivotField.AutoSortOrder` | ✓ |
+| `baseField` | `PivotField.BaseField` | ✗ |
+| `baseItem` | `PivotField.BaseItem` | ✗ |
+| `calculation` | `PivotField.Calculation` | ✗ |
+| `caption` | `PivotField.Caption` | ✓ |
+| `clearAllFilters` | `PivotField.ClearAllFilters` | ✓ |
+| `clearManualFilter` | `PivotField.ClearManualFilter` | ✗ |
+| `currentPage` | `PivotField.CurrentPage` | ✓ |
+| `dataRange` | `PivotField.DataRange` | ✗ |
+| `enableMultiplePageItems` | `PivotField.EnableMultiplePageItems` | ✗ |
+| `function` | `PivotField.Function` | ✓ |
+| `hiddenItems` | `PivotField.HiddenItems` | ✓ |
+| `labelRange` | `PivotField.LabelRange` | ✗ |
+| `layoutBlankLine` | `PivotField.LayoutBlankLine` | ✗ |
+| `layoutForm` | `PivotField.LayoutForm` | ✗ |
+| `name` | `PivotField.Name` | ✓ |
+| `numberFormat` | `PivotField.NumberFormat` | ✓ |
+| `orientation` | `PivotField.Orientation` | ✓ |
+| `parent` | `PivotField.Parent` | ✓ |
+| `pivotFilters` | `PivotField.PivotFilters` | ✗ |
+| `pivotItems` | `PivotField.PivotItems` | ✓ |
+| `position` | `PivotField.Position` | ✓ |
+| `repeatLabels` | `PivotField.RepeatLabels` | ✗ |
+| `sourceName` | `PivotField.SourceName` | ✓ |
+| `subtotals` | `PivotField.Subtotals` | ✓ |
+| `value` | `PivotField.Value` | ✓ |
+| `visibleItems` | `PivotField.VisibleItems` | ✓ |
+
+## Excel.PivotFields
+
+3 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `PivotFields.Application` | ✗ |
+| `count` | `PivotFields.Count` | ✓ |
+| `item` | `PivotFields.Item` | ✓ |
+| `parent` | `PivotFields.Parent` | ✓ |
+
+## Excel.PivotItem
+
+7 / 12 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `PivotItem.Application` | ✗ |
+| `caption` | `PivotItem.Caption` | ✓ |
+| `dataRange` | `PivotItem.DataRange` | ✗ |
+| `delete` | `PivotItem.Delete` | ✗ |
+| `labelRange` | `PivotItem.LabelRange` | ✗ |
+| `name` | `PivotItem.Name` | ✓ |
+| `parent` | `PivotItem.Parent` | ✓ |
+| `position` | `PivotItem.Position` | ✓ |
+| `showDetail` | `PivotItem.ShowDetail` | ✗ |
+| `sourceName` | `PivotItem.SourceName` | ✓ |
+| `value` | `PivotItem.Value` | ✓ |
+| `visible` | `PivotItem.Visible` | ✓ |
+
+## Excel.PivotItems
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `PivotItems.Add` | ✗ |
+| `application` | `PivotItems.Application` | ✗ |
+| `count` | `PivotItems.Count` | ✓ |
+| `item` | `PivotItems.Item` | ✓ |
+| `parent` | `PivotItems.Parent` | ✓ |
+
+## Excel.PivotTable
+
+25 / 43 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `addDataField` | `PivotTable.AddDataField` | ✓ |
+| `addFields` | `PivotTable.AddFields` | ✓ |
+| `application` | `PivotTable.Application` | ✗ |
+| `changePivotCache` | `PivotTable.ChangePivotCache` | ✗ |
+| `clearTable` | `PivotTable.ClearTable` | ✓ |
+| `columnFields` | `PivotTable.ColumnFields` | ✓ |
+| `columnGrand` | `PivotTable.ColumnGrand` | ✓ |
+| `columnRange` | `PivotTable.ColumnRange` | ✗ |
+| `compactLayoutColumnHeader` | `PivotTable.CompactLayoutColumnHeader` | ✗ |
+| `compactLayoutRowHeader` | `PivotTable.CompactLayoutRowHeader` | ✗ |
+| `dataBodyRange` | `PivotTable.DataBodyRange` | ✓ |
+| `dataFields` | `PivotTable.DataFields` | ✓ |
+| `dataLabelRange` | `PivotTable.DataLabelRange` | ✗ |
+| `dataPivotField` | `PivotTable.DataPivotField` | ✗ |
+| `grandTotalName` | `PivotTable.GrandTotalName` | ✗ |
+| `hiddenFields` | `PivotTable.HiddenFields` | ✓ |
+| `location` | `PivotTable.Location` | ✓ |
+| `manualUpdate` | `PivotTable.ManualUpdate` | ✓ |
+| `name` | `PivotTable.Name` | ✓ |
+| `pageFields` | `PivotTable.PageFields` | ✓ |
+| `pageRange` | `PivotTable.PageRange` | ✗ |
+| `parent` | `PivotTable.Parent` | ✓ |
+| `pivotCache` | `PivotTable.PivotCache` | ✓ |
+| `pivotFields` | `PivotTable.PivotFields` | ✓ |
+| `pivotSelect` | `PivotTable.PivotSelect` | ✗ |
+| `refreshTable` | `PivotTable.RefreshTable` | ✓ |
+| `repeatAllLabels` | `PivotTable.RepeatAllLabels` | ✗ |
+| `rowAxisLayout` | `PivotTable.RowAxisLayout` | ✓ |
+| `rowFields` | `PivotTable.RowFields` | ✓ |
+| `rowGrand` | `PivotTable.RowGrand` | ✓ |
+| `rowRange` | `PivotTable.RowRange` | ✗ |
+| `showPages` | `PivotTable.ShowPages` | ✗ |
+| `showTableStyleColumnHeaders` | `PivotTable.ShowTableStyleColumnHeaders` | ✗ |
+| `showTableStyleColumnStripes` | `PivotTable.ShowTableStyleColumnStripes` | ✗ |
+| `showTableStyleLastColumn` | `PivotTable.ShowTableStyleLastColumn` | ✗ |
+| `showTableStyleRowHeaders` | `PivotTable.ShowTableStyleRowHeaders` | ✗ |
+| `showTableStyleRowStripes` | `PivotTable.ShowTableStyleRowStripes` | ✗ |
+| `sourceData` | `PivotTable.SourceData` | ✓ |
+| `tableRange1` | `PivotTable.TableRange1` | ✓ |
+| `tableRange2` | `PivotTable.TableRange2` | ✓ |
+| `tableStyle2` | `PivotTable.TableStyle2` | ✓ |
+| `value` | `PivotTable.Value` | ✓ |
+| `visibleFields` | `PivotTable.VisibleFields` | ✓ |
+
+## Excel.PivotTables
+
+4 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `PivotTables.Add` | ✓ |
+| `application` | `PivotTables.Application` | ✗ |
+| `count` | `PivotTables.Count` | ✓ |
+| `item` | `PivotTables.Item` | ✓ |
+| `parent` | `PivotTables.Parent` | ✓ |
+
 ## Excel.Range
 
-104 / 136 個
+105 / 136 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1163,7 +1333,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
 | `phonetic` | `Range.Phonetic` | ✓ |
 | `phonetics` | `Range.Phonetics` | ✓ |
-| `pivotTable` | `Range.PivotTable` | ✗ |
+| `pivotTable` | `Range.PivotTable` | ✓ |
 | `precedents` | `Range.Precedents` | ✗ |
 | `prefixCharacter` | `Range.PrefixCharacter` | ✗ |
 | `previous` | `Range.Previous` | ✗ |
@@ -1573,7 +1743,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Workbook
 
-30 / 60 個
+32 / 61 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1612,6 +1782,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `parent` | `Workbook.Parent` | ✓ |
 | `password` | `Workbook.Password` | ✗ |
 | `path` | `Workbook.Path` | ✓ |
+| `pivotCaches` | `Workbook.PivotCaches` | ✓ |
 | `precisionAsDisplayed` | `Workbook.PrecisionAsDisplayed` | ✗ |
 | `printOut` | `Workbook.PrintOut` | ✗ |
 | `printPreview` | `Workbook.PrintPreview` | ✗ |
@@ -1621,7 +1792,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `queries` | `Workbook.Queries` | ✗ |
 | `readOnly` | `Workbook.ReadOnly` | ✓ |
 | `readOnlyRecommended` | `Workbook.ReadOnlyRecommended` | ✗ |
-| `refreshAll` | `Workbook.RefreshAll` | ✗ |
+| `refreshAll` | `Workbook.RefreshAll` | ✓ |
 | `resetColors` | `Workbook.ResetColors` | ✗ |
 | `runAutoMacros` | `Workbook.RunAutoMacros` | ✗ |
 | `save` | `Workbook.Save` | ✓ |
@@ -1656,7 +1827,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-50 / 66 個
+51 / 66 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1698,7 +1869,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `parent` | `Worksheet.Parent` | ✓ |
 | `paste` | `Worksheet.Paste` | ✓ |
 | `pasteSpecial` | `Worksheet.PasteSpecial` | ✓ |
-| `pivotTables` | `Worksheet.PivotTables` | ✗ |
+| `pivotTables` | `Worksheet.PivotTables` | ✓ |
 | `previous` | `Worksheet.Previous` | ✓ |
 | `printOut` | `Worksheet.PrintOut` | ✓ |
 | `printPreview` | `Worksheet.PrintPreview` | ✓ |

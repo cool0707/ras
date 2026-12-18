@@ -362,6 +362,39 @@ impl Book {
                 .into());
             }
         }
+        // A pivot table (its filters with it) taken apart, or deleted with the cells: Excel
+        // refuses both (a pivot table is deleted by itself, `pivotDelete`).
+        let names: Vec<String> = self
+            .file
+            .sheet(si)
+            .map(|ws| {
+                ws.pivot_tables()
+                    .iter()
+                    .map(|t| t.name().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in names {
+            let Some(area) = self.pivot_area(si, &name) else {
+                continue;
+            };
+            let gone = !insert
+                && if whole {
+                    match axis {
+                        Axis::Rows => at <= area.start.row && end >= area.end.row,
+                        Axis::Cols => at <= area.start.col && end >= area.end.col,
+                    }
+                } else {
+                    r.contains_range(&area)
+                };
+            if apart(&area) || gone {
+                return Err(ras_i18n::tr!(
+                    "選択したセルはピボットテーブルに影響するため、この変更を加えることはできません。ピボットテーブルを動かすか削除してから行ってください。",
+                    "This change cannot be made to the selected cells because it would affect a PivotTable. Move or delete the PivotTable first."
+                )
+                .into());
+            }
+        }
         if !whole {
             if self
                 .merges(si)

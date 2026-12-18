@@ -1587,6 +1587,77 @@ fn tables_are_made_and_resized_on_the_workbook_kept_open() {
 }
 
 #[test]
+fn pivot_tables_are_made_changed_and_deleted_on_the_workbook_kept_open() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","sheet":"Other","at":"A3","rows":[["地域","品名","金額"],["東","りんご","100"],["西","みかん","50"],["東","みかん","30"],["西","りんご","70"]]},
+            {"op":"set","sheet":"Other","range":"F1","text":"=J5*2"}]"##,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    let mut file = bytes.clone();
+    let mut steps = Vec::new();
+    for json in [
+        r#"[{"op":"pivot","sheet":"Other","source":"A3:C7","range":"H3","rows":["地域"],"values":["金額"]}]"#,
+        r#"[{"op":"pivotEdit","sheet":"Other","table":"ピボットテーブル1","columns":["品名"],"show":{"地域":["西"]}}]"#,
+        r#"[{"op":"set","sheet":"Other","range":"C5","text":"500"},{"op":"pivotRefresh","sheet":"Other"}]"#,
+        r#"[{"op":"pivotDelete","sheet":"Other","table":"ピボットテーブル1"}]"#,
+    ] {
+        let (undo, _) = page.edit(json);
+        steps.push((file.clone(), undo));
+        file = apply(&file, &Page::ops(json)).unwrap();
+        let out = page.check();
+        // (The file read again keeps the formats of the cells of a table deleted, which no
+        // cell has then.)
+        let differ = if json.contains("pivotDelete") {
+            changed_but_formats(&file, &out)
+        } else {
+            changed(&file, &out)
+        };
+        assert_eq!(differ, Vec::<String>::new(), "{json}");
+        if json.contains("pivotEdit") {
+            // A formula that reads a cell of the table is calculated again.
+            // (西: みかん 50, りんご 70.)
+            assert_eq!(page.shown("Other", "J5"), "70");
+            assert_eq!(page.shown("Other", "F1"), "140");
+        }
+    }
+    // One refused (over the table of another) leaves the workbook as it was.
+    let (made, _) = page
+        .edit(r#"[{"op":"pivot","sheet":"Other","source":"A3:C7","range":"H3","rows":["地域"]}]"#);
+    let ops = Page::ops(r#"[{"op":"pivot","sheet":"Other","source":"A3:C7","range":"H5"}]"#);
+    assert!(page.live.edit(&ops).is_err());
+    // Rows inserted through it, cells inserted in it, its columns deleted: refused, as Excel
+    // refuses them, on the workbook kept open and on its file.
+    let with = apply(
+        &file,
+        &Page::ops(
+            r#"[{"op":"pivot","sheet":"Other","source":"A3:C7","range":"H3","rows":["地域"]}]"#,
+        ),
+    )
+    .unwrap();
+    for json in [
+        r#"[{"op":"insert","sheet":"Other","range":"5:5"}]"#,
+        r#"[{"op":"insert","sheet":"Other","range":"H5"}]"#,
+        r#"[{"op":"delete","sheet":"Other","range":"H:Z"}]"#,
+    ] {
+        assert!(page.live.edit(&Page::ops(json)).is_err(), "{json}");
+        assert!(apply(&with, &Page::ops(json)).is_err(), "{json}");
+    }
+    page.undo(made);
+    let out = page.check();
+    assert_eq!(changed_but_formats(&file, &out), Vec::<String>::new());
+    // Undone from the last: the file before each (but the formats no cell has).
+    while let Some((was, undo)) = steps.pop() {
+        page.undo(undo);
+        let out = page.check();
+        assert_eq!(changed_but_formats(&was, &out), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn controls_write_their_linked_cells_on_the_workbook_kept_open() {
     let bytes = apply(
         &plain(),

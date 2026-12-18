@@ -68,7 +68,8 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 構造化参照の入力 | ✓ 数式の入力中のクリック（`[@列]`・`テーブル[@列]`・`テーブル[列]`） | ―（数式の文字列で書く） | ―（計算は ✓） |
 | 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
 | 名前の定義 | ✓ | ✓ `name` | ✓ `Names.add`・`Name.delete`（コメントは ✗） |
-| 小計・ピボットテーブル | ✗ | ✗ | ✗ |
+| ピボットテーブル（作成・フィールドの配置・集計の方法・表示形式・表示する項目・並べ替え・小計・総計・レイアウト・スタイル・更新・削除） | ✓ 挿入 → ピボットテーブル、「ピボットテーブルのフィールド」のパネル（エリアへのドラッグ・▾ のメニュー）、右クリックの更新・削除 | ✓ `pivot`・`pivotEdit`・`pivotRefresh`・`pivotDelete` | ✓ `PivotCaches.Create`・`PivotCache.CreatePivotTable`・`PivotTables.Add`・`PivotTable`（`PivotFields`・`AddDataField`・`AddFields`・`RefreshTable`・`ClearTable`・`TableRange1`・`RowAxisLayout`・`TableStyle2` など）・`PivotField`（`Orientation`・`Function`・`NumberFormat`・`PivotItems` など）・`Range.PivotTable`・`Workbook.RefreshAll` |
+| 小計（データ → 小計） | ✗ | ✗ | ✗ |
 
 ### リンク・メモ
 

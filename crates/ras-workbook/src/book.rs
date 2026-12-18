@@ -2958,6 +2958,7 @@ mod notes;
 mod outline;
 mod pages;
 mod phonetic;
+pub mod pivots;
 pub use pages::{BreakMove, font_digit, set_font_digits};
 mod paste;
 mod print;

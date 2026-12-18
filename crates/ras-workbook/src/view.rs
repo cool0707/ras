@@ -123,6 +123,7 @@ const JS: &str = concat!(
     include_str!("view/js/04-edits.js"),
     include_str!("view/js/05-objects.js"),
     include_str!("view/js/06-pane.js"),
+    include_str!("view/js/06-pivot.js"),
     include_str!("view/js/07-menus.js"),
     include_str!("view/js/08-formats.js"),
     include_str!("view/js/09-rules.js"),

@@ -43,6 +43,7 @@ VS Code のシートプレビュー（「RAS: ブックをシートプレビュ�
 | シートの設定 | シート見出しの右クリックの「シートの設定…」と、ホームの「書式」の「シート見出しの色」の下の「シートの設定…」から、右側のパネルに「シートの設定」を開きます（4 つのタブ。値は変えたときにそのまま反映）: 全般（名前・見出しの色・シートを表示する・コード名）、表示（標準・改ページ プレビュー・ページ レイアウト、倍率、目盛線、見出し、ウィンドウ枠の固定（上からの行数・左からの列数）、既定の列幅）、保護（シートの保護・解除）、計算方法（自動・データ テーブル以外自動・手動、ブックの保存前に再計算を行う（手動のとき）、再計算実行、反復計算・最大反復回数・変化の最大値）。計算方法は Excel と同じくブック全体の設定で、ブックに保存します。手動のときは、セルを変えても数式を計算し直さず、F9 か「再計算実行」で計算します。データ テーブル以外自動は、自動と同じく計算します（データ テーブルも計算します） |
 | 印刷 | ページ レイアウトの「印刷プレビュー」（Ctrl+P。VS Code では Ctrl+P はエディターのキーなので、ボタンから）は、印刷されるページを 1 ページずつ表示します（◀ ▶・PageUp / PageDown・ホイールでページを移動）。「印刷」でブラウザーの印刷ダイアログを開きます（用紙のサイズと向きはページ設定のとおり）。VS Code のシートプレビューは印刷できないので、印刷するページを既定のブラウザーで開いて、そこで印刷します。ページの区切りは改ページ プレビューと同じ計算で、プリンターによって Excel と 1 行・1 列ずれることがあります |
 | テーブル | 挿入の「テーブル」、Ctrl+T / Ctrl+L（範囲と、先頭行を見出しにするかを選ぶ。見出しが無ければ「列1」… の行を挿入します）。Excel のオートコレクトと同じく、テーブルのすぐ下の行・すぐ右の列に入力するとテーブルが広がり（集計列の数式は新しい行に続きます）、テーブルの列の空の行に数式を入力すると列全体に入ります（集計列）。数式の入力中にテーブルのセルをクリックすると構造化参照になります（同じ行のセルは `[@列]`、テーブルの外からは `テーブル1[@列]`、列のデータ全体は `テーブル1[列]`）。見出しの ▾ でテーブルの行を並べ替え・絞り込みます |
+| ピボットテーブル | 挿入の「ピボットテーブル」（テーブルまたは範囲と、置く場所を選ぶ。アクティブセル領域かテーブルを初期値にします）。ピボットテーブルのセルを選ぶと、右側のパネルに「ピボットテーブルのフィールド」を開きます: フィールドのチェック（数値のフィールドは値、それ以外は行へ）、フィルター・列・行・値の 4 つのエリア（ドラッグで移動。▾ のメニューから上下への移動・エリアの移動・削除・値フィールドの設定（集計の方法・名前・表示形式）・表示する項目・並べ替え・小計）、レイアウト（コンパクト・アウトライン・表形式）・スタイル・総計の行と列、「更新」「名前の変更…」「削除」。フィルターのフィールドは、ピボットテーブルの上のセルで項目を選べます。右クリックの「更新」「フィールド リストを表示する」「ピボットテーブルの削除」。ピボットテーブルは spreadsheet-core のモデルで Excel（日本語版）と同じ配置に並べ（行ラベル・列ラベル・総計）、ピボットキャッシュとともにブックに保存します |
 | ハイパーリンク | 挿入の「リンク」、Ctrl+K、右クリックの「リンク」（Web ページ・ファイル・メールか、ブック内のセル・名前。表示文字列とヒント）。右クリックの「リンクの編集」「リンクの削除」 |
 | ふりがな | ホームのフォントの「ふりがなの表示/非表示」（亜。選択したセルのふりがなを文字の上に表示し、高さを設定していない行をその分だけ高くする）とその右のメニューの「ふりがなの編集」（Alt+Shift+↑。読みのある文字ごとか、文字列全体に 1 つの読みを入力する。MS-IME から読みを作ることはしない）・「ふりがなの設定」（ひらがな・全角カタカナ・半角カタカナ、配置、フォント（フォント名・サイズ・太字・斜体・下線（一重・二重・会計）・色）を 1 つのダイアログで） |
 | メモ | 挿入の「メモ」、Shift+F2、右クリックの「新しいメモ」「メモの編集」「メモの削除」（Ctrl+Enter で確定） |
@@ -97,7 +98,7 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 | セル | `set`（入力）・`values`（行ごとの値の貼り付け）・`clear`・`insert` / `delete`・`copy`・`move`・`fill`・`autofill`・`pasteSpecial`・`phonetic`（ふりがなの表示・編集・設定） |
 | 書式 | `format`・`clearFormats`・`merge` / `unmerge`・`conditional`・`conditionalRules` |
 | 行と列 | `size`・`fit`・`hide`・`freeze`・`split`（分割）・`group` / `ungroup`・`outline`（アウトライン） |
-| データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`textToColumns`（区切り位置）・`table`・`validation`・`validate`・`name`（名前の定義） |
+| データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`textToColumns`（区切り位置）・`table`・`pivot` / `pivotEdit` / `pivotRefresh` / `pivotDelete`（ピボットテーブル）・`validation`・`validate`・`name`（名前の定義） |
 | リンク・メモ | `link`・`note`・`comment`（スレッド形式のコメント）・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
 | 図形・画像・コントロール・グラフ | `shape`・`picture`・`chart`（グラフ）・`object`・`control`・`activeX`・`macro`（マクロの登録） |
 | シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`protectWorkbook`（ブックの保護）・`calculation`（計算方法）・`calculate`（再計算）・`standardWidth`・`view`（表示）・`printArea`・`pageSetup`（ページ設定）・`pageBreak` |
@@ -112,6 +113,7 @@ ras book edit Book.xlsm --op '{"op":"freeze","sheet":"Sheet1","at":"B2"}'    # �
 ras book edit Book.xlsm --op '{"op":"split","sheet":"Sheet1","at":"C4"}'    # ウィンドウの分割（表示している左上から 3 行と 2 列。"off":true で解除）
 ras book edit Book.xlsm --op '{"op":"externalLink","action":"break","link":"元.xlsx"}'   # ほかのブックへのリンクの解除（"change" と "to" で変更、"update" で値の更新）
 ras book edit Book.xlsm --op '{"op":"table","sheet":"Sheet1","range":"A1:D20"}'    # テーブルにする（"header":false で見出しの行を挿入、"name" で名前）
+ras book edit Book.xlsm --op '{"op":"pivot","sheet":"Sheet1","range":"F3","source":"A1:C20","rows":["地域"],"columns":["商品"],"values":["数量"]}'   # ピボットテーブルの作成（"pivotEdit" と "table" で変更、"pivotRefresh" で更新、"pivotDelete" で削除）
 ras book edit Book.xlsm --op '{"op":"link","sheet":"Sheet1","range":"B2","url":"https://example.com"}'   # ハイパーリンク（"to":"Sheet2!A1" でブック内、"off":true で削除）
 ras book edit Book.xlsm --op '{"op":"note","sheet":"Sheet1","at":"B2","text":"確認済み"}'   # メモ（"off":true で削除）
 ras book edit Book.xlsm --op '{"op":"phonetic","sheet":"Sheet1","range":"A2","readings":[{"start":1,"length":3,"text":"とうきょうと"}],"visible":true}'   # ふりがな（"readings": 文字の位置（1 から）・文字数・読み。"reading" で文字列全体に 1 つ、"" で削除。セル 1 つだけ。"visible": ふりがなの表示、"kind": hiragana / katakana / halfwidthKatakana、"alignment": noControl / left / center / distributed、"font": {"name","size","bold","italic","underline","color"}（変える項目だけ。"underline": true / false か none / single / double / singleAccounting / doubleAccounting、"color": null で自動）は範囲に）
@@ -158,6 +160,7 @@ ras book edit Book.xlsm --op '{"op":"outline","sheet":"Sheet1","clear":true}'   
 - ファイルは、変わったセルだけを元のブックの XML に書き戻します。VBA プロジェクト（署名も）、図形・画像・コントロール、スタイル、変更のないシートは、元のバイト列のまま残ります（図形・画像を挿入・移動・削除したときは、シートの描画のパートと画像のパートだけを書き換えます）。VBA の関数を呼ぶ数式など、Excel なしでは計算できない数式も、数式のまま保ちます。
 - 書き込む前に、書き換えたファイルを読み戻してセルが編集の結果と一致することを確かめます。プロジェクトのブックは、前のファイルを `build/backup/` に残します。
 - Excel で開いているブックは書き換えません（エラーになります。Excel で閉じてから行ってください）。
-- テーブルの列をまたぐ列の挿入・削除と、ピボットテーブルのあるシートでの挿入・削除は、ファイルの書き換えでは行えません（Excel で行ってください）。
+- テーブルの列をまたぐ列の挿入・削除は、ファイルの書き換えでは行えません（Excel で行ってください）。
+- ピボットテーブルの上（左）での挿入・削除はピボットテーブルを動かします。ピボットテーブルの一部だけを動かす挿入・削除と、ピボットテーブルを含む範囲の削除は、Excel と同じく「選択したセルはピボットテーブルに影響するため、この変更を加えることはできません。」と断ります（ピボットテーブルを動かすか削除してから行ってください）。
 - 新しい書式は、元のスタイル（`xl/styles.xml`）の末尾に足します。既存の書式の番号は変わりません。
 - ユーザー設定リストによる並べ替え、図形の影（外側）・光彩・反射・ぼかし・3-D の面取りのほかの効果（内側の影など）、3-D・株価・複合などのグラフの挿入は、まだ行えません。`ras book view` が作る HTML（ブラウザーで開くもの）は読み取り専用です。グリッド・`ras book edit`・Excel 互換レイヤー（`ras run`・`ras test` のプログラム）のそれぞれでできる操作は、[ブックの操作の対応表](../../book-operations.md) にまとめています。

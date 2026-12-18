@@ -957,11 +957,13 @@ module.exports = function createExcel(rt, addon, options) {
             this.NumberFormat = f === undefined ? code : f;
         }
         ClearContents() {
+            pivotsCleared(this);
             this.$write((a, b, i) => b.clear(i, ...a.$bounds(), false));
             // (Excel takes the hyperlinks away with the contents; the look of the cells stays.)
             unlinkCells(this, false);
         }
         Clear() {
+            pivotsCleared(this);
             this.$write((a, b, i) => b.clear(i, ...a.$bounds(), true));
             // ("すべてクリア" takes the hyperlinks away too.)
             unlinkCells(this, false);
@@ -1439,6 +1441,10 @@ module.exports = function createExcel(rt, addon, options) {
         /** `ListObject`: the table of the first cell, or Nothing. */
         get ListObject() {
             return tableAt(this);
+        }
+        /** `PivotTable`: the pivot table of the first cell (error 1004 for none). */
+        get PivotTable() {
+            return pivotAt(this);
         }
         get Validation() {
             return new Validation(this);
@@ -2200,6 +2206,11 @@ module.exports = function createExcel(rt, addon, options) {
         /** `ListObjects`: the tables of the sheet. */
         get ListObjects() {
             return new ListObjects(this);
+        }
+        /** `PivotTables`: the pivot tables of the sheet, or the one `index`. */
+        PivotTables(index) {
+            const all = new PivotTables(this);
+            return opt(index) === undefined ? all : all.Item(index);
         }
         /** `Comments`: the notes of the sheet's cells. */
         get Comments() {
@@ -3223,6 +3234,713 @@ module.exports = function createExcel(rt, addon, options) {
     function tableAt(range) {
         const t = book(() => range.$book.tables(range.$i)).find((x) => inBox(x.range, range.$r1, range.$c1));
         return t === undefined ? null : new ListObject(range.$sheet, t.name);
+    }
+
+    // ------------------------------------------------------------------------ pivot tables
+
+    // The pivot tables of a sheet (`PivotTables`) and their caches (`PivotCaches`), read from
+    // the workbook each time (the `ras_book` addon: `pivots`), and made, changed, refreshed and
+    // deleted there (`addPivot`, `editPivot`, `refreshPivot`, `deletePivot`): the edits of
+    // the model of pivot tables of the workbook, saved with it.
+    // XlPivotFieldOrientation.
+    const PIVOT_PLACES = { hidden: 0, row: 1, column: 2, filter: 3 };
+    const XL_DATA_FIELD = 4;
+    // XlConsolidationFunction of the functions of value fields.
+    const PIVOT_FUNCTIONS = { sum: -4157, count: -4112, average: -4106, max: -4136, min: -4139, product: -4149, countNums: -4113, stdDev: -4155, stdDevp: -4156, var: -4164, varp: -4165 };
+    // XlLayoutRowType.
+    const PIVOT_LAYOUTS = { compact: 0, tabular: 1, outline: 2 };
+    // The names Excel gives a value field of each function (`合計 / 売上`, `Sum of Sales`).
+    const PIVOT_FUNCTION_NAMES = {
+        sum: ["合計", "Sum"], count: ["個数", "Count"], average: ["平均", "Average"], max: ["最大", "Max"], min: ["最小", "Min"], product: ["積", "Product"],
+        countNums: ["数値の個数", "Count"], stdDev: ["標本標準偏差", "StdDev"], stdDevp: ["標準偏差", "StdDevp"], var: ["標本分散", "Var"], varp: ["分散", "Varp"],
+    };
+    const pivotValueName = (fn, field, ja) => {
+        const [j, e] = PIVOT_FUNCTION_NAMES[fn] || PIVOT_FUNCTION_NAMES.sum;
+        return ja ? `${j} / ${field}` : `${e} of ${field}`;
+    };
+    /** `R1C1:R9C3` (a sheet's name before it) as `A1:C9`, for the workbook; anything else as it is. */
+    function a1OfR1C1(text) {
+        const m = /^(.*!)?R(\d+)C(\d+)(?::R(\d+)C(\d+))?$/i.exec(text.trim());
+        if (!m) return text;
+        const cell = (r, c) => `${colName(Number(c))}${r}`;
+        return `${m[1] || ""}${cell(m[2], m[3])}${m[4] ? `:${cell(m[4], m[5])}` : ""}`;
+    }
+    /** `A1:C9` (a sheet's name before it) as Excel gives the source of a pivot table: `R1C1:R9C3`. */
+    function r1c1OfA1(text) {
+        const m = /^(.*!)?\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/i.exec(text);
+        if (!m) return text;
+        const cell = (c, r) => `R${r}C${colNumber(c)}`;
+        return `${m[1] || ""}${cell(m[2], m[3])}${m[4] ? `:${cell(m[4], m[5])}` : ""}`;
+    }
+    /** The source of a pivot table as the workbook takes it (`'Sheet 1'!A1:C9`, a table, a name), from a range or a text. */
+    function pivotSource(v) {
+        if (v instanceof Range) {
+            const [r1, c1, r2, c2] = v.$bounds();
+            const area = r1 === r2 && c1 === c2 ? `${colName(c1)}${r1}` : `${colName(c1)}${r1}:${colName(c2)}${r2}`;
+            return `${quoteSheet(v.$sheet.Name)}!${area}`;
+        }
+        if (opt(v) === undefined) fail(L("ピボットテーブルのソースがありません", "no source of the pivot table"));
+        return a1OfR1C1(rt.cstr(v));
+    }
+    /** The sheet and the cell (from 1) where a pivot table is made, from a range or a text (`Sheet2!R3C1`, `A3`). */
+    function pivotDestination(v, sheet) {
+        if (v instanceof Range) return [v.$sheet, v.$r1, v.$c1];
+        if (opt(v) === undefined) {
+            if (sheet === null) fail(L("ピボットテーブルを置くセルがありません", "no cell to put the pivot table at"));
+            return [sheet, 1, 1];
+        }
+        const text = a1OfR1C1(rt.cstr(v));
+        const base = sheet || app.ActiveSheet;
+        const r = base.$range(text);
+        return [r.$sheet, r.$r1, r.$c1];
+    }
+    /** A pivot table of `source` at `dest`, named `name` (or as the workbook names it). */
+    function addPivotTable(wb, source, dest, name, sheet) {
+        const [at, r, c] = pivotDestination(dest, sheet);
+        if (at.$wb !== wb) fail(L("別のブックのセル", "a cell of another workbook"));
+        wb.$changed();
+        const made = book(() => wb.$book.addPivot(at.$index(), r, c, source, opt(name) === undefined ? "" : rt.cstr(name), {}));
+        return new PivotTable(at, made);
+    }
+    /** The pivot tables of the workbook `wb`: [sheet, what the workbook tells of it]. */
+    const pivotsOf = (wb) => wb.$sheets.flatMap((s) => book(() => wb.$book.pivots(s.$index())).map((d) => [s, d]));
+    /** A collection of Excel of `all()` (by number from 1 or, when `named`, by name). */
+    function pivotCollection(typeName, parent, all, named, extra) {
+        const item = (index) => {
+            const list = all();
+            if (typeof index === "string" && named) {
+                const hit = list.find((x) => sameName(named(x), index));
+                if (hit === undefined) rt.raise(1004);
+                return hit;
+            }
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= list.length)) rt.raise(1004);
+            return list[i - 1];
+        };
+        return Object.assign(
+            {
+                $typeName: typeName,
+                get Count() {
+                    return all().length;
+                },
+                Item: item,
+                get Parent() {
+                    return parent;
+                },
+                *[Symbol.iterator]() {
+                    yield* all();
+                },
+            },
+            extra || {},
+        );
+    }
+    /** The items of an array (of RAS, or of VBA), or `v` alone. */
+    const pivotList = (v) => (v instanceof rt.VbArray ? v.toNested().flat(Infinity) : Array.isArray(v) ? v.flat(Infinity) : [v]);
+    /** What a collection of Excel's gives: the item `index`, or the collection without it. */
+    const itemOr = (all, index) => (opt(index) === undefined ? all : all.Item(index));
+
+    /** `Workbook.PivotCaches()`: the caches of the pivot tables of a workbook. */
+    class PivotCaches {
+        constructor(wb) {
+            this.$wb = wb;
+        }
+        get $typeName() {
+            return "PivotCaches";
+        }
+        get $all() {
+            const seen = new Map();
+            for (const [, d] of pivotsOf(this.$wb)) if (!seen.has(d.cacheId)) seen.set(d.cacheId, new PivotCache(this.$wb, d.source, d.cacheId));
+            return [...seen.values()];
+        }
+        get Count() {
+            return this.$all.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) rt.raise(1004);
+            return all[i - 1];
+        }
+        /** `Create(SourceType, SourceData)`: a cache of `SourceData` (a range, `Sheet1!R1C1:R9C3`, a table), for `CreatePivotTable`. */
+        Create(sourceType, sourceData) {
+            if (opt(sourceType) !== undefined && rt.cnum(sourceType) !== 1) fail(L("ワークシートのセル範囲（xlDatabase）のほかのソース", "a source other than cells of a worksheet (xlDatabase)"));
+            return new PivotCache(this.$wb, pivotSource(sourceData), null);
+        }
+        get Parent() {
+            return this.$wb;
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+    }
+    /** A cache of pivot tables (`PivotCache`): of the workbook (`$id`), or made by `PivotCaches.Create` for a table to be made. */
+    class PivotCache {
+        constructor(wb, source, id) {
+            this.$wb = wb;
+            this.$source = source;
+            this.$id = id;
+        }
+        get $typeName() {
+            return "PivotCache";
+        }
+        /** `SourceData`: `Sheet1!R1C1:R9C3`, or the name of a table. */
+        get SourceData() {
+            return r1c1OfA1(this.$source);
+        }
+        get SourceType() {
+            return 1;
+        }
+        get Index() {
+            const i = new PivotCaches(this.$wb).$all.findIndex((c) => c.$id === this.$id);
+            return i + 1;
+        }
+        /** `CreatePivotTable(TableDestination, TableName)`: a pivot table of the source at `TableDestination`. */
+        CreatePivotTable(tableDestination, tableName) {
+            return addPivotTable(this.$wb, this.$source, tableDestination, tableName, null);
+        }
+        /** `Refresh`: the pivot tables of the cache read their source again. */
+        Refresh() {
+            const wb = this.$wb;
+            const list = pivotsOf(wb).filter(([, d]) => this.$id === null || d.cacheId === this.$id);
+            wb.$changed();
+            for (const [s, d] of list) book(() => wb.$book.refreshPivot(s.$index(), d.name));
+        }
+        get Parent() {
+            return this.$wb;
+        }
+    }
+    /** `Worksheet.PivotTables()`: the pivot tables of a sheet. */
+    class PivotTables {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "PivotTables";
+        }
+        get $all() {
+            const sheet = this.$sheet;
+            return book(() => sheet.$wb.$book.pivots(sheet.$index())).map((d) => new PivotTable(sheet, d.name));
+        }
+        get Count() {
+            return this.$all.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            if (typeof index === "string") {
+                const hit = all.find((t) => sameName(t.$name, index));
+                if (hit === undefined) rt.raise(1004);
+                return hit;
+            }
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) rt.raise(1004);
+            return all[i - 1];
+        }
+        /** `Add(PivotCache, TableDestination, TableName)`: a pivot table of the cache on the sheet. */
+        Add(pivotCache, tableDestination, tableName) {
+            if (!(pivotCache instanceof PivotCache)) fail(L("PivotCache ではありません", "not a PivotCache"), 13);
+            return addPivotTable(this.$sheet.$wb, pivotCache.$source, tableDestination, tableName, this.$sheet);
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+    }
+    /** A pivot table (`PivotTable`), by its name: what the workbook has now. */
+    class PivotTable {
+        constructor(sheet, name) {
+            this.$sheet = sheet;
+            this.$name = name;
+            this.$manual = false;
+        }
+        get $typeName() {
+            return "PivotTable";
+        }
+        get $d() {
+            const sheet = this.$sheet;
+            const t = book(() => sheet.$wb.$book.pivots(sheet.$index())).find((x) => sameName(x.name, this.$name));
+            if (t === undefined) rt.raise(424);
+            return t;
+        }
+        /** The change `change` made to it (the keys of the `pivotEdit` edit). */
+        $edit(change) {
+            const sheet = this.$sheet;
+            sheet.$wb.$changed();
+            book(() => sheet.$wb.$book.editPivot(sheet.$index(), this.$name, change));
+            if (typeof change.rename === "string") this.$name = change.rename;
+        }
+        /** Its value fields as `values` takes them (their names only when not those Excel gives). */
+        $values(d) {
+            return d.values.map((v) => ({
+                field: v.field,
+                function: v.function,
+                name: v.name === pivotValueName(v.function, v.field, d.japanese) ? undefined : v.name,
+                format: v.numberFormat || undefined,
+            }));
+        }
+        /** Its axes as `rows`, `columns` and `filters` take them. */
+        $axes(d) {
+            return { rows: [...d.rows], columns: [...d.columns], filters: d.filters.map((f) => f.field) };
+        }
+        $box(b) {
+            return b === null ? null : new Range(this.$sheet, b[0] + 1, b[1] + 1, b[2] + 1, b[3] + 1);
+        }
+        get Name() {
+            return this.$d.name;
+        }
+        set Name(v) {
+            this.$edit({ rename: rt.cstr(v) });
+        }
+        get Value() {
+            return this.Name;
+        }
+        /** `TableRange1`: its cells, without its filters. */
+        get TableRange1() {
+            return this.$box(this.$d.cells);
+        }
+        /** `TableRange2`: its cells with its filters. */
+        get TableRange2() {
+            return this.$box(this.$d.whole);
+        }
+        get DataBodyRange() {
+            const d = this.$d;
+            if (d.cells === null || d.values.length === 0) return null;
+            const [r1, c1, r2, c2] = d.cells;
+            return this.$box([r1 + d.firstDataRow, c1 + d.firstDataCol, r2, c2]);
+        }
+        get Location() {
+            return this.TableRange1.Address(false, false);
+        }
+        PivotFields(index) {
+            const table = this;
+            const all = () => table.$d.fields.map((f, i) => new PivotField(table, i));
+            const named = (index) => {
+                const d = table.$d;
+                const at = d.fields.findIndex((f) => sameName(f.name, index) || sameName(f.sourceName, index));
+                if (at >= 0) return new PivotField(table, at);
+                const v = d.values.findIndex((x) => sameName(x.name, index));
+                if (v >= 0) return new PivotField(table, null, d.values[v].name);
+                rt.raise(1004);
+            };
+            const list = pivotCollection("PivotFields", table, all, null);
+            list.Item = (i) => (typeof i === "string" ? named(i) : pivotCollection("PivotFields", table, all, null).Item(i));
+            return itemOr(list, index);
+        }
+        /** The fields of an axis: `RowFields`, `ColumnFields`, `PageFields`. */
+        $axis(names, index) {
+            const table = this;
+            const all = () => {
+                const d = table.$d;
+                return names(d).map((n) => {
+                    const at = d.fields.findIndex((f) => f.name === n);
+                    return at >= 0 ? new PivotField(table, at) : new PivotField(table, null, null);
+                });
+            };
+            return itemOr(pivotCollection("PivotFields", table, all, (f) => f.Name), index);
+        }
+        RowFields(index) {
+            return this.$axis((d) => d.rows, index);
+        }
+        ColumnFields(index) {
+            return this.$axis((d) => d.columns, index);
+        }
+        PageFields(index) {
+            return this.$axis((d) => d.filters.map((f) => f.field), index);
+        }
+        DataFields(index) {
+            const table = this;
+            const all = () => table.$d.values.map((v) => new PivotField(table, null, v.name));
+            return itemOr(pivotCollection("PivotFields", table, all, (f) => f.Name), index);
+        }
+        VisibleFields(index) {
+            return this.$axis((d) => [...d.rows, ...d.columns, ...d.filters.map((f) => f.field)], index);
+        }
+        HiddenFields(index) {
+            return this.$axis((d) => d.fields.filter((f) => f.place === "hidden").map((f) => f.name), index);
+        }
+        /** `AddDataField(Field, Caption, Function)`: a value field of `Field`. */
+        AddDataField(field, caption, fn) {
+            const f = field instanceof PivotField ? field.$f : null;
+            const d = this.$d;
+            if (f === null || f === undefined) fail(L("値にできるフィールドではありません", "not a field to sum"));
+            const source = d.fields[f];
+            const name = opt(fn) === undefined ? pivotDefaultFunction(source) : keyOf(PIVOT_FUNCTIONS, rt.cnum(fn));
+            if (name === undefined) fail(L("集計の方法", "the function"));
+            const caption_ = opt(caption) === undefined ? undefined : rt.cstr(caption);
+            this.$edit({ values: [...this.$values(d), { field: source.name, function: name, name: caption_ }] });
+            const after = this.$d.values;
+            return new PivotField(this, null, after[after.length - 1].name);
+        }
+        /** `AddFields(RowFields, ColumnFields, PageFields, AddToTable)`: the fields of the axes (in place of those they had, unless `AddToTable`). */
+        AddFields(rowFields, columnFields, pageFields, addToTable) {
+            const d = this.$d;
+            const keep = flag(addToTable, false);
+            const names = (v) => {
+                if (opt(v) === undefined) return [];
+                return pivotList(v).map((x) => (x instanceof PivotField ? x.Name : rt.cstr(x)));
+            };
+            const now = this.$axes(d);
+            const values = (list) => list.filter((n) => n.startsWith("Σ"));
+            const axis = (old, v) => {
+                const given = names(v);
+                const base = keep ? old.filter((n) => !given.some((g) => sameName(g, n))) : values(old);
+                return [...base, ...given];
+            };
+            this.$edit({ rows: axis(now.rows, rowFields), columns: axis(now.columns, columnFields), filters: axis(now.filters, pageFields) });
+        }
+        /** `ClearTable`: no fields on its axes and no values. */
+        ClearTable() {
+            this.$edit({ rows: [], columns: [], filters: [], values: [] });
+        }
+        /** `RefreshTable`: its cache read from its source again, and it laid out again. */
+        RefreshTable() {
+            const sheet = this.$sheet;
+            sheet.$wb.$changed();
+            book(() => sheet.$wb.$book.refreshPivot(sheet.$index(), this.$name));
+            return true;
+        }
+        PivotCache() {
+            const d = this.$d;
+            return new PivotCache(this.$sheet.$wb, d.source, d.cacheId);
+        }
+        get SourceData() {
+            return r1c1OfA1(this.$d.source);
+        }
+        get RowGrand() {
+            return this.$d.rowGrandTotals;
+        }
+        set RowGrand(v) {
+            this.$edit({ grandTotals: { rows: rt.cbool(v) } });
+        }
+        get ColumnGrand() {
+            return this.$d.columnGrandTotals;
+        }
+        set ColumnGrand(v) {
+            this.$edit({ grandTotals: { columns: rt.cbool(v) } });
+        }
+        /** `RowAxisLayout(RowLayout)`: xlCompactRow 0, xlTabularRow 1, xlOutlineRow 2. */
+        RowAxisLayout(rowLayout) {
+            const form = keyOf(PIVOT_LAYOUTS, rt.cnum(rowLayout));
+            if (form === undefined) fail(L("レイアウト", "the layout"));
+            this.$edit({ layout: form });
+        }
+        /** `TableStyle2`: its style (`PivotStyleLight16`, ...; "" for none). */
+        get TableStyle2() {
+            return this.$d.style || "";
+        }
+        set TableStyle2(v) {
+            this.$edit({ style: typeof v === "object" && v !== null && "Name" in v ? rt.cstr(v.Name) : rt.cstr(v) });
+        }
+        /** `ManualUpdate`: kept while the program runs; every change is laid out at once. */
+        get ManualUpdate() {
+            return this.$manual;
+        }
+        set ManualUpdate(v) {
+            this.$manual = rt.cbool(v);
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+    }
+    /** The function Excel gives a value field of `field` (`fields` of `pivots`): Count for one of text, else Sum. */
+    const pivotDefaultFunction = (field) => (field.numbers ? "sum" : "count");
+    /** A field of a pivot table (`PivotField`): a field of its source (`$f`), or one of its values (by `$value`, its name). */
+    class PivotField {
+        constructor(table, f, value) {
+            this.$table = table;
+            this.$f = f;
+            this.$value = value;
+        }
+        get $typeName() {
+            return "PivotField";
+        }
+        /** What `pivots` tells of the field (None: the field of the values, `Σ 値`). */
+        get $field() {
+            return this.$f === null ? null : this.$table.$d.fields[this.$f];
+        }
+        /** Where it is among the value fields (from 0). */
+        get $at() {
+            const at = this.$table.$d.values.findIndex((v) => v.name === this.$value);
+            if (at < 0) rt.raise(424);
+            return at;
+        }
+        $isValue() {
+            return this.$f === null && this.$value !== undefined && this.$value !== null;
+        }
+        get Name() {
+            if (this.$isValue()) return this.$table.$d.values[this.$at].name;
+            const f = this.$field;
+            return f === null ? (this.$table.$d.japanese ? "Σ 値" : "Σ Values") : f.name;
+        }
+        set Name(v) {
+            this.Caption = v;
+        }
+        get Caption() {
+            return this.Name;
+        }
+        set Caption(v) {
+            const t = this.$table;
+            const d = t.$d;
+            if (!this.$isValue()) fail(L("値フィールドのほかの名前は変えられません", "only the names of value fields can be changed"));
+            const values = t.$values(d);
+            const at = this.$at;
+            values[at].name = rt.cstr(v);
+            t.$edit({ values });
+            this.$value = t.$d.values[at].name;
+        }
+        get Value() {
+            return this.Name;
+        }
+        get SourceName() {
+            if (this.$isValue()) return this.$table.$d.values[this.$at].field;
+            const f = this.$field;
+            return f === null ? this.Name : f.sourceName;
+        }
+        /** `Orientation`: xlHidden 0, xlRowField 1, xlColumnField 2, xlPageField 3, xlDataField 4. */
+        get Orientation() {
+            if (this.$isValue()) return XL_DATA_FIELD;
+            const d = this.$table.$d;
+            const f = this.$field;
+            if (f === null) return d.valuesOnRows ? PIVOT_PLACES.row : PIVOT_PLACES.column;
+            return PIVOT_PLACES[f.place];
+        }
+        set Orientation(v) {
+            const t = this.$table;
+            const d = t.$d;
+            const to = rt.cnum(v);
+            if (this.$isValue()) {
+                if (to === XL_DATA_FIELD) return;
+                if (to !== PIVOT_PLACES.hidden) fail(L("値フィールドの置き場所", "the place of a value field"));
+                const values = t.$values(d);
+                values.splice(this.$at, 1);
+                t.$edit({ values });
+                return;
+            }
+            const f = this.$field;
+            if (f === null) fail(L("Σ 値の置き場所", "the place of the values"));
+            if (to === XL_DATA_FIELD) {
+                t.$edit({ values: [...t.$values(d), { field: f.name, function: pivotDefaultFunction(f) }] });
+                return;
+            }
+            const place = keyOf(PIVOT_PLACES, to);
+            if (place === undefined) fail(L("フィールドの置き場所", "the place of a field"));
+            if (place === f.place) return;
+            const axes = t.$axes(d);
+            const key = { row: "rows", column: "columns", filter: "filters" };
+            for (const k of Object.values(key)) axes[k] = axes[k].filter((n) => n !== f.name);
+            if (place !== "hidden") axes[key[place]].push(f.name);
+            t.$edit(axes);
+        }
+        /** `Position`: where it is on its axis (from 1). */
+        get Position() {
+            if (this.$isValue()) return this.$at + 1;
+            const d = this.$table.$d;
+            const f = this.$field;
+            const name = f === null ? this.Name : f.name;
+            const axis = f === null ? (d.valuesOnRows ? d.rows : d.columns) : f.place === "row" ? d.rows : f.place === "column" ? d.columns : f.place === "filter" ? d.filters.map((x) => x.field) : [];
+            const at = axis.findIndex((n) => n === name || (f === null && n.startsWith("Σ")));
+            if (at < 0) rt.raise(1004);
+            return at + 1;
+        }
+        set Position(v) {
+            const t = this.$table;
+            const d = t.$d;
+            const to = Math.floor(rt.cnum(v)) - 1;
+            const move = (list, from) => {
+                if (!(to >= 0 && to < list.length)) rt.raise(1004);
+                const [x] = list.splice(from, 1);
+                list.splice(to, 0, x);
+                return list;
+            };
+            if (this.$isValue()) {
+                const values = t.$values(d);
+                t.$edit({ values: move(values, this.$at) });
+                return;
+            }
+            const f = this.$field;
+            const axes = t.$axes(d);
+            const key = f === null ? (d.valuesOnRows ? "rows" : "columns") : { row: "rows", column: "columns", filter: "filters" }[f.place];
+            if (key === undefined) rt.raise(1004);
+            const from = axes[key].findIndex((n) => (f === null ? n.startsWith("Σ") : n === f.name));
+            t.$edit({ [key]: move(axes[key], from) });
+        }
+        /** `Function`: how a value field sums (xlSum -4157, xlCount -4112, ...). */
+        get Function() {
+            if (!this.$isValue()) return PIVOT_FUNCTIONS.sum;
+            return PIVOT_FUNCTIONS[this.$table.$d.values[this.$at].function];
+        }
+        set Function(v) {
+            const t = this.$table;
+            const d = t.$d;
+            const name = keyOf(PIVOT_FUNCTIONS, rt.cnum(v));
+            if (name === undefined) fail(L("集計の方法", "the function"));
+            if (!this.$isValue()) {
+                // (Of a field not among the values: its subtotals, which the model sums as Excel's automatic ones.)
+                return;
+            }
+            const values = t.$values(d);
+            const at = this.$at;
+            values[at].function = name;
+            t.$edit({ values });
+            this.$value = t.$d.values[at].name;
+        }
+        /** `NumberFormat`: the format of a value field's numbers. */
+        get NumberFormat() {
+            if (!this.$isValue()) return "General";
+            return this.$table.$d.values[this.$at].numberFormat || "General";
+        }
+        set NumberFormat(v) {
+            if (!this.$isValue()) fail(L("値フィールドのほかの表示形式", "the format of a field that is not a value field"));
+            const t = this.$table;
+            const values = t.$values(t.$d);
+            const code = rt.cstr(v);
+            values[this.$at].format = code === "General" || code === "G/標準" ? undefined : code;
+            t.$edit({ values });
+        }
+        /** `Subtotals`: the 12 kinds of subtotals of a field, of which the model has the first (automatic). */
+        get Subtotals() {
+            const f = this.$field;
+            const on = f !== null && !this.$isValue() && f.subtotals;
+            return [on, false, false, false, false, false, false, false, false, false, false, false];
+        }
+        set Subtotals(v) {
+            const f = this.$field;
+            if (f === null || this.$isValue()) fail(L("小計を持つフィールドではありません", "not a field with subtotals"));
+            this.$table.$edit({ subtotals: { [f.name]: pivotList(v).some((x) => rt.cbool(x)) } });
+        }
+        /** `AutoSort(Order, Field)`: its items sorted (xlAscending 1, xlDescending 2, xlManual -4135). */
+        AutoSort(order) {
+            const f = this.$field;
+            if (f === null || this.$isValue()) fail(L("並べ替えられるフィールドではありません", "not a field to sort"));
+            const o = rt.cnum(order);
+            const name = o === 1 ? "ascending" : o === 2 ? "descending" : o === XL.manual ? "manual" : undefined;
+            if (name === undefined) fail(L("並べ替えの順序", "the order"));
+            this.$table.$edit({ sort: { [f.name]: name } });
+        }
+        get AutoSortOrder() {
+            const f = this.$field;
+            const s = f === null ? "manual" : f.sort;
+            return s === "ascending" ? 1 : s === "descending" ? 2 : XL.manual;
+        }
+        /** `CurrentPage`: the item a field of the filters shows (`(すべて)` / `(All)`: all of them). */
+        get CurrentPage() {
+            const d = this.$table.$d;
+            const f = this.$field;
+            const p = f === null ? undefined : d.filters.find((x) => x.field === f.name);
+            if (p === undefined) rt.raise(1004);
+            return p.item === null ? (d.japanese ? "(すべて)" : "(All)") : p.item;
+        }
+        set CurrentPage(v) {
+            const f = this.$field;
+            if (f === null || f.place !== "filter") rt.raise(1004);
+            const text = v instanceof PivotItem ? v.Name : rt.cstr(v);
+            const all = text === "(すべて)" || sameName(text, "(All)") || text === "";
+            this.$table.$edit({ filter: { [f.name]: all ? null : text } });
+        }
+        /** `ClearAllFilters`: every item shown, and the filter of a field of the filters cleared. */
+        ClearAllFilters() {
+            const f = this.$field;
+            if (f === null || this.$isValue()) return;
+            const change = { show: { [f.name]: null } };
+            if (f.place === "filter") change.filter = { [f.name]: null };
+            this.$table.$edit(change);
+        }
+        PivotItems(index) {
+            const field = this;
+            const all = () => {
+                const f = field.$field;
+                return f === null || field.$isValue() ? [] : f.items.map((n) => new PivotItem(field, n));
+            };
+            return itemOr(pivotCollection("PivotItems", field, all, (i) => i.$name), index);
+        }
+        VisibleItems(index) {
+            const field = this;
+            const all = () => {
+                const f = field.$field;
+                return f === null || field.$isValue() ? [] : f.items.filter((n) => !f.hidden.includes(n)).map((n) => new PivotItem(field, n));
+            };
+            return itemOr(pivotCollection("PivotItems", field, all, (i) => i.$name), index);
+        }
+        HiddenItems(index) {
+            const field = this;
+            const all = () => {
+                const f = field.$field;
+                return f === null || field.$isValue() ? [] : f.hidden.map((n) => new PivotItem(field, n));
+            };
+            return itemOr(pivotCollection("PivotItems", field, all, (i) => i.$name), index);
+        }
+        get Parent() {
+            return this.$table;
+        }
+    }
+    /** An item of a field of a pivot table (`PivotItem`), by its name. */
+    class PivotItem {
+        constructor(field, name) {
+            this.$field = field;
+            this.$name = name;
+        }
+        get $typeName() {
+            return "PivotItem";
+        }
+        get Name() {
+            return this.$name;
+        }
+        get Caption() {
+            return this.$name;
+        }
+        get Value() {
+            return this.$name;
+        }
+        get SourceName() {
+            return this.$name;
+        }
+        /** `Visible`: whether the table shows it. */
+        get Visible() {
+            const f = this.$field.$field;
+            return f !== null && !f.hidden.includes(this.$name);
+        }
+        set Visible(v) {
+            const f = this.$field.$field;
+            const on = rt.cbool(v);
+            const shown = f.items.filter((n) => (n === this.$name ? on : !f.hidden.includes(n)));
+            if (shown.length === 0) fail(L("少なくとも 1 つのアイテムを表示してください", "at least one item must be shown"));
+            this.$field.$table.$edit({ show: { [f.name]: shown.length === f.items.length ? null : shown } });
+        }
+        get Position() {
+            const f = this.$field.$field;
+            return f.items.indexOf(this.$name) + 1;
+        }
+        get Parent() {
+            return this.$field;
+        }
+    }
+    /** The pivot table of the first cell of `range` (`Range.PivotTable`): error 1004 for none, as in Excel. */
+    function pivotAt(range) {
+        const t = book(() => range.$book.pivots(range.$i)).find((x) => x.whole !== null && inBox(x.whole.map((n) => n + 1), range.$r1, range.$c1));
+        if (t === undefined) fail(L("セルはピボットテーブルの中にありません", "the cell is not in a pivot table"));
+        return new PivotTable(range.$sheet, t.name);
+    }
+    /**
+     * Before the cells of `range` are cleared: the pivot tables they hold all of deleted, as
+     * Excel deletes them; error 1004 for one they hold part of (Excel's "ピボットテーブル レポートの
+     * その部分は変更できません").
+     */
+    function pivotsCleared(range) {
+        const sheet = range.$sheet;
+        const list = book(() => range.$book.pivots(range.$i)).filter((t) => t.whole !== null);
+        if (list.length === 0) return;
+        const areas = range.$list().map((a) => a.$bounds());
+        for (const t of list) {
+            const box = t.whole.map((n) => n + 1);
+            const meets = areas.filter((a) => boxesMeet(a, box));
+            if (meets.length === 0) continue;
+            if (!meets.some((a) => a[0] <= box[0] && a[1] <= box[1] && a[2] >= box[2] && a[3] >= box[3])) {
+                fail(L("ピボットテーブルのその部分は変更できません", "that part of a pivot table cannot be changed"));
+            }
+            sheet.$wb.$changed();
+            book(() => range.$book.deletePivot(range.$i, t.name));
+        }
     }
 
     /**
@@ -4711,6 +5429,15 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Names() {
             return new Names(this);
+        }
+        /** `PivotCaches`: the caches of the workbook's pivot tables. */
+        PivotCaches() {
+            return new PivotCaches(this);
+        }
+        /** `RefreshAll`: every pivot table of the workbook read from its source again. */
+        RefreshAll() {
+            this.$changed();
+            for (const s of this.$sheets) book(() => this.$book.refreshPivot(s.$index(), ""));
         }
         /** `Windows`: the workbook's one window. */
         get Windows() {
@@ -8592,6 +9319,7 @@ module.exports = function createExcel(rt, addon, options) {
         Phonetic: CellPhonetic, Phonetics: CellPhonetics,
         HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak, Outline,
         ChartObjects, ChartObject, Chart, Series,
+        PivotCaches, PivotCache, PivotTables, PivotTable, PivotField, PivotItem,
     };
     // The objects the stand-in makes as it goes (not of a class): one of each, made without a
     // workbook, by the name of their class (Excel's, or Office's).
@@ -8628,6 +9356,8 @@ module.exports = function createExcel(rt, addon, options) {
             Legend: getter(Chart, "Legend", { $m: { legend: "right" } }),
             OLEFormat: getter(ControlShape, "OLEFormat", { $c: {} }),
             GroupShapes: getter(DrawingShape, "GroupItems", { $d: {} }),
+            PivotFields: PivotTable.prototype.DataFields.call({ $d: { values: [] } }),
+            PivotItems: PivotField.prototype.PivotItems.call({ $field: null }),
         };
     };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),

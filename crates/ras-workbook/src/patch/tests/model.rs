@@ -68,6 +68,8 @@ const CASES: &[&str] = &[
     r##"[{"op":"table","range":"A1:D5"},{"op":"tableResize","table":"テーブル1","range":"A1:B3"}]"##,
     r##"[{"op":"table","range":"A1:D4","name":"T"},{"op":"tableResize","table":"t","range":"A1:D5"}]"##,
     r##"[{"op":"table","range":"F2:G4","header":false},{"op":"tableResize","table":"テーブル1","range":"F2:H6"}]"##,
+    r##"{"op":"pivot","sheet":"Summary","source":"Data!A1:D5","range":"D3","rows":["品名"],"values":["金額",{"field":"数量","function":"average","format":"0.0"}]}"##,
+    r##"[{"op":"pivot","sheet":"Summary","source":"Data!A1:D5","range":"D3","name":"P","columns":["品名"],"values":["金額"]},{"op":"pivotEdit","sheet":"Summary","table":"P","layout":"tabular","grandTotals":false}]"##,
     r##"[{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"G1:G2"}]"##,
     r##"[{"op":"values","at":"G1","rows":[["単価"],[">100"]]},{"op":"advancedFilter","range":"A1","criteria":"G1:G2","copyTo":"Summary!D1"}]"##,
     r##"[{"op":"filter","off":true},{"op":"values","sheet":"Summary","at":"D1","rows":[["数量"],["<5"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"Summary!D1:D2","unique":true}]"##,

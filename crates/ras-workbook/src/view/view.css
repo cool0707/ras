@@ -965,6 +965,12 @@ body.copying, body.copying td { cursor: copy; }
 .fillbox.moving.inserting { border: 0; background: #8a8a8a; }
 .dlg.tabledlg label:first-of-type { display: block; }
 .dlg.tabledlg label input[type="text"] { display: block; width: 280px; margin-top: 4px; }
+.dlg.pivotdlg label { display: block; margin-bottom: 8px; }
+.dlg.pivotdlg label input[type="text"], .dlg.pivotdlg label select { display: block; width: 280px; margin-top: 4px; }
+.dlg.pivotdlg .hint { max-width: 300px; }
+.dlg.pvitems .pvitemlist { max-height: 260px; overflow: auto; border: 1px solid var(--border); padding: 4px 8px; margin-bottom: 8px; }
+.dlg.pvitems .pvitemlist label { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.dlg.pvitems .pvitemlist .pvall { border-bottom: 1px solid var(--border); padding-bottom: 4px; }
 .dlg.linkdlg { width: 420px; }
 .dlg.linkdlg .kinds { display: flex; gap: 16px; margin-bottom: 8px; }
 .dlg.linkdlg label > .lbl { width: 84px; flex: none; }
@@ -1436,3 +1442,27 @@ body.pbdragging { user-select: none; }
 #pane .phfpic button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted-fg); cursor: pointer; }
 #pane .phfpic button:hover { background: var(--hover); color: var(--fg); }
 #pane .phfcodes button { padding: 0 8px; }
+/* ピボットテーブルのフィールド: the fields, the four areas, the options of the table. */
+#pane .pvtop { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+#pane .pvsource { color: var(--muted-fg); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pane .pvhead { margin: 8px 0 4px; color: var(--muted-fg); }
+#pane .pvfields { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); padding: 2px 0; }
+#pane .pvfield { display: flex; align-items: center; gap: 6px; padding: 2px 8px; cursor: grab; }
+#pane .pvfield:hover { background: var(--hover); }
+#pane .pvfiltered { color: var(--accent); font-size: 9px; }
+#pane .pvareas { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#pane .pvarea { min-height: 72px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); padding: 4px; }
+#pane .pvarea.over { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#pane .pvlabel { font-size: 11px; color: var(--muted-fg); margin-bottom: 4px; }
+#pane .pvchips { display: flex; flex-direction: column; gap: 3px; }
+#pane .pvchip { display: flex; align-items: center; gap: 4px; padding: 2px 2px 2px 6px; border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--panel); cursor: grab; min-width: 0; }
+#pane .pvchip > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pane .pvpage { color: var(--muted-fg); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60px; }
+#pane .pvmore { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--icon); cursor: pointer; display: grid; place-items: center; }
+#pane .pvmore:hover { background: var(--hover); }
+#pane .pvopts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+#pane .pvopt { display: flex; align-items: center; gap: 6px; }
+#pane .pvopt .lbl { flex: none; width: 110px; }
+#pane .pvopt select { flex: 1; min-width: 0; }
+#pane .pvcheck { display: flex; align-items: center; gap: 6px; }
+#pane .pvbuttons { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }

@@ -618,3 +618,244 @@ pub fn overlays(
     }
     out
 }
+
+// ---- the look of pivot tables
+
+/// What the pivot tables' styles give the cells of the sheet `ws` of `wb`, by (row, column)
+/// from 0, as [`overlays`] gives the tables': Excel's built-in pivot styles (PivotStyleLight1 …
+/// PivotStyleDark28) approximated by family, laid over the parts of each table as its layout
+/// tells them (its headings, the lines of subtotals and of grand totals, its filters).
+pub fn pivot_overlays(wb: &Workbook, ws: &Worksheet) -> HashMap<(u32, u32), Overlay> {
+    use umya_spreadsheet::structs::pivot::PivotCellKind as K;
+    let mut out: HashMap<(u32, u32), Overlay> = HashMap::new();
+    for t in ws.pivot_tables() {
+        let Some(style) = t.style() else { continue };
+        let Some(cache) = wb.pivot_cache(t.cache_id()) else {
+            continue;
+        };
+        let Some(look) = pivot_look(style.name()) else {
+            continue;
+        };
+        let japanese = t.data_caption() != "Values";
+        let Ok(layout) = t.layout(cache, t.anchor(), japanese) else {
+            continue;
+        };
+        let Some(((c1, r1), (c2, r2))) = layout.location.bounds() else {
+            continue;
+        };
+        if (r2 - r1 + 1) * (c2 - c1 + 1) > 1_000_000 {
+            continue;
+        }
+        let values_from = c1 + layout.location.first_data_col();
+        let body_from = r1 + layout.location.first_data_row();
+        let lines = |kind: K| -> Vec<u32> {
+            let mut rows: Vec<u32> = layout
+                .cells
+                .iter()
+                .filter(|c| c.kind == kind && c.col < values_from.max(c1 + 1))
+                .map(|c| c.row)
+                .collect();
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        };
+        let grand = lines(K::GrandLabel);
+        let subtotals = lines(K::SubtotalLabel);
+        let full = (c1 - 1, r1 - 1, c2 - 1, r2 - 1);
+        let mut regions: Vec<(&Dxf, Area)> = vec![(&look.whole, full)];
+        let stripes = look.stripe.as_ref().filter(|_| style.show_row_stripes());
+        let mut on = true;
+        for r in body_from..=r2 {
+            if grand.contains(&r) {
+                continue;
+            }
+            if on && let Some(d) = stripes {
+                regions.push((d, (c1 - 1, r - 1, c2 - 1, r - 1)));
+            }
+            on = !on;
+        }
+        for &r in &subtotals {
+            regions.push((&look.subtotal, (c1 - 1, r - 1, c2 - 1, r - 1)));
+        }
+        if style.show_col_headers() && body_from > r1 {
+            regions.push((&look.header, (c1 - 1, r1 - 1, c2 - 1, body_from - 2)));
+        }
+        for &r in &grand {
+            regions.push((&look.grand, (c1 - 1, r - 1, c2 - 1, r - 1)));
+        }
+        let pages: Vec<(u32, u32)> = layout
+            .cells
+            .iter()
+            .filter(|c| matches!(c.kind, K::PageName | K::PageItem))
+            .map(|c| (c.col - 1, c.row - 1))
+            .collect();
+        for &(c, r) in &pages {
+            regions.push((&look.page, (c, r, c, r)));
+        }
+        for (d, reg) in regions {
+            for r in reg.1..=reg.3 {
+                for c in reg.0..=reg.2 {
+                    out.entry((r, c)).or_default().apply(d, c, r, reg);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The parts of a pivot style as [`pivot_overlays`] lays them.
+struct PivotLook {
+    whole: Dxf,
+    header: Dxf,
+    subtotal: Dxf,
+    grand: Dxf,
+    page: Dxf,
+    stripe: Option<Dxf>,
+}
+
+/// A built-in pivot style by its name, approximated by family as [`builtin`] approximates the
+/// table styles: Light 1-7 (lines), 8-14 (a solid heading), 15-28 (tinted), Medium 1-14 (a
+/// solid heading), 15-28 (tinted), Dark (dark fills). Within seven, the first uses the text
+/// color and the next six the accents 1-6.
+fn pivot_look(name: &str) -> Option<PivotLook> {
+    let (family, n) = if let Some(v) = name.strip_prefix("PivotStyleLight") {
+        ('L', v.parse::<u32>().ok()?)
+    } else if let Some(v) = name.strip_prefix("PivotStyleMedium") {
+        ('M', v.parse::<u32>().ok()?)
+    } else {
+        (
+            'D',
+            name.strip_prefix("PivotStyleDark")?.parse::<u32>().ok()?,
+        )
+    };
+    if n == 0 || n > 28 {
+        return None;
+    }
+    let i = (n - 1) % 7;
+    let group = (n - 1) / 7;
+    let base = if i == 0 { 1 } else { 3 + i };
+    let c = |tint: f64| {
+        if i == 0 && tint > 0.0 {
+            theme(0, -(1.0 - tint) * 0.5)
+        } else {
+            theme(base, tint)
+        }
+    };
+    let bold = || Dxf {
+        bold: Some(true),
+        ..Default::default()
+    };
+    let filled = |tint: f64| Dxf {
+        fill: c(tint),
+        bold: Some(true),
+        ..Default::default()
+    };
+    let solid = || Dxf {
+        fill: c(0.0),
+        color: theme(0, 0.0),
+        bold: Some(true),
+        ..Default::default()
+    };
+    let under = |d: Dxf, style: &str| Dxf {
+        sides: [None, None, None, side(style, c(0.0)), None, None],
+        ..d
+    };
+    let over = |d: Dxf, style: &str| Dxf {
+        sides: [None, None, side(style, c(0.0)), None, None, None],
+        ..d
+    };
+    let boxed = || Dxf {
+        sides: [
+            side("thin", c(0.0)),
+            side("thin", c(0.0)),
+            side("thin", c(0.0)),
+            side("thin", c(0.0)),
+            None,
+            None,
+        ],
+        ..Default::default()
+    };
+    let look = match (family, group) {
+        ('L', 0) => PivotLook {
+            whole: Dxf::default(),
+            header: under(bold(), "thin"),
+            subtotal: bold(),
+            grand: over(bold(), "thin"),
+            page: boxed(),
+            stripe: Some(Dxf {
+                fill: c(0.8),
+                ..Default::default()
+            }),
+        },
+        ('L', 1) => PivotLook {
+            whole: Dxf::default(),
+            header: solid(),
+            subtotal: bold(),
+            grand: over(bold(), "double"),
+            page: boxed(),
+            stripe: Some(Dxf {
+                fill: c(0.8),
+                ..Default::default()
+            }),
+        },
+        ('L', _) => PivotLook {
+            whole: Dxf::default(),
+            header: under(filled(0.8), "thin"),
+            subtotal: bold(),
+            grand: over(filled(0.8), "thin"),
+            page: boxed(),
+            stripe: Some(Dxf {
+                fill: c(0.8),
+                ..Default::default()
+            }),
+        },
+        ('M', 0 | 1) => PivotLook {
+            whole: Dxf::default(),
+            header: solid(),
+            subtotal: filled(0.8),
+            grand: over(filled(0.8), "double"),
+            page: filled(0.8),
+            stripe: Some(Dxf {
+                fill: c(0.8),
+                ..Default::default()
+            }),
+        },
+        ('M', _) => PivotLook {
+            whole: Dxf::default(),
+            header: filled(0.6),
+            subtotal: filled(0.8),
+            grand: filled(0.6),
+            page: filled(0.8),
+            stripe: Some(Dxf {
+                fill: c(0.8),
+                ..Default::default()
+            }),
+        },
+        _ => PivotLook {
+            whole: Dxf {
+                fill: c(-0.25),
+                color: theme(0, 0.0),
+                ..Default::default()
+            },
+            header: Dxf {
+                fill: c(-0.5),
+                color: theme(0, 0.0),
+                bold: Some(true),
+                ..Default::default()
+            },
+            subtotal: bold(),
+            grand: Dxf {
+                fill: c(-0.5),
+                color: theme(0, 0.0),
+                bold: Some(true),
+                ..Default::default()
+            },
+            page: bold(),
+            stripe: Some(Dxf {
+                fill: c(-0.5),
+                ..Default::default()
+            }),
+        },
+    };
+    Some(look)
+}

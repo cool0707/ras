@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Page`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-972 of 1550 members work on the stand-in.
+1045 of 1665 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -1060,9 +1060,179 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `text` | `Phonetics.Text` | ✗ |
 | `visible` | `Phonetics.Visible` | ✓ |
 
+## Excel.PivotCache
+
+6 of 11
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `application` | `PivotCache.Application` | ✗ |
+| `createPivotTable` | `PivotCache.CreatePivotTable` | ✓ |
+| `index` | `PivotCache.Index` | ✓ |
+| `missingItemsLimit` | `PivotCache.MissingItemsLimit` | ✗ |
+| `parent` | `PivotCache.Parent` | ✓ |
+| `recordCount` | `PivotCache.RecordCount` | ✗ |
+| `refresh` | `PivotCache.Refresh` | ✓ |
+| `refreshDate` | `PivotCache.RefreshDate` | ✗ |
+| `refreshOnFileOpen` | `PivotCache.RefreshOnFileOpen` | ✗ |
+| `sourceData` | `PivotCache.SourceData` | ✓ |
+| `sourceType` | `PivotCache.SourceType` | ✓ |
+
+## Excel.PivotCaches
+
+4 of 5
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `application` | `PivotCaches.Application` | ✗ |
+| `count` | `PivotCaches.Count` | ✓ |
+| `create` | `PivotCaches.Create` | ✓ |
+| `item` | `PivotCaches.Item` | ✓ |
+| `parent` | `PivotCaches.Parent` | ✓ |
+
+## Excel.PivotField
+
+17 of 29
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `application` | `PivotField.Application` | ✗ |
+| `autoSort` | `PivotField.AutoSort` | ✓ |
+| `autoSortOrder` | `PivotField.AutoSortOrder` | ✓ |
+| `baseField` | `PivotField.BaseField` | ✗ |
+| `baseItem` | `PivotField.BaseItem` | ✗ |
+| `calculation` | `PivotField.Calculation` | ✗ |
+| `caption` | `PivotField.Caption` | ✓ |
+| `clearAllFilters` | `PivotField.ClearAllFilters` | ✓ |
+| `clearManualFilter` | `PivotField.ClearManualFilter` | ✗ |
+| `currentPage` | `PivotField.CurrentPage` | ✓ |
+| `dataRange` | `PivotField.DataRange` | ✗ |
+| `enableMultiplePageItems` | `PivotField.EnableMultiplePageItems` | ✗ |
+| `function` | `PivotField.Function` | ✓ |
+| `hiddenItems` | `PivotField.HiddenItems` | ✓ |
+| `labelRange` | `PivotField.LabelRange` | ✗ |
+| `layoutBlankLine` | `PivotField.LayoutBlankLine` | ✗ |
+| `layoutForm` | `PivotField.LayoutForm` | ✗ |
+| `name` | `PivotField.Name` | ✓ |
+| `numberFormat` | `PivotField.NumberFormat` | ✓ |
+| `orientation` | `PivotField.Orientation` | ✓ |
+| `parent` | `PivotField.Parent` | ✓ |
+| `pivotFilters` | `PivotField.PivotFilters` | ✗ |
+| `pivotItems` | `PivotField.PivotItems` | ✓ |
+| `position` | `PivotField.Position` | ✓ |
+| `repeatLabels` | `PivotField.RepeatLabels` | ✗ |
+| `sourceName` | `PivotField.SourceName` | ✓ |
+| `subtotals` | `PivotField.Subtotals` | ✓ |
+| `value` | `PivotField.Value` | ✓ |
+| `visibleItems` | `PivotField.VisibleItems` | ✓ |
+
+## Excel.PivotFields
+
+3 of 4
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `application` | `PivotFields.Application` | ✗ |
+| `count` | `PivotFields.Count` | ✓ |
+| `item` | `PivotFields.Item` | ✓ |
+| `parent` | `PivotFields.Parent` | ✓ |
+
+## Excel.PivotItem
+
+7 of 12
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `application` | `PivotItem.Application` | ✗ |
+| `caption` | `PivotItem.Caption` | ✓ |
+| `dataRange` | `PivotItem.DataRange` | ✗ |
+| `delete` | `PivotItem.Delete` | ✗ |
+| `labelRange` | `PivotItem.LabelRange` | ✗ |
+| `name` | `PivotItem.Name` | ✓ |
+| `parent` | `PivotItem.Parent` | ✓ |
+| `position` | `PivotItem.Position` | ✓ |
+| `showDetail` | `PivotItem.ShowDetail` | ✗ |
+| `sourceName` | `PivotItem.SourceName` | ✓ |
+| `value` | `PivotItem.Value` | ✓ |
+| `visible` | `PivotItem.Visible` | ✓ |
+
+## Excel.PivotItems
+
+3 of 5
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `add` | `PivotItems.Add` | ✗ |
+| `application` | `PivotItems.Application` | ✗ |
+| `count` | `PivotItems.Count` | ✓ |
+| `item` | `PivotItems.Item` | ✓ |
+| `parent` | `PivotItems.Parent` | ✓ |
+
+## Excel.PivotTable
+
+25 of 43
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `addDataField` | `PivotTable.AddDataField` | ✓ |
+| `addFields` | `PivotTable.AddFields` | ✓ |
+| `application` | `PivotTable.Application` | ✗ |
+| `changePivotCache` | `PivotTable.ChangePivotCache` | ✗ |
+| `clearTable` | `PivotTable.ClearTable` | ✓ |
+| `columnFields` | `PivotTable.ColumnFields` | ✓ |
+| `columnGrand` | `PivotTable.ColumnGrand` | ✓ |
+| `columnRange` | `PivotTable.ColumnRange` | ✗ |
+| `compactLayoutColumnHeader` | `PivotTable.CompactLayoutColumnHeader` | ✗ |
+| `compactLayoutRowHeader` | `PivotTable.CompactLayoutRowHeader` | ✗ |
+| `dataBodyRange` | `PivotTable.DataBodyRange` | ✓ |
+| `dataFields` | `PivotTable.DataFields` | ✓ |
+| `dataLabelRange` | `PivotTable.DataLabelRange` | ✗ |
+| `dataPivotField` | `PivotTable.DataPivotField` | ✗ |
+| `grandTotalName` | `PivotTable.GrandTotalName` | ✗ |
+| `hiddenFields` | `PivotTable.HiddenFields` | ✓ |
+| `location` | `PivotTable.Location` | ✓ |
+| `manualUpdate` | `PivotTable.ManualUpdate` | ✓ |
+| `name` | `PivotTable.Name` | ✓ |
+| `pageFields` | `PivotTable.PageFields` | ✓ |
+| `pageRange` | `PivotTable.PageRange` | ✗ |
+| `parent` | `PivotTable.Parent` | ✓ |
+| `pivotCache` | `PivotTable.PivotCache` | ✓ |
+| `pivotFields` | `PivotTable.PivotFields` | ✓ |
+| `pivotSelect` | `PivotTable.PivotSelect` | ✗ |
+| `refreshTable` | `PivotTable.RefreshTable` | ✓ |
+| `repeatAllLabels` | `PivotTable.RepeatAllLabels` | ✗ |
+| `rowAxisLayout` | `PivotTable.RowAxisLayout` | ✓ |
+| `rowFields` | `PivotTable.RowFields` | ✓ |
+| `rowGrand` | `PivotTable.RowGrand` | ✓ |
+| `rowRange` | `PivotTable.RowRange` | ✗ |
+| `showPages` | `PivotTable.ShowPages` | ✗ |
+| `showTableStyleColumnHeaders` | `PivotTable.ShowTableStyleColumnHeaders` | ✗ |
+| `showTableStyleColumnStripes` | `PivotTable.ShowTableStyleColumnStripes` | ✗ |
+| `showTableStyleLastColumn` | `PivotTable.ShowTableStyleLastColumn` | ✗ |
+| `showTableStyleRowHeaders` | `PivotTable.ShowTableStyleRowHeaders` | ✗ |
+| `showTableStyleRowStripes` | `PivotTable.ShowTableStyleRowStripes` | ✗ |
+| `sourceData` | `PivotTable.SourceData` | ✓ |
+| `tableRange1` | `PivotTable.TableRange1` | ✓ |
+| `tableRange2` | `PivotTable.TableRange2` | ✓ |
+| `tableStyle2` | `PivotTable.TableStyle2` | ✓ |
+| `value` | `PivotTable.Value` | ✓ |
+| `visibleFields` | `PivotTable.VisibleFields` | ✓ |
+
+## Excel.PivotTables
+
+4 of 5
+
+| Member | VBA | Stand-in |
+|---|---|---|
+| `add` | `PivotTables.Add` | ✓ |
+| `application` | `PivotTables.Application` | ✗ |
+| `count` | `PivotTables.Count` | ✓ |
+| `item` | `PivotTables.Item` | ✓ |
+| `parent` | `PivotTables.Parent` | ✓ |
+
 ## Excel.Range
 
-104 of 136
+105 of 136
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1163,7 +1333,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
 | `phonetic` | `Range.Phonetic` | ✓ |
 | `phonetics` | `Range.Phonetics` | ✓ |
-| `pivotTable` | `Range.PivotTable` | ✗ |
+| `pivotTable` | `Range.PivotTable` | ✓ |
 | `precedents` | `Range.Precedents` | ✗ |
 | `prefixCharacter` | `Range.PrefixCharacter` | ✗ |
 | `previous` | `Range.Previous` | ✗ |
@@ -1573,7 +1743,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## Excel.Workbook
 
-30 of 60
+32 of 61
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1612,6 +1782,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `parent` | `Workbook.Parent` | ✓ |
 | `password` | `Workbook.Password` | ✗ |
 | `path` | `Workbook.Path` | ✓ |
+| `pivotCaches` | `Workbook.PivotCaches` | ✓ |
 | `precisionAsDisplayed` | `Workbook.PrecisionAsDisplayed` | ✗ |
 | `printOut` | `Workbook.PrintOut` | ✗ |
 | `printPreview` | `Workbook.PrintPreview` | ✗ |
@@ -1621,7 +1792,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `queries` | `Workbook.Queries` | ✗ |
 | `readOnly` | `Workbook.ReadOnly` | ✓ |
 | `readOnlyRecommended` | `Workbook.ReadOnlyRecommended` | ✗ |
-| `refreshAll` | `Workbook.RefreshAll` | ✗ |
+| `refreshAll` | `Workbook.RefreshAll` | ✓ |
 | `resetColors` | `Workbook.ResetColors` | ✗ |
 | `runAutoMacros` | `Workbook.RunAutoMacros` | ✗ |
 | `save` | `Workbook.Save` | ✓ |
@@ -1656,7 +1827,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## Excel.Worksheet
 
-50 of 66
+51 of 66
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1698,7 +1869,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `parent` | `Worksheet.Parent` | ✓ |
 | `paste` | `Worksheet.Paste` | ✓ |
 | `pasteSpecial` | `Worksheet.PasteSpecial` | ✓ |
-| `pivotTables` | `Worksheet.PivotTables` | ✗ |
+| `pivotTables` | `Worksheet.PivotTables` | ✓ |
 | `previous` | `Worksheet.Previous` | ✓ |
 | `printOut` | `Worksheet.PrintOut` | ✓ |
 | `printPreview` | `Worksheet.PrintPreview` | ✓ |

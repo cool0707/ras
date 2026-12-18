@@ -65,6 +65,8 @@ pub struct SheetInfo {
     pub merged: Vec<String>,
     pub filter: Option<String>,
     pub tables: Vec<TableInfo>,
+    /// Its pivot tables, as `Book::pivots` tells them.
+    pub pivots: Vec<serde_json::Value>,
     pub validations: Vec<RuleInfo>,
     pub conditional: Vec<RuleInfo>,
     /// The notes of the cells (メモ), by rows.
@@ -314,6 +316,7 @@ impl Book {
             merged: Vec::new(),
             filter: None,
             tables: Vec::new(),
+            pivots: self.pivots(si),
             validations: Vec::new(),
             conditional: Vec::new(),
             notes: self.notes_of(si)?,

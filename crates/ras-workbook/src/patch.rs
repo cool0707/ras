@@ -400,6 +400,29 @@ pub enum Op {
         table: String,
         range: RangeRef,
     },
+    /// A pivot table of `source` (`Sheet!A1:C9`, the name of a table or of a range; one cell:
+    /// the data around it) with its top left at `at` on the sheet (挿入 > ピボットテーブル),
+    /// its fields placed as `change` says.
+    Pivot {
+        sheet: String,
+        at: CellRef,
+        source: String,
+        name: Option<String>,
+        change: crate::book::pivots::PivotChange,
+    },
+    /// The pivot table `table` changed (the field list, ピボットテーブル分析 / デザイン).
+    PivotEdit {
+        sheet: String,
+        table: String,
+        change: crate::book::pivots::PivotChange,
+    },
+    /// The pivot table `table` (None: every one of the sheet) refreshed from its source (更新).
+    PivotRefresh {
+        sheet: String,
+        table: Option<String>,
+    },
+    /// The pivot table `table` deleted with its cells.
+    PivotDelete { sheet: String, table: String },
     /// A conditional format put on the cells of `ranges` (ホーム > 条件付き書式), first in
     /// priority; None: the rules of those cells cleared ("選択したセルからルールをクリア",
     /// "シート全体からルールをクリア" with the whole sheet).
@@ -1833,6 +1856,26 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 sheet,
                 table: text("table").filter(|n| !n.trim().is_empty()).ok_or(ras_i18n::tr!("テーブルの名前 `table` がありません", "The name of the table, `table`, is missing"))?,
                 range: range_of(o, "range")?,
+            },
+            "pivot" => Op::Pivot {
+                at: range_of(o, "range")?.start,
+                source: text("source").filter(|n| !n.trim().is_empty()).ok_or(ras_i18n::tr!("ピボットテーブルのソース `source` がありません", "The source of the pivot table, `source`, is missing"))?,
+                name: text("name").filter(|n| !n.trim().is_empty()),
+                change: crate::book::pivots::change_of(o)?,
+                sheet,
+            },
+            "pivotEdit" => Op::PivotEdit {
+                table: text("table").filter(|n| !n.trim().is_empty()).ok_or(ras_i18n::tr!("ピボットテーブルの名前 `table` がありません", "The name of the pivot table, `table`, is missing"))?,
+                change: crate::book::pivots::change_of(o)?,
+                sheet,
+            },
+            "pivotRefresh" => Op::PivotRefresh {
+                table: text("table").filter(|n| !n.trim().is_empty()),
+                sheet,
+            },
+            "pivotDelete" => Op::PivotDelete {
+                table: text("table").filter(|n| !n.trim().is_empty()).ok_or(ras_i18n::tr!("ピボットテーブルの名前 `table` がありません", "The name of the pivot table, `table`, is missing"))?,
+                sheet,
             },
             "table" => Op::Table {
                 sheet,
@@ -4081,6 +4124,10 @@ fn run(
         | Op::Note { .. }
         | Op::Table { .. }
         | Op::TableResize { .. }
+        | Op::Pivot { .. }
+        | Op::PivotEdit { .. }
+        | Op::PivotRefresh { .. }
+        | Op::PivotDelete { .. }
         | Op::Shape { .. }
         | Op::Picture { .. }
         | Op::Object { .. }
