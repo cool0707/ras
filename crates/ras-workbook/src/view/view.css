@@ -1461,8 +1461,8 @@ body.pbdragging { user-select: none; }
 #pane .pvmore { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--icon); cursor: pointer; display: grid; place-items: center; }
 #pane .pvmore:hover { background: var(--hover); }
 #pane .pvopts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-#pane .pvopt { display: flex; align-items: center; gap: 6px; }
-#pane .pvopt .lbl { flex: none; width: 110px; }
-#pane .pvopt select { flex: 1; min-width: 0; }
+#pane .pvopt { display: flex; flex-direction: column; gap: 4px; }
+#pane .pvopt .lbl { color: var(--muted-fg); }
+#pane .pvopt select { width: 100%; height: 28px; margin: 0; padding: 0 28px 0 8px; border: 1px solid var(--input); border-radius: var(--r-md); background-color: var(--surface); color: var(--fg); box-shadow: var(--shadow-sm); font: inherit; outline: 0; }
 #pane .pvcheck { display: flex; align-items: center; gap: 6px; }
 #pane .pvbuttons { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
