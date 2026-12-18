@@ -1587,6 +1587,58 @@ fn tables_are_made_and_resized_on_the_workbook_kept_open() {
 }
 
 #[test]
+fn a_pivot_table_set_to_refresh_itself_follows_its_source() {
+    // (西 is listed first. 自動更新: a cell of the source changed refreshes the table, on the workbook kept open
+    // and on its file, undone with the edit; one set not to stays as it was.)
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","sheet":"Other","at":"A3","rows":[["地域","金額"],["東","100"],["西","50"]]},
+            {"op":"pivot","sheet":"Other","source":"A3:B5","range":"E3","rows":["地域"],"values":["金額"]},
+            {"op":"pivotEdit","sheet":"Other","table":"ピボットテーブル1","autoRefresh":true,"refreshOnLoad":true}]"##,
+        ),
+    )
+    .unwrap();
+    let book = Book::open_bytes(&bytes).unwrap();
+    let p = &book.pivots(book.find_sheet("Other").unwrap())[0];
+    assert_eq!(p["autoRefresh"], true);
+    assert_eq!(p["refreshOnLoad"], true);
+    let mut page = Page::open(&bytes);
+    assert_eq!(page.shown("Other", "F4"), "50");
+    let json = r#"[{"op":"set","sheet":"Other","range":"B5","text":"70"}]"#;
+    let (undo, _) = page.edit(json);
+    assert_eq!(page.shown("Other", "F4"), "70");
+    assert_eq!(page.shown("Other", "F6"), "170");
+    let file = apply(&bytes, &Page::ops(json)).unwrap();
+    assert_eq!(changed(&file, &page.check()), Vec::<String>::new());
+    page.undo(undo);
+    assert_eq!(page.shown("Other", "F4"), "50");
+    assert_eq!(
+        changed_but_formats(&bytes, &page.check()),
+        Vec::<String>::new()
+    );
+    // Turned off: the source changed, the table stays.
+    let off = apply(
+        &bytes,
+        &Page::ops(r#"[{"op":"pivotEdit","sheet":"Other","table":"ピボットテーブル1","autoRefresh":false}]"#),
+    )
+    .unwrap();
+    let file = apply(&off, &Page::ops(json)).unwrap();
+    let mut book = Book::open_bytes_as(&file, false).unwrap();
+    let si = book.find_sheet("Other").unwrap();
+    assert_eq!(
+        book.value(si, CellRef::new(3, 5)),
+        gridcraft_core::Value::Number(50.0)
+    );
+    // ファイルを開くときにデータを更新する: refreshed when it is opened.
+    assert!(book.refresh_on_load());
+    assert_eq!(
+        book.value(si, CellRef::new(3, 5)),
+        gridcraft_core::Value::Number(70.0)
+    );
+}
+
+#[test]
 fn a_pivot_table_is_made_on_a_new_sheet_put_before_the_one_shown() {
     // (挿入 > ピボットテーブル, 新しいワークシート: the sheet added, moved before the one shown,
     // and the table made at A3 of it, one edit undone at once.)

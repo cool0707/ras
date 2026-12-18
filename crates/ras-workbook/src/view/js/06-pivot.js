@@ -400,6 +400,29 @@
         };
         grand(T("行の総計を表示する（右端の列）", "Grand totals for rows (the last column)"), "rows", p.rowGrandTotals);
         grand(T("列の総計を表示する（下端の行）", "Grand totals for columns (the last row)"), "columns", p.columnGrandTotals);
+        // ---- when it is refreshed (of its cache: every pivot table of the same source)
+        opts.appendChild(el("div", "pvhead", T("更新のタイミング", "When to refresh")));
+        const when = (label, title, key, on) => {
+            const line = opts.appendChild(el("label", "pvcheck"));
+            line.title = title;
+            const box = line.appendChild(el("input"));
+            box.type = "checkbox";
+            box.checked = on;
+            line.appendChild(document.createTextNode(label));
+            box.addEventListener("change", () => edit({ [key]: box.checked }));
+        };
+        when(
+            T("自動更新（ソースのデータが変わったら更新する）", "Auto Refresh (when the source data changes)"),
+            T("ソースのセルを変えると、このピボットテーブルを更新します", "Changing a cell of the source refreshes the PivotTable"),
+            "autoRefresh",
+            !!p.autoRefresh,
+        );
+        when(
+            T("ファイルを開くときにデータを更新する", "Refresh data when opening the file"),
+            T("Excel やマクロの実行でブックを開くときに更新します", "Excel, and a macro run, refresh it when they open the workbook"),
+            "refreshOnLoad",
+            !!p.refreshOnLoad,
+        );
         const buttons = body.appendChild(el("div", "pvbuttons"));
         const button = (label, title, act) => {
             const b = buttons.appendChild(el("button", "pnew", label));

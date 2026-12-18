@@ -1018,6 +1018,9 @@ impl Book {
             inner.track_changes();
             inner.take_changes();
         }
+        // (Its pivot tables to be refreshed on opening are, as Excel refreshes them: what that
+        // changes is drawn again, as what changes once it was drawn ahead.)
+        inner.refresh_on_load();
         Ok(Book {
             inner,
             saved_path: String::new(),
