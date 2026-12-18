@@ -1,7 +1,8 @@
     // ---- the pane at the right: the format of the object selected (as the form designer's
     // properties), the objects of the sheet (オブジェクトの選択と表示), or its comments
     // (コメントの表示, also where the workbook is only shown)
-    // `saved.pane`: "format", "cells", "list", "comments", "page" (ページ設定), or null (closed);
+    // `saved.pane`: "format", "cells", "list", "comments", "page" (ページ設定), "sheet"
+    // (シートの設定), or null (closed);
     // the format is shown until it is closed.
 
     function paneMode() {
@@ -38,7 +39,9 @@
         const comments = mode === "comments";
         // "page": ページ設定 (of the sheet shown).
         const page = mode === "page" && editable && !runLocked();
-        const on = !!view && (comments || page || (editable && (mode === "list" || shape || cells)));
+        // "sheet": シートの設定 (of the sheet shown).
+        const sheetSet = mode === "sheet" && editable && !runLocked();
+        const on = !!view && (comments || page || sheetSet || (editable && (mode === "list" || shape || cells)));
         if (tools.showComments) tools.showComments.classList.toggle("on", on && comments);
         if (!on) {
             if (pane) pane.hidden = true;
@@ -52,8 +55,8 @@
         }
         // (A field being typed into keeps what is typed until the object changes; the cells'
         // formats change only as the page is drawn again.)
-        const key = page ? pageSetupKey(view.sheet) : comments ? `comments:${view.sheet.name}:${newComment}:${JSON.stringify(view.sheet.threads || [])}` : mode === "list" ? "list" : shape ? `format:${view.sheet.name}:${keyOf(obj)}` : `cells:${view.sheet.name}:${[sel.r1, sel.c1, sel.r2, sel.c2, sel.ar, sel.ac, areas.length].join(",")}`;
-        if (!pane.hidden && pane.dataset.key === key && (cells || comments || page || pane.contains(document.activeElement)) && !focus) {
+        const key = page ? pageSetupKey(view.sheet) : sheetSet ? sheetSettingsKey(view.sheet) : comments ? `comments:${view.sheet.name}:${newComment}:${JSON.stringify(view.sheet.threads || [])}` : mode === "list" ? "list" : shape ? `format:${view.sheet.name}:${keyOf(obj)}` : `cells:${view.sheet.name}:${[sel.r1, sel.c1, sel.r2, sel.c2, sel.ar, sel.ac, areas.length].join(",")}`;
+        if (!pane.hidden && pane.dataset.key === key && (cells || comments || page || sheetSet || pane.contains(document.activeElement)) && !focus) {
             if (mode === "list") markListed(pane);
             if (comments) markThreads();
             return;
@@ -63,7 +66,7 @@
         pane.textContent = "";
         paneGrip(pane);
         const head = pane.appendChild(el("div", "phd"));
-        const title = page ? T("ページ設定", "Page Setup") : comments ? T("コメント", "Comments") : mode === "list" ? T("選択", "Select") : cells ? T("セルの書式設定", "Format Cells") : isActiveX(obj) ? T("プロパティ", "Properties") : isControl(obj) ? T("コントロールの書式設定", "Format Control") : T("図形の書式設定", "Format Shape");
+        const title = page ? T("ページ設定", "Page Setup") : sheetSet ? T("シートの設定", "Sheet Settings") : comments ? T("コメント", "Comments") : mode === "list" ? T("選択", "Select") : cells ? T("セルの書式設定", "Format Cells") : isActiveX(obj) ? T("プロパティ", "Properties") : isControl(obj) ? T("コントロールの書式設定", "Format Control") : T("図形の書式設定", "Format Shape");
         head.appendChild(el("span", "ptitle", title));
         const close = head.appendChild(el("button", "pclose", "×"));
         close.type = "button";
@@ -71,6 +74,7 @@
         close.addEventListener("click", closePane);
         const body = pane.appendChild(el("div", "pbody"));
         if (page) pageSetupPane(body, focus);
+        else if (sheetSet) sheetSettingsPane(body, focus);
         else if (comments) commentsPane(body);
         else if (mode === "list") listPane(body);
         else if (cells) cellPane(body, focus);

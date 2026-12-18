@@ -138,6 +138,10 @@ impl Page {
 
 /// Puts what [`crate::view::patch`] gives into the data of the page, as the page does.
 fn put(data: &mut Json, patch: &Json) {
+    // (What the workbook has besides its sheets, as the page takes it.)
+    for (k, v) in patch["book"].as_object().into_iter().flatten() {
+        data[k] = v.clone();
+    }
     if let Some(images) = patch["images"].as_array() {
         let list = data["images"].as_array_mut().unwrap();
         assert_eq!(list.len() as u64, patch["imagesFrom"].as_u64().unwrap());
@@ -1927,7 +1931,7 @@ fn parts(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-const META: [&str; 18] = [
+const META: [&str; 19] = [
     r#"[{"op":"split","at":"C4"}]"#,
     r#"[{"op":"sheetVisible","sheet":"Other","visible":false}]"#,
     r#"[{"op":"protectWorkbook"}]"#,
@@ -1946,6 +1950,7 @@ const META: [&str; 18] = [
     r#"[{"op":"pageBreak","at":"B4"}]"#,
     r#"[{"op":"pageSetup","orientation":"landscape","paperSize":"a3"}]"#,
     r#"[{"op":"name","name":"Rate","ref":"=0.1"}]"#,
+    r#"[{"op":"calculation","mode":"manual","iterate":true,"maxIterations":50,"maxChange":0.01,"calcOnSave":false}]"#,
 ];
 
 /// [`plain`] with a page break above its row 4.
@@ -2280,4 +2285,31 @@ fn large_sorts_move_the_cells_the_page_has() {
     assert!(part);
     same(&contents(&page.data), &edited);
     page.check();
+}
+
+/// 数式 > 計算方法の設定 > 手動: a cell written does not calculate the formulas that read it
+/// until 再計算実行 (F9); the page is told of the settings, and of the values calculated.
+#[test]
+fn manual_calculation_waits_for_calculate() {
+    use crate::Value;
+    let mut page = Page::open(&plain());
+    let d4 = CellRef::new(1, 3);
+    page.edit(r#"[{"op":"calculation","mode":"manual"}]"#);
+    assert_eq!(page.data["calculation"]["mode"], "manual");
+    page.edit(r#"[{"op":"set","range":"C2","text":"5"}]"#);
+    assert_eq!(page.live.book().value(0, d4), Value::Number(360.0));
+    page.edit(r#"[{"op":"calculate"}]"#);
+    assert_eq!(page.live.book().value(0, d4), Value::Number(600.0));
+    let (undo, _) = page.edit(r#"[{"op":"calculation","mode":"autoNoTable","iterate":true}]"#);
+    assert_eq!(page.data["calculation"]["mode"], "autoNoTable");
+    assert_eq!(page.data["calculation"]["iterate"], true);
+    page.undo(undo);
+    assert_eq!(page.data["calculation"]["mode"], "manual");
+    assert_eq!(page.data["calculation"]["iterate"], false);
+    // Read again, the file keeps it.
+    let bytes = page.live.write().unwrap();
+    assert_eq!(
+        Book::open_bytes_as(&bytes, false).unwrap().calc_mode(),
+        "manual"
+    );
 }

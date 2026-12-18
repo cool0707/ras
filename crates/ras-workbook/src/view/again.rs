@@ -214,6 +214,7 @@ pub fn patch(
     if changes.book {
         let protection = crate::patch::book_protection(book.workbook());
         patch["book"]["protection"] = protection.unwrap_or(Json::Null);
+        patch["book"]["calculation"] = crate::patch::calculation_of(book);
     }
     Ok(Some(patch))
 }

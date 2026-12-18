@@ -417,6 +417,8 @@ fn edit_one(
                     Protect::Off { password } => book.unprotect_sheet(si, password)?,
                 }
             }
+            Op::Calculation { change } => change.apply(book)?,
+            Op::Calculate => book.recalculate(),
             Op::ProtectWorkbook { change } => match change {
                 BookProtect::On { password } => book.protect_book(password),
                 BookProtect::Off { password } => book.unprotect_book(password)?,

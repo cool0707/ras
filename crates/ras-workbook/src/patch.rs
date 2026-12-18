@@ -488,6 +488,11 @@ pub enum Op {
     },
     /// 校閲 > ブックの保護: the structure of the workbook (its sheets) protected, or no longer.
     ProtectWorkbook { change: BookProtect },
+    /// 数式 > 計算方法の設定 (and the options of the calculation: 反復計算, 保存前に再計算): the
+    /// workbook's, each one given changed.
+    Calculation { change: CalcChange },
+    /// 数式 > 再計算実行 (F9): what waits to be calculated is (in manual calculation).
+    Calculate,
     /// ページ レイアウト > ページ設定: how the sheet is printed (the paper, the orientation, the
     /// scale, the margins, the header and footer, the title rows and columns).
     PageSetup {
@@ -2379,6 +2384,26 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     },
                 }
             }
+            "calculation" => {
+                let change = CalcChange {
+                    mode: text("mode"),
+                    iterate: o.get("iterate").and_then(Json::as_bool),
+                    max_iterations: match o.get("maxIterations") {
+                        None | Some(Json::Null) => None,
+                        Some(n) => Some(n.as_u64().filter(|n| (1..=32767).contains(n)).ok_or(ras_i18n::tr!("`maxIterations` は 1 から 32767 の整数です", "`maxIterations` is a whole number from 1 to 32767"))? as u32),
+                    },
+                    max_change: match o.get("maxChange") {
+                        None | Some(Json::Null) => None,
+                        Some(n) => Some(n.as_f64().filter(|n| *n >= 0.0).ok_or(ras_i18n::tr!("`maxChange` は 0 以上の数値です", "`maxChange` is a number, 0 or more"))?),
+                    },
+                    calc_on_save: o.get("calcOnSave").and_then(Json::as_bool),
+                };
+                if change == CalcChange::default() {
+                    return Err(ras_i18n::tr!("`mode`・`iterate`・`maxIterations`・`maxChange`・`calcOnSave` のどれかを指定してください", "Give one of `mode`, `iterate`, `maxIterations`, `maxChange` and `calcOnSave`").into());
+                }
+                Op::Calculation { change }
+            }
+            "calculate" => Op::Calculate,
             "removeDuplicates" => Op::RemoveDuplicates {
                 sheet,
                 range: range_of(o, "range")?,
@@ -4076,6 +4101,8 @@ fn run(
         | Op::PageSetup { .. }
         | Op::Comment { .. }
         | Op::ProtectWorkbook { .. }
+        | Op::Calculation { .. }
+        | Op::Calculate
         | Op::PageBreak { .. }
         | Op::Outline {
             change: OutlineChange::Summary { .. },
@@ -4257,3 +4284,41 @@ pub(crate) fn number(n: f64) -> String {
 }
 
 // ---------------------------------------------------------------------------- the file
+
+/// The settings of the calculation an edit changes (None: as they are).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CalcChange {
+    /// "auto", "autoNoTable" or "manual".
+    pub mode: Option<String>,
+    pub iterate: Option<bool>,
+    pub max_iterations: Option<u32>,
+    pub max_change: Option<f64>,
+    pub calc_on_save: Option<bool>,
+}
+
+impl CalcChange {
+    /// The settings put on `book`.
+    pub fn apply(&self, book: &mut Book) -> Result<()> {
+        if let Some(mode) = &self.mode {
+            book.set_calc_mode(mode)?;
+        }
+        if self.iterate.is_some() || self.max_iterations.is_some() || self.max_change.is_some() {
+            let (on, count, delta) = book.iteration();
+            book.set_iteration(
+                self.iterate.unwrap_or(on),
+                self.max_iterations.unwrap_or(count),
+                self.max_change.unwrap_or(delta),
+            );
+        }
+        if let Some(on) = self.calc_on_save {
+            book.set_calc_on_save(on);
+        }
+        Ok(())
+    }
+}
+
+/// The settings of the calculation, for the page (シートの設定 > 計算方法).
+pub fn calculation_of(book: &Book) -> Json {
+    let (iterate, count, delta) = book.iteration();
+    serde_json::json!({ "mode": book.calc_mode(), "iterate": iterate, "maxIterations": count, "maxChange": delta, "calcOnSave": book.calc_on_save() })
+}

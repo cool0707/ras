@@ -106,6 +106,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | シートの非表示・再表示 | ✓ | ✓ `sheetVisible` | ✓ `Worksheet.visible` |
 | シートの保護 | ✓ | ✓ `protect` | ✓ `protect` / `unprotect` |
 | ブックの保護（シート構成） | ✓ 校閲 → ブックの保護（パスワード。保護している間は、シートの追加・削除・名前の変更・移動・コピー・非表示・再表示・見出しの色を断る） | ✓ `protectWorkbook` | ✓ `Workbook.protect` / `unprotect`・`protectStructure`（保護している間は、シートを変える操作がエラー 1004。保存する） |
+| 計算方法の設定（ブック全体） | ✓ シートの設定パネルの「計算方法」（自動・データ テーブル以外自動・手動、保存前に再計算、反復計算・最大反復回数・変化の最大値、再計算実行）・F9 | ✓ `calculation`・`calculate` | △ `Application.Calculation`（自動・手動）・`Iteration`・`MaxIterations`・`MaxChange`・`Calculate`（データ テーブル以外自動と保存前に再計算は互換レイヤーからは設定しない） |
 | 新しいブック | ✗ | ✓ `ras book new`（CSV・JSON から） | ✓ `Workbooks.add`・`saveAs` |
 | 表示の設定（倍率・枠線・見出し・改ページ プレビュー・ページ レイアウト）の保存 | ✓（改ページ プレビューはページの区切りも描く。ページ レイアウトはシートを用紙ごとに表示する） | ✓ `view` | ✓ `Window` |
 | 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea` |

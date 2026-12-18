@@ -953,6 +953,190 @@
         });
         list.focus();
     }
+    // ---- シートの設定: the pane at the right with what is set for the sheet shown, as the
+    // formats' panes: its name, tab color and visibility, its view (表示, zoom, gridlines,
+    // headings, panes frozen, standard width), and its protection. Each value is set as it is
+    // changed. Opened at the page `tabKey`.
+
+    function openSheetPane(tabKey) {
+        if (!editable || busy || runLocked() || !view) return;
+        if (entry) commit(null);
+        if (entry) return;
+        closeMenu();
+        openPane("sheet", tabKey || "general");
+    }
+    const SHEET_PAGES = [
+        ["general", T("全般", "General")],
+        ["view", T("表示", "View")],
+        ["protect", T("保護", "Protection")],
+        ["calc", T("計算方法", "Calculation")],
+    ];
+    const SHEET_ICONS = {
+        general: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13M5.5 2.5v11"/>',
+        view: '<path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/>',
+        protect: '<rect x="3" y="7" width="10" height="7.5" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/>',
+        calc: '<rect x="3" y="1.5" width="10" height="13" rx="1"/><path d="M5 4h6v2.5H5zM5.5 9h1M9.5 9h1M5.5 11.5h1M9.5 11.5h1"/>',
+    };
+    // 再計算実行 (F9): what waits to be calculated is (in manual calculation; automatic, it is
+    // calculated already).
+    function calculateNow() {
+        if (!editable || busy || runLocked() || !view) return;
+        if (entry) commit(null);
+        if (entry) return;
+        postEdit([{ op: "calculate", sheet: view.sheet.name }]);
+    }
+    // The key of what the pane shows: drawn again when one of the sheet's settings changes.
+    const sheetSettingsKey = (sheet) =>
+        `sheet:${sheet.name}:${JSON.stringify([data.sheets.length, sheet.tabColor, sheet.visible, viewMode(sheet), sheet.zoom, sheet.gridLines, sheet.headings, sheet.frozen, sheet.defaultWidth, !!sheet.protection, !!bookProtection, data.calculation])}`;
+    function sheetSettingsPane(body, focus) {
+        const kit = paneKit(body);
+        const { section, line, choices, checkRow } = kit;
+        const sheet = view.sheet;
+        body.appendChild(el("div", "pname", sheet.name));
+        // The field that has the focus keeps it when the pane is drawn again.
+        const keepFocus = () => {
+            const at = document.activeElement && body.contains(document.activeElement) && document.activeElement.dataset.field;
+            if (at) remember({ paneFocus: at });
+        };
+        const posted = (ops) => {
+            keepFocus();
+            postEdit(ops);
+        };
+        const number = (into, label, field, now, unit, take) => {
+            const b = sizeBox(line(into, label), label, take, unit);
+            b.input.dataset.field = field;
+            b.setCm(now);
+            return b;
+        };
+
+        // 全般: the name (as the tab's: Enter takes it, Esc gives back what it had), the tab's
+        // color, and whether it is shown.
+        const general = section("general", T("シート", "Sheet"));
+        const name = line(general, T("名前", "Name")).appendChild(el("input"));
+        name.type = "text";
+        name.dataset.field = "sheetName";
+        name.maxLength = 31;
+        name.spellcheck = false;
+        name.autocomplete = "off";
+        name.value = sheet.name;
+        name.addEventListener("input", () => name.setCustomValidity(""));
+        name.addEventListener("change", () => {
+            const next = name.value.trim();
+            if (next === sheet.name) return;
+            const problem = sheetNameProblem(next, sheet);
+            if (problem) {
+                name.setCustomValidity(problem);
+                name.reportValidity();
+                return;
+            }
+            keepFocus();
+            postSheet({ action: "rename", sheet: sheet.name, name: next }, next);
+        });
+        name.addEventListener("keydown", (e) => {
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+                name.dispatchEvent(new Event("change"));
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                name.value = sheet.name;
+                name.setCustomValidity("");
+                focusGrid();
+            }
+        });
+        kit.colorRow(general, T("見出しの色", "Tab color"), sheet.tabColor || null, T("色なし", "No Color"), (color) => {
+            if (!structureLocked()) posted([{ op: "tabColor", sheet: sheet.name, color }]);
+        }, "sheetTabColor");
+        checkRow(general, T("シートを表示する", "Show the sheet"), sheet.visible === "visible", "sheetVisible", (on) => {
+            if (on) {
+                if (structureLocked()) return;
+                remember({ sheet: sheet.name });
+                posted([{ op: "sheetVisible", sheet: sheet.name, visible: true }]);
+            } else hideSheet(sheet);
+            // (Not shown: the box as it is, when it was refused.)
+            renderPane("sheetVisible");
+        });
+        if (sheet.codeName) {
+            line(general, T("コード名", "Code name")).appendChild(el("span", "pvalue", sheet.codeName));
+        }
+        if (bookProtection) general.appendChild(el("div", "pnote", T("ブックのシート構成が保護されているため、名前・見出しの色・表示は変更できません。", "The workbook's structure is protected: the name, tab color and visibility cannot be changed.")));
+
+        // 表示
+        choices(section("view", T("ブックの表示", "Workbook view")), [["normal", T("標準", "Normal")], ["pageBreakPreview", T("改ページ プレビュー", "Page Break Preview")], ["pageLayout", T("ページ レイアウト", "Page Layout")]], viewMode(sheet), (v) => saveView({ view: v }));
+        const shown = section("view", T("表示", "Show"));
+        number(shown, T("倍率", "Zoom"), "sheetZoom", Math.round(Z() * 100), { name: "%", step: 10, min: 10, max: 400 }, (n) => setZoom(n));
+        checkRow(shown, T("目盛線", "Gridlines"), sheet.gridLines !== false, "sheetGridlines", (on) => saveView({ gridlines: on }));
+        checkRow(shown, T("見出し", "Headings"), sheet.headings !== false, "sheetHeadings", (on) => saveView({ headings: on }));
+        // ウィンドウ枠の固定: the rows above and the columns at the left kept on the screen.
+        const frozen = section("view", T("ウィンドウ枠の固定", "Freeze Panes"));
+        const [fr, fc] = sheet.frozen || [0, 0];
+        const freezeTo = (rows, cols) => {
+            keepFocus();
+            freeze(rows || cols ? address(rows, cols) : null);
+        };
+        const whole = { name: "", step: 1, min: 0, max: 1000 };
+        number(frozen, T("行数 (上から)", "Rows"), "sheetFrozenRows", fr, whole, (n) => freezeTo(Math.round(n), fc));
+        number(frozen, T("列数 (左から)", "Columns"), "sheetFrozenCols", fc, whole, (n) => freezeTo(fr, Math.round(n)));
+        // 既定の幅 (in characters, as Excel counts them).
+        const px = sheet.defaultWidth || 72;
+        const chars = Math.round((px < 13 ? px / 13 : (px - 5) / 8) * 100) / 100;
+        number(section("view", T("セルのサイズ", "Cell size")), T("既定の列幅", "Standard width"), "sheetStandardWidth", chars, { name: T("文字", "chars"), step: 1, min: 0, max: 255 }, (width) => posted([{ op: "standardWidth", sheet: sheet.name, width }]));
+
+        // 保護
+        const prot = section("protect", T("シートの保護", "Sheet protection"));
+        prot.appendChild(el("div", "pnote", sheet.protection ? T("このシートは保護されています。", "This sheet is protected.") : T("このシートは保護されていません。", "This sheet is not protected.")));
+        const pb = prot.appendChild(el("div", "pbtns")).appendChild(el("button", null, sheet.protection ? T("シート保護の解除…", "Unprotect Sheet…") : T("シートの保護…", "Protect Sheet…")));
+        pb.type = "button";
+        pb.dataset.field = "sheetProtect";
+        pb.addEventListener("click", () => (sheet.protection ? askUnprotect(sheet) : askProtect(sheet)));
+
+        // 計算方法 (as Excel's options of the calculation: the workbook's, for all its sheets).
+        const calc = data.calculation || { mode: "auto", iterate: false, maxIterations: 100, maxChange: 0.001, calcOnSave: true };
+        const setCalc = (c) => posted([{ op: "calculation", sheet: sheet.name, ...c }]);
+        const how = section("calc", T("ブックの計算", "Workbook Calculation"));
+        how.appendChild(el("div", "pnote", T("ブック全体の設定です（すべてのシートに共通）。", "These are the workbook's settings (for all its sheets).")));
+        choices(how, [["auto", T("自動", "Automatic")], ["autoNoTable", T("データ テーブル以外自動", "Automatic except for data tables")], ["manual", T("手動", "Manual")]], calc.mode, (mode) => setCalc({ mode }));
+        checkRow(how, T("ブックの保存前に再計算を行う", "Recalculate workbook before saving"), calc.calcOnSave !== false, "calcOnSave", (on) => setCalc({ calcOnSave: on })).disabled = calc.mode !== "manual";
+        const now = how.appendChild(el("div", "pbtns")).appendChild(el("button", null, T("再計算実行 (F9)", "Calculate Now (F9)")));
+        now.type = "button";
+        now.dataset.field = "calcNow";
+        now.addEventListener("click", calculateNow);
+        const iter = section("calc", T("反復計算", "Iterative calculation"));
+        checkRow(iter, T("反復計算を行う", "Enable iterative calculation"), !!calc.iterate, "calcIterate", (on) => setCalc({ iterate: on }));
+        number(iter, T("最大反復回数", "Max iterations"), "calcMaxIterations", calc.maxIterations, { name: "", step: 1, min: 1, max: 32767 }, (n) => setCalc({ maxIterations: Math.round(n) }));
+        // (A box of its own: the spin box rounds to hundredths, and Excel's is 0.001.)
+        const delta = line(iter, T("変化の最大値", "Max change")).appendChild(el("input"));
+        delta.type = "text";
+        delta.dataset.field = "calcMaxChange";
+        delta.autocomplete = "off";
+        delta.value = String(calc.maxChange);
+        delta.addEventListener("input", () => delta.setCustomValidity(""));
+        delta.addEventListener("change", () => {
+            const n = Number(delta.value.trim());
+            if (delta.value.trim() === "" || !(n >= 0)) {
+                delta.setCustomValidity(T("0 以上の数値を入力してください。", "Enter a number, 0 or more."));
+                delta.reportValidity();
+                return;
+            }
+            if (n !== calc.maxChange) setCalc({ maxChange: n });
+        });
+        delta.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+                delta.dispatchEvent(new Event("change"));
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                delta.value = String(calc.maxChange);
+                delta.setCustomValidity("");
+                focusGrid();
+            }
+        });
+        kit.finish(SHEET_PAGES, SHEET_ICONS, "sheetSettingsPage", focus);
+    }
     // "シートの移動またはコピー": before which sheet (or at the end), moved or a copy.
     function askMoveOrCopy(sheet) {
         if (structureLocked()) return;

@@ -732,6 +732,79 @@ impl Book {
             });
     }
 
+    /// 数式 > 計算方法の設定: "auto", "autoNoTable" (データ テーブル以外自動) or "manual", as
+    /// the workbook's file keeps it. The engine calculates the data tables as any formula:
+    /// "autoNoTable" is automatic calculation, kept as the file has it.
+    pub fn calc_mode(&self) -> &'static str {
+        match self.file.calculation_properties().calc_mode() {
+            umya_spreadsheet::CalculateModeValues::Manual => "manual",
+            umya_spreadsheet::CalculateModeValues::AutoNoTable => "autoNoTable",
+            umya_spreadsheet::CalculateModeValues::Auto => "auto",
+        }
+    }
+
+    /// Sets [`Book::calc_mode`] (an error for another name).
+    pub fn set_calc_mode(&mut self, mode: &str) -> Result<()> {
+        let manual = match mode {
+            "auto" | "autoNoTable" => false,
+            "manual" => true,
+            _ => {
+                return Err(ras_i18n::trf!(
+                    "計算方法 `{mode}` は指定できません（auto・autoNoTable・manual）",
+                    "The calculation mode `{mode}` is not allowed (auto, autoNoTable, manual)"
+                ));
+            }
+        };
+        self.set_manual(manual);
+        if mode == "autoNoTable" {
+            self.file
+                .calculation_properties_mut()
+                .set_calc_mode(umya_spreadsheet::CalculateModeValues::AutoNoTable);
+        } else if !manual {
+            self.file
+                .calculation_properties_mut()
+                .set_calc_mode(umya_spreadsheet::CalculateModeValues::Auto);
+        }
+        Ok(())
+    }
+
+    /// The settings of the calculation as the file has them (`calcPr`), to put back with
+    /// [`Book::put_calculation`].
+    pub fn calculation(&self) -> umya_spreadsheet::CalculationProperties {
+        self.file.calculation_properties().clone()
+    }
+
+    /// Puts back the settings of the calculation ([`Book::calculation`]), as
+    /// [`Book::set_manual`] and [`Book::set_iteration`] change them: every formula calculated
+    /// again when the iteration is another. The settings they replace.
+    pub fn put_calculation(
+        &mut self,
+        p: umya_spreadsheet::CalculationProperties,
+    ) -> umya_spreadsheet::CalculationProperties {
+        let was = self.calculation();
+        let iteration = self.iteration();
+        // (What was written while calculation was automatic is calculated.)
+        if !self.manual() {
+            self.recalculate();
+        }
+        self.file.set_calculation_properties(p);
+        if self.iteration() != iteration {
+            self.rebuild_all();
+        }
+        was
+    }
+
+    /// ブックの保存前に再計算を行う (`calcOnSave`; Excel asks it of manual calculation).
+    pub fn calc_on_save(&self) -> bool {
+        self.file.calculation_properties().calc_on_save()
+    }
+
+    pub fn set_calc_on_save(&mut self, on: bool) {
+        if on != self.calc_on_save() {
+            self.file.calculation_properties_mut().set_calc_on_save(on);
+        }
+    }
+
     /// Whether the workbook is calculated when asked only: what its file says (as it was saved,
     /// until [`Book::set_manual`]).
     pub fn manual(&self) -> bool {
@@ -2629,8 +2702,11 @@ impl Book {
         self.file
             .calculation_properties_mut()
             .set_full_calc_on_load(!manual);
+        // (データ テーブル以外自動 kept: it is automatic calculation.)
         let mode = if manual {
             umya_spreadsheet::CalculateModeValues::Manual
+        } else if self.calc_mode() == "autoNoTable" {
+            umya_spreadsheet::CalculateModeValues::AutoNoTable
         } else {
             umya_spreadsheet::CalculateModeValues::Auto
         };

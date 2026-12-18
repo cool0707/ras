@@ -2748,6 +2748,7 @@ mod tests {
             r#"[{"op":"removeDuplicates","range":"J2:J3","header":false}]"#,
             r#"[{"op":"split","at":"C4"}]"#,
             r#"[{"op":"protectWorkbook"}]"#,
+            r#"[{"op":"calculation","mode":"manual"}]"#,
             r#"[{"op":"outline","summaryBelow":false}]"#,
             r##"[{"op":"conditional","range":"B2:B5","type":"cellIs","operator":"greaterThan","values":["100"],"format":{"fill":"#FFC7CE"}}]"##,
             r#"[{"op":"chart","source":"A1:C3","at":"G2"}]"#,
@@ -2759,6 +2760,9 @@ mod tests {
             assert!(made.get("patch").is_some(), "{ops}: {made}");
             if ops.contains("protectWorkbook") {
                 assert_eq!(made["patch"]["book"]["protection"]["structure"], true);
+            }
+            if ops.contains("calculation") {
+                assert_eq!(made["patch"]["book"]["calculation"]["mode"], "manual");
             }
             if ops.contains("conditional") {
                 let head = &made["patch"]["sheets"][0]["head"];
