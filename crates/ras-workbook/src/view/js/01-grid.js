@@ -1770,7 +1770,10 @@
     function showZoom() {
         const pct = Math.round(Z() * 100);
         $("zoomlabel").textContent = `${pct}%`;
-        $("zoomrange").value = String(pct);
+        const range = $("zoomrange");
+        range.value = String(pct);
+        // (The track filled up to the knob: --fill, view.css.)
+        range.style.setProperty("--fill", `${((+range.value - +range.min) / (+range.max - +range.min)) * 100}%`);
     }
     function zoomStep(up) {
         const pct = Math.round(Z() * 100);
