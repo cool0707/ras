@@ -213,6 +213,9 @@ fn sheet(book: &mut Book, edit: &ras_ovba::SheetEdit) -> Result<()> {
 /// Makes the edits `ops` on `book`, in order. An input rule (`validate`) is checked against the
 /// rules the workbook has.
 pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
+    // (The pivot caches refreshed when their sources change, 自動更新: what their sources
+    // hold before the edits.)
+    let watched = book.auto_sources();
     // (What they add, controls and notes, has the default fonts of the workbook's language.)
     super::as_japanese(super::japanese(book), || {
         let (mut written, mut moved) = (Vec::new(), None);
@@ -227,6 +230,7 @@ pub fn edit_book(book: &mut Book, ops: &[Op]) -> Result<()> {
             edit_one(book, op, &mut written, &mut moved)?;
             place_again(book, placed);
         }
+        book.refresh_changed(watched);
         Ok(())
     })
 }

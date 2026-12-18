@@ -2,9 +2,10 @@
 //! as spreadsheet-core does it on its model (`umya_spreadsheet::structs::pivot`): the cache,
 //! the table and the cells it lays out. Each change gives the command that undoes it.
 
+use gridcraft_core::Value;
 use gridcraft_core::{CellRef, RangeRef};
 use serde_json::{Value as Json, json};
-use umya_spreadsheet::command::Command;
+use umya_spreadsheet::command::{BookPart, Command};
 use umya_spreadsheet::structs::pivot::{
     CacheSource, DATA_FIELD, DataFunction, NewPivotTable, PivotCache, PivotEdit, PivotError,
     PivotFieldPlace, PivotTable,
@@ -49,6 +50,10 @@ pub struct PivotChange {
     pub layout: Option<String>,
     pub style: Option<String>,
     pub rename: Option<String>,
+    /// Of its cache (and so of every pivot table of it): refreshed when the workbook is opened
+    /// (ファイルを開くときにデータを更新する), and when its source changes (自動更新).
+    pub refresh_on_load: Option<bool>,
+    pub auto_refresh: Option<bool>,
 }
 
 impl PivotChange {
@@ -469,12 +474,49 @@ impl Book {
     }
 
     fn change_pivot(&mut self, si: usize, name: &str, change: &PivotChange) -> Result<Command> {
-        let (t, cache) = self.file.pivot_table(si, name).ok_or_else(|| {
+        let (t, _) = self.file.pivot_table(si, name).ok_or_else(|| {
             ras_i18n::trf!(
                 "ピボットテーブル `{name}` はありません",
                 "There is no pivot table `{name}`"
             )
         })?;
+        // (The options of its cache: the caches as they were give them back.)
+        if change.refresh_on_load.is_some() || change.auto_refresh.is_some() {
+            let id = t.cache_id();
+            let back = self.file.book_parts_now(&[BookPart::PivotCaches]);
+            if let Some(cache) = self
+                .file
+                .pivot_caches_mut()
+                .iter_mut()
+                .find(|c| c.id() == id)
+            {
+                if let Some(on) = change.refresh_on_load {
+                    cache.set_refresh_on_load(on);
+                }
+                if let Some(on) = change.auto_refresh {
+                    cache.set_auto_refresh(on);
+                }
+            }
+            let rest = PivotChange {
+                refresh_on_load: None,
+                auto_refresh: None,
+                ..change.clone()
+            };
+            if rest.is_empty() {
+                return Ok(back);
+            }
+            return match self.change_pivot(si, name, &rest) {
+                Ok(edit) => Ok(Command::Group(vec![edit, back])),
+                Err(e) => {
+                    let _ = self.file.run(back);
+                    Err(e)
+                }
+            };
+        }
+        let (t, cache) = self
+            .file
+            .pivot_table(si, name)
+            .ok_or_else(|| message(&PivotError::NotFound))?;
         let (t, cache) = (t.clone(), cache.clone());
         let ja = japanese(&t);
         let edits = edits_of(&t, &cache, change, self)?;
@@ -541,6 +583,89 @@ impl Book {
             back.reverse();
             Ok(Command::Group(back))
         })
+    }
+
+    /// The caches refreshed when their sources change (自動更新), each with what its source
+    /// holds now: to tell, after edits, which of them to refresh ([`Book::refresh_changed`]).
+    /// Empty (and nothing read) when no cache is.
+    pub fn auto_sources(&mut self) -> Vec<(u32, Vec<Value>)> {
+        let ids: Vec<u32> = self
+            .file
+            .pivot_caches()
+            .iter()
+            .filter(|c| c.auto_refresh() == Some(true) && c.enable_refresh())
+            .map(PivotCache::id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| Some((id, self.source_values(id)?)))
+            .collect()
+    }
+
+    /// The values of the cells of the source of the cache `id`, row by row.
+    fn source_values(&mut self, id: u32) -> Option<Vec<Value>> {
+        let (si, [c1, r1, c2, r2]) = self.file.pivot_source_area(id)?;
+        let mut out = Vec::new();
+        for r in r1..=r2 {
+            for c in c1..=c2 {
+                out.push(self.value(si, CellRef::new(r - 1, c - 1)));
+            }
+        }
+        // (Its size too: a row added to a table is a change.)
+        out.push(Value::Number(f64::from(r2 - r1)));
+        out.push(Value::Number(f64::from(c2 - c1)));
+        Some(out)
+    }
+
+    /// The caches of `before` ([`Book::auto_sources`]) whose sources hold other values now
+    /// refreshed, with their pivot tables: the command that undoes it (None: none was).
+    /// A cache that cannot be refreshed now (its source gone, emptied) stays as it is, as
+    /// Excel leaves it.
+    pub fn refresh_changed(&mut self, before: Vec<(u32, Vec<Value>)>) -> Option<Command> {
+        let mut back = Vec::new();
+        for (id, was) in before {
+            if self.source_values(id).is_some_and(|now| now == was) {
+                continue;
+            }
+            if let Some(c) = self.refresh_cache(id) {
+                back.push(c);
+            }
+        }
+        back.reverse();
+        (!back.is_empty()).then_some(Command::Group(back))
+    }
+
+    /// Refreshes the caches to be refreshed when the workbook is opened (ファイルを開くときに
+    /// データを更新する, `RefreshOnFileOpen`), as Excel does when it opens the file: whether one
+    /// was.
+    pub fn refresh_on_load(&mut self) -> bool {
+        let ids: Vec<u32> = self
+            .file
+            .pivot_caches()
+            .iter()
+            .filter(|c| c.refresh_on_load() && c.enable_refresh())
+            .map(PivotCache::id)
+            .collect();
+        let mut any = false;
+        for id in ids {
+            any |= self.refresh_cache(id).is_some();
+        }
+        any
+    }
+
+    /// Refreshes the cache `id` and lays out its pivot tables again: the command that undoes
+    /// it (None: it has no pivot table, or it could not be refreshed).
+    fn refresh_cache(&mut self, id: u32) -> Option<Command> {
+        let japanese = (0..self.file.sheet_collection().len()).find_map(|si| {
+            let ws = self.file.sheet(si).ok()?;
+            let t = ws.pivot_tables().iter().find(|t| t.cache_id() == id)?;
+            Some(japanese(t))
+        })?;
+        self.on_pivots(|book| {
+            book.file
+                .refresh_pivot_cache(id, japanese)
+                .map_err(|e| message(&e))
+        })
+        .ok()
     }
 
     /// The pivot table `name` of the sheet `si` deleted (its cells emptied): the command that
@@ -666,6 +791,8 @@ fn pivot_json(t: &PivotTable, cache: &PivotCache, file: &umya_spreadsheet::Workb
         "whole": whole,
         "source": cache.source().text(),
         "cacheId": t.cache_id(),
+        "refreshOnLoad": cache.refresh_on_load(),
+        "autoRefresh": cache.auto_refresh() == Some(true),
         "fields": fields,
         "rows": rows,
         "columns": columns,
@@ -835,5 +962,7 @@ pub fn change_of(o: &Json) -> Result<PivotChange> {
             .get("style")
             .map(|s| s.as_str().unwrap_or_default().to_string()),
         rename: text("rename").filter(|n| !n.trim().is_empty()),
+        refresh_on_load: o.get("refreshOnLoad").and_then(Json::as_bool),
+        auto_refresh: o.get("autoRefresh").and_then(Json::as_bool),
     })
 }

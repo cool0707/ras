@@ -42,9 +42,10 @@ impl JsBook {
     #[napi(factory)]
     pub fn open(path: String) -> Result<JsBook> {
         init_lang();
-        Ok(JsBook {
-            inner: book::Book::open(Path::new(&path)).map_err(err)?,
-        })
+        let mut inner = book::Book::open(Path::new(&path)).map_err(err)?;
+        // (Its pivot tables to be refreshed on opening are, as Excel refreshes them.)
+        inner.refresh_on_load();
+        Ok(JsBook { inner })
     }
 
     /// Opens a workbook from the bytes of a file (`toBytes`): `ras test` puts a workbook back
@@ -52,9 +53,9 @@ impl JsBook {
     #[napi(factory)]
     pub fn from_bytes(data: napi::bindgen_prelude::Buffer) -> Result<JsBook> {
         init_lang();
-        Ok(JsBook {
-            inner: book::Book::open_bytes(&data).map_err(err)?,
-        })
+        let mut inner = book::Book::open_bytes(&data).map_err(err)?;
+        inner.refresh_on_load();
+        Ok(JsBook { inner })
     }
 
     /// A new workbook with one sheet.

@@ -525,6 +525,7 @@
         placeCard();
         placeInvalid();
         placePivotList();
+        placePivotHolds();
     }
 
     // Scrolls a cell out from under the headers and into the window (null: that way stays).

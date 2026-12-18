@@ -538,7 +538,17 @@ fn restyle(
 fn edit_on(book: &mut Book, ops: &[Op], tell: bool) -> Result<(Undo, Changes, Vec<usize>)> {
     let mut undo = Undo::of(ops);
     let japanese = japanese(book);
-    let out = as_japanese(japanese, || run_ops(book, ops, &mut undo));
+    // (The pivot caches refreshed when their sources change, 自動更新: what their sources hold
+    // before the edits. Those the edits changed are refreshed with them, undone with them.)
+    let watched = book.auto_sources();
+    let out = as_japanese(japanese, || {
+        run_ops(book, ops, &mut undo)?;
+        if let Some(back) = book.refresh_changed(watched) {
+            undo.steps.push(Step::Command(back));
+            undo.redraw.whole = true;
+        }
+        Ok(())
+    });
     match out {
         Ok(()) => {
             // (What it calculates, before it is calculated.)
