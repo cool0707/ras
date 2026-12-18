@@ -1,0 +1,252 @@
+# The choices of the arguments that take one of a few values (the list shown while a formula is
+# typed, view/js/03-entry.js): FUNCTION:index of the argument (from 0), or @name of the argument
+# (any function's), <TAB>value<TAB>Japanese<TAB>English.
+@basis	0	30/360（NASD 方式）	US (NASD) 30/360
+@basis	1	実際の日数/実際の日数	Actual/actual
+@basis	2	実際の日数/360	Actual/360
+@basis	3	実際の日数/365	Actual/365
+@basis	4	30/360（ヨーロッパ方式）	European 30/360
+@cumulative	TRUE	累積分布関数	Cumulative distribution function
+@cumulative	FALSE	確率密度関数（確率質量関数）	Probability density (mass) function
+@frequency	1	年 1 回	Annual
+@frequency	2	年 2 回	Semiannual
+@frequency	4	年 4 回	Quarterly
+@tails	1	片側分布	One-tailed
+@tails	2	両側分布	Two-tailed
+CUMIPMT:5	0	期末	At the end of the period
+CUMIPMT:5	1	期首	At the beginning of the period
+CUMPRINC:5	0	期末	At the end of the period
+CUMPRINC:5	1	期首	At the beginning of the period
+FV:4	0	期末	At the end of the period
+FV:4	1	期首	At the beginning of the period
+IPMT:5	0	期末	At the end of the period
+IPMT:5	1	期首	At the beginning of the period
+NPER:4	0	期末	At the end of the period
+NPER:4	1	期首	At the beginning of the period
+PMT:4	0	期末	At the end of the period
+PMT:4	1	期首	At the beginning of the period
+PPMT:5	0	期末	At the end of the period
+PPMT:5	1	期首	At the beginning of the period
+PV:4	0	期末	At the end of the period
+PV:4	1	期首	At the beginning of the period
+RATE:4	0	期末	At the end of the period
+RATE:4	1	期首	At the beginning of the period
+T.TEST:3	1	対をなすデータ	Paired
+T.TEST:3	2	等分散の 2 標本	Two-sample equal variance
+T.TEST:3	3	非等分散の 2 標本	Two-sample unequal variance
+TTEST:3	1	対をなすデータ	Paired
+TTEST:3	2	等分散の 2 標本	Two-sample equal variance
+TTEST:3	3	非等分散の 2 標本	Two-sample unequal variance
+MATCH:2	1	以下	Less than
+MATCH:2	0	完全一致	Exact match
+MATCH:2	-1	以上	Greater than
+VLOOKUP:3	TRUE	近似一致	Approximate match
+VLOOKUP:3	FALSE	完全一致	Exact match
+HLOOKUP:3	TRUE	近似一致	Approximate match
+HLOOKUP:3	FALSE	完全一致	Exact match
+XLOOKUP:4	0	完全一致	Exact match
+XLOOKUP:4	-1	完全一致または次に小さい項目	Exact match or next smaller item
+XLOOKUP:4	1	完全一致または次に大きい項目	Exact match or next larger item
+XLOOKUP:4	2	ワイルドカード文字との一致	Wildcard character match
+XLOOKUP:5	1	先頭から末尾へ検索	Search first to last
+XLOOKUP:5	-1	末尾から先頭へ検索	Search last to first
+XLOOKUP:5	2	バイナリ検索（昇順で並べ替え済み）	Binary search (sorted ascending)
+XLOOKUP:5	-2	バイナリ検索（降順で並べ替え済み）	Binary search (sorted descending)
+XMATCH:2	0	完全一致	Exact match
+XMATCH:2	-1	完全一致または次に小さい項目	Exact match or next smaller item
+XMATCH:2	1	完全一致または次に大きい項目	Exact match or next larger item
+XMATCH:2	2	ワイルドカード文字との一致	Wildcard character match
+XMATCH:3	1	先頭から末尾へ検索	Search first to last
+XMATCH:3	-1	末尾から先頭へ検索	Search last to first
+XMATCH:3	2	バイナリ検索（昇順で並べ替え済み）	Binary search (sorted ascending)
+XMATCH:3	-2	バイナリ検索（降順で並べ替え済み）	Binary search (sorted descending)
+TEXTBEFORE:3	0	大文字と小文字を区別する	Case-sensitive
+TEXTBEFORE:3	1	大文字と小文字を区別しない	Case-insensitive
+TEXTAFTER:3	0	大文字と小文字を区別する	Case-sensitive
+TEXTAFTER:3	1	大文字と小文字を区別しない	Case-insensitive
+TEXTSPLIT:4	0	大文字と小文字を区別する	Case-sensitive
+TEXTSPLIT:4	1	大文字と小文字を区別しない	Case-insensitive
+TEXTBEFORE:4	0	末尾と一致させない	Don't match the end
+TEXTBEFORE:4	1	末尾を区切り記号として一致させる	Match the end as a delimiter
+TEXTAFTER:4	0	末尾と一致させない	Don't match the end
+TEXTAFTER:4	1	末尾を区切り記号として一致させる	Match the end as a delimiter
+TEXTJOIN:1	TRUE	空のセルを無視する	Ignore empty cells
+TEXTJOIN:1	FALSE	空のセルを含める	Include empty cells
+TEXTSPLIT:3	FALSE	空の値も作る	Create empty values
+TEXTSPLIT:3	TRUE	連続する区切り記号を 1 つとみなす	Treat consecutive delimiters as one
+ARRAYTOTEXT:1	0	簡潔	Concise
+ARRAYTOTEXT:1	1	制限する	Strict
+VALUETOTEXT:1	0	簡潔	Concise
+VALUETOTEXT:1	1	制限する	Strict
+SUBTOTAL:0	1	AVERAGE	AVERAGE
+SUBTOTAL:0	2	COUNT	COUNT
+SUBTOTAL:0	3	COUNTA	COUNTA
+SUBTOTAL:0	4	MAX	MAX
+SUBTOTAL:0	5	MIN	MIN
+SUBTOTAL:0	6	PRODUCT	PRODUCT
+SUBTOTAL:0	7	STDEV	STDEV
+SUBTOTAL:0	8	STDEVP	STDEVP
+SUBTOTAL:0	9	SUM	SUM
+SUBTOTAL:0	10	VAR	VAR
+SUBTOTAL:0	11	VARP	VARP
+SUBTOTAL:0	101	AVERAGE（非表示の値を無視）	AVERAGE (ignores hidden values)
+SUBTOTAL:0	102	COUNT（非表示の値を無視）	COUNT (ignores hidden values)
+SUBTOTAL:0	103	COUNTA（非表示の値を無視）	COUNTA (ignores hidden values)
+SUBTOTAL:0	104	MAX（非表示の値を無視）	MAX (ignores hidden values)
+SUBTOTAL:0	105	MIN（非表示の値を無視）	MIN (ignores hidden values)
+SUBTOTAL:0	106	PRODUCT（非表示の値を無視）	PRODUCT (ignores hidden values)
+SUBTOTAL:0	107	STDEV（非表示の値を無視）	STDEV (ignores hidden values)
+SUBTOTAL:0	108	STDEVP（非表示の値を無視）	STDEVP (ignores hidden values)
+SUBTOTAL:0	109	SUM（非表示の値を無視）	SUM (ignores hidden values)
+SUBTOTAL:0	110	VAR（非表示の値を無視）	VAR (ignores hidden values)
+SUBTOTAL:0	111	VARP（非表示の値を無視）	VARP (ignores hidden values)
+AGGREGATE:0	1	AVERAGE	AVERAGE
+AGGREGATE:0	2	COUNT	COUNT
+AGGREGATE:0	3	COUNTA	COUNTA
+AGGREGATE:0	4	MAX	MAX
+AGGREGATE:0	5	MIN	MIN
+AGGREGATE:0	6	PRODUCT	PRODUCT
+AGGREGATE:0	7	STDEV.S	STDEV.S
+AGGREGATE:0	8	STDEV.P	STDEV.P
+AGGREGATE:0	9	SUM	SUM
+AGGREGATE:0	10	VAR.S	VAR.S
+AGGREGATE:0	11	VAR.P	VAR.P
+AGGREGATE:0	12	MEDIAN	MEDIAN
+AGGREGATE:0	13	MODE.SNGL	MODE.SNGL
+AGGREGATE:0	14	LARGE	LARGE
+AGGREGATE:0	15	SMALL	SMALL
+AGGREGATE:0	16	PERCENTILE.INC	PERCENTILE.INC
+AGGREGATE:0	17	QUARTILE.INC	QUARTILE.INC
+AGGREGATE:0	18	PERCENTILE.EXC	PERCENTILE.EXC
+AGGREGATE:0	19	QUARTILE.EXC	QUARTILE.EXC
+AGGREGATE:1	0	ネストされた SUBTOTAL 関数と AGGREGATE 関数を無視	Ignore nested SUBTOTAL and AGGREGATE functions
+AGGREGATE:1	1	非表示の行、ネストされた SUBTOTAL 関数と AGGREGATE 関数を無視	Ignore hidden rows, nested SUBTOTAL and AGGREGATE functions
+AGGREGATE:1	2	エラー値、ネストされた SUBTOTAL 関数と AGGREGATE 関数を無視	Ignore error values, nested SUBTOTAL and AGGREGATE functions
+AGGREGATE:1	3	非表示の行、エラー値、ネストされた SUBTOTAL 関数と AGGREGATE 関数を無視	Ignore hidden rows, error values, nested SUBTOTAL and AGGREGATE functions
+AGGREGATE:1	4	何も無視しない	Ignore nothing
+AGGREGATE:1	5	非表示の行を無視	Ignore hidden rows
+AGGREGATE:1	6	エラー値を無視	Ignore error values
+AGGREGATE:1	7	非表示の行とエラー値を無視	Ignore hidden rows and error values
+SORT:2	1	昇順	Ascending
+SORT:2	-1	降順	Descending
+SORTBY:2	1	昇順	Ascending
+SORTBY:2	-1	降順	Descending
+SORTBY:4	1	昇順	Ascending
+SORTBY:4	-1	降順	Descending
+SORTBY:6	1	昇順	Ascending
+SORTBY:6	-1	降順	Descending
+SORTBY:8	1	昇順	Ascending
+SORTBY:8	-1	降順	Descending
+SORT:3	FALSE	行で並べ替え	Sort by row
+SORT:3	TRUE	列で並べ替え	Sort by column
+UNIQUE:1	FALSE	行を比較	Compare rows
+UNIQUE:1	TRUE	列を比較	Compare columns
+UNIQUE:2	FALSE	一意の値すべて	All distinct values
+UNIQUE:2	TRUE	1 回だけ現れる値	Values that occur exactly once
+RANK:2	0	降順	Descending
+RANK:2	1	昇順	Ascending
+RANK.EQ:2	0	降順	Descending
+RANK.EQ:2	1	昇順	Ascending
+RANK.AVG:2	0	降順	Descending
+RANK.AVG:2	1	昇順	Ascending
+WEEKDAY:1	1	1（日曜）～ 7（土曜）	Numbers 1 (Sunday) through 7 (Saturday)
+WEEKDAY:1	2	1（月曜）～ 7（日曜）	Numbers 1 (Monday) through 7 (Sunday)
+WEEKDAY:1	3	0（月曜）～ 6（日曜）	Numbers 0 (Monday) through 6 (Sunday)
+WEEKDAY:1	11	1（月曜）～ 7	Numbers 1 (Monday) through 7
+WEEKDAY:1	12	1（火曜）～ 7	Numbers 1 (Tuesday) through 7
+WEEKDAY:1	13	1（水曜）～ 7	Numbers 1 (Wednesday) through 7
+WEEKDAY:1	14	1（木曜）～ 7	Numbers 1 (Thursday) through 7
+WEEKDAY:1	15	1（金曜）～ 7	Numbers 1 (Friday) through 7
+WEEKDAY:1	16	1（土曜）～ 7	Numbers 1 (Saturday) through 7
+WEEKDAY:1	17	1（日曜）～ 7	Numbers 1 (Sunday) through 7
+WEEKNUM:1	1	日曜日から始まる週	Week begins on Sunday
+WEEKNUM:1	2	月曜日から始まる週	Week begins on Monday
+WEEKNUM:1	11	月曜日から始まる週	Week begins on Monday
+WEEKNUM:1	12	火曜日から始まる週	Week begins on Tuesday
+WEEKNUM:1	13	水曜日から始まる週	Week begins on Wednesday
+WEEKNUM:1	14	木曜日から始まる週	Week begins on Thursday
+WEEKNUM:1	15	金曜日から始まる週	Week begins on Friday
+WEEKNUM:1	16	土曜日から始まる週	Week begins on Saturday
+WEEKNUM:1	17	日曜日から始まる週	Week begins on Sunday
+WEEKNUM:1	21	ISO 8601 の週番号	ISO 8601 week number
+NETWORKDAYS.INTL:2	1	土曜日と日曜日	Saturday, Sunday
+NETWORKDAYS.INTL:2	2	日曜日と月曜日	Sunday, Monday
+NETWORKDAYS.INTL:2	3	月曜日と火曜日	Monday, Tuesday
+NETWORKDAYS.INTL:2	4	火曜日と水曜日	Tuesday, Wednesday
+NETWORKDAYS.INTL:2	5	水曜日と木曜日	Wednesday, Thursday
+NETWORKDAYS.INTL:2	6	木曜日と金曜日	Thursday, Friday
+NETWORKDAYS.INTL:2	7	金曜日と土曜日	Friday, Saturday
+NETWORKDAYS.INTL:2	11	日曜日のみ	Sunday only
+NETWORKDAYS.INTL:2	12	月曜日のみ	Monday only
+NETWORKDAYS.INTL:2	13	火曜日のみ	Tuesday only
+NETWORKDAYS.INTL:2	14	水曜日のみ	Wednesday only
+NETWORKDAYS.INTL:2	15	木曜日のみ	Thursday only
+NETWORKDAYS.INTL:2	16	金曜日のみ	Friday only
+NETWORKDAYS.INTL:2	17	土曜日のみ	Saturday only
+WORKDAY.INTL:2	1	土曜日と日曜日	Saturday, Sunday
+WORKDAY.INTL:2	2	日曜日と月曜日	Sunday, Monday
+WORKDAY.INTL:2	3	月曜日と火曜日	Monday, Tuesday
+WORKDAY.INTL:2	4	火曜日と水曜日	Tuesday, Wednesday
+WORKDAY.INTL:2	5	水曜日と木曜日	Wednesday, Thursday
+WORKDAY.INTL:2	6	木曜日と金曜日	Thursday, Friday
+WORKDAY.INTL:2	7	金曜日と土曜日	Friday, Saturday
+WORKDAY.INTL:2	11	日曜日のみ	Sunday only
+WORKDAY.INTL:2	12	月曜日のみ	Monday only
+WORKDAY.INTL:2	13	火曜日のみ	Tuesday only
+WORKDAY.INTL:2	14	水曜日のみ	Wednesday only
+WORKDAY.INTL:2	15	木曜日のみ	Thursday only
+WORKDAY.INTL:2	16	金曜日のみ	Friday only
+WORKDAY.INTL:2	17	土曜日のみ	Saturday only
+DAYS360:2	FALSE	米国（NASD）方式	U.S. (NASD) method
+DAYS360:2	TRUE	ヨーロッパ方式	European method
+TOCOL:1	0	すべての値を保持	Keep all values
+TOCOL:1	1	空白を無視	Ignore blanks
+TOCOL:1	2	エラーを無視	Ignore errors
+TOCOL:1	3	空白とエラーを無視	Ignore blanks and errors
+TOCOL:2	FALSE	行ごとにスキャン	Scan by row
+TOCOL:2	TRUE	列ごとにスキャン	Scan by column
+TOROW:1	0	すべての値を保持	Keep all values
+TOROW:1	1	空白を無視	Ignore blanks
+TOROW:1	2	エラーを無視	Ignore errors
+TOROW:1	3	空白とエラーを無視	Ignore blanks and errors
+TOROW:2	FALSE	行ごとにスキャン	Scan by row
+TOROW:2	TRUE	列ごとにスキャン	Scan by column
+REGEXTEST:2	0	大文字と小文字を区別する	Case-sensitive
+REGEXTEST:2	1	大文字と小文字を区別しない	Case-insensitive
+REGEXEXTRACT:3	0	大文字と小文字を区別する	Case-sensitive
+REGEXEXTRACT:3	1	大文字と小文字を区別しない	Case-insensitive
+REGEXREPLACE:4	0	大文字と小文字を区別する	Case-sensitive
+REGEXREPLACE:4	1	大文字と小文字を区別しない	Case-insensitive
+REGEXEXTRACT:2	0	最初の一致	First match
+REGEXEXTRACT:2	1	すべての一致	All matches
+REGEXEXTRACT:2	2	最初の一致のキャプチャ グループ	Capture groups of the first match
+TRIMRANGE:1	0	なし	None
+TRIMRANGE:1	1	先頭の空白を削除	Trim leading blanks
+TRIMRANGE:1	2	末尾の空白を削除	Trim trailing blanks
+TRIMRANGE:1	3	先頭と末尾の空白を削除	Trim leading and trailing blanks
+TRIMRANGE:2	0	なし	None
+TRIMRANGE:2	1	先頭の空白を削除	Trim leading blanks
+TRIMRANGE:2	2	末尾の空白を削除	Trim trailing blanks
+TRIMRANGE:2	3	先頭と末尾の空白を削除	Trim leading and trailing blanks
+RANDARRAY:4	FALSE	小数	Decimal numbers
+RANDARRAY:4	TRUE	整数	Whole numbers
+ADDRESS:2	1	絶対参照	Absolute
+ADDRESS:2	2	行は絶対参照、列は相対参照	Absolute row, relative column
+ADDRESS:2	3	行は相対参照、列は絶対参照	Relative row, absolute column
+ADDRESS:2	4	相対参照	Relative
+ADDRESS:3	TRUE	A1 形式	A1 style
+ADDRESS:3	FALSE	R1C1 形式	R1C1 style
+INDIRECT:1	TRUE	A1 形式	A1 style
+INDIRECT:1	FALSE	R1C1 形式	R1C1 style
+CELL:0	"address"	左上隅のセルの参照	Reference of the first cell
+CELL:0	"col"	列番号	Column number
+CELL:0	"color"	負の数を色で表示する書式か	Whether negative values are colored
+CELL:0	"contents"	左上隅のセルの値	Value of the upper-left cell
+CELL:0	"filename"	ファイル名（フルパス）	Filename (full path)
+CELL:0	"format"	表示形式に対応する文字列	Number format code
+CELL:0	"parentheses"	正の数をかっこで囲む書式か	Whether positive values are in parentheses
+CELL:0	"prefix"	文字列の配置に対応する文字	Label prefix
+CELL:0	"protect"	ロックされているか	Whether the cell is locked
+CELL:0	"row"	行番号	Row number
+CELL:0	"type"	データの種類	Type of data
+CELL:0	"width"	列の幅	Column width

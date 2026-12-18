@@ -659,7 +659,7 @@ pub fn view_page(
     if editable {
         data["editable"] = true.into();
         // For the completion of formulas typed into the cells.
-        data["functions"] = view::functions();
+        view::put_functions(&mut data);
         // For the menu and the dialogs of conditional formats.
         data["iconSets"] = view::icon_sets();
         if run {

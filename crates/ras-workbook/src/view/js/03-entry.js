@@ -1619,6 +1619,8 @@
 
     const FUNCTIONS = (data.functions || []).map(([name, sig, desc]) => ({ name, sig, desc }));
     const byName = new Map(FUNCTIONS.map((f) => [f.name, f]));
+    // The values arguments take, by `FUNCTION:index` of the argument: [[value, what it means]].
+    const CHOICES = data.fnChoices || {};
     const fnlist = el("div", "fnlist");
     const fnhint = el("div", "fnhint");
     fnlist.hidden = fnhint.hidden = true;
@@ -1652,9 +1654,12 @@
                 word += ch;
                 continue;
             }
-            if (ch === "(") calls.push({ name: word.toUpperCase(), arg: 0 });
+            if (ch === "(") calls.push({ name: word.toUpperCase(), arg: 0, at: i + 1 });
             else if (ch === ")") calls.pop();
-            else if (ch === "," && calls.length) calls[calls.length - 1].arg++;
+            else if (ch === "," && calls.length) {
+                calls[calls.length - 1].arg++;
+                calls[calls.length - 1].at = i + 1;
+            }
             // ("{" "}" of array constants: commas there are not arguments.)
             else if (ch === "{") calls.push({ name: "{", arg: 0 });
             else if (ch === "}" && calls.length && calls[calls.length - 1].name === "{") calls.pop();
@@ -1675,7 +1680,21 @@
         const w = scan.word;
         const prev = text[scan.wordStart - 1] || "";
         const items = [];
-        if (!scan.inString && w && /^[\p{L}_]/u.test(w) && prev !== "!" && prev !== "$" && !/^[A-Z]{1,3}\d+$/i.test(w) && caret === scan.wordStart + w.length && !/^[\p{L}\p{N}_.]/u.test(text[caret] || "")) {
+        // The values the argument the caret is in takes (MATCH's 1, 0, -1…), while it is empty
+        // or begins one of them: in place of the functions.
+        const inCall = [...scan.calls].reverse().find((c) => c.name !== "{");
+        const choices = !scan.inString && inCall && CHOICES[`${inCall.name.replace(/^_XLFN\./, "")}:${inCall.arg}`];
+        let start = scan.wordStart;
+        if (choices && scan.calls[scan.calls.length - 1] === inCall) {
+            const typed = text.slice(inCall.at, caret);
+            const lead = typed.length - typed.trimStart().length;
+            const so = typed.trim().toUpperCase();
+            if (!/^[\p{L}\p{N}_."-]/u.test(text[caret] || "")) {
+                for (const [value, what] of choices) if (value.toUpperCase().startsWith(so)) items.push({ name: value, fn: false, choice: true, desc: what });
+                start = inCall.at + lead;
+            }
+        }
+        if (!items.length && !scan.inString && w && /^[\p{L}_]/u.test(w) && prev !== "!" && prev !== "$" && !/^[A-Z]{1,3}\d+$/i.test(w) && caret === scan.wordStart + w.length && !/^[\p{L}\p{N}_.]/u.test(text[caret] || "")) {
             const up = w.toUpperCase();
             for (const f of FUNCTIONS) if (f.name.startsWith(up)) items.push({ name: f.name, fn: true, desc: f.desc });
             for (const n of namesOf(view.sheet)) if (n.name.toUpperCase().startsWith(up)) items.push({ name: n.name, fn: false, desc: n.ref });
@@ -1683,7 +1702,7 @@
         if (items.length) {
             const was = assist && assist.items[assist.at] && assist.items[assist.at].name;
             const at = Math.max(0, items.findIndex((x) => x.name === was));
-            assist = { items, at, start: scan.wordStart, end: caret };
+            assist = { items, at, start, end: caret };
             drawList(r);
         } else {
             assist = null;
@@ -1732,18 +1751,19 @@
     function drawList(r) {
         fnlist.textContent = "";
         const shown = assist.items.slice(0, 200);
+        // (As Excel for the web lists them: the description of the one chosen beside it; a
+        // value's meaning beside each.)
         shown.forEach((item, i) => {
             const row = fnlist.appendChild(el("div", i === assist.at ? "item on" : "item"));
-            row.appendChild(el("span", item.fn ? "fx" : "nm", item.fn ? "fx" : T("名", "N")));
+            row.appendChild(el("span", item.fn ? "fx" : item.choice ? "cv" : "nm", item.fn ? "fx" : item.choice ? "" : T("名", "N")));
             row.appendChild(el("span", "name", item.name));
+            if (item.choice || (i === assist.at && item.desc)) row.appendChild(el("span", "what", item.desc));
             row.addEventListener("mousedown", (e) => {
                 e.preventDefault();
                 assist.at = i;
                 complete();
             });
         });
-        const on = assist.items[assist.at];
-        fnlist.appendChild(el("div", "desc", on ? on.desc : ""));
         fnlist.hidden = false;
         Object.assign(fnlist.style, { left: `${Math.max(0, r.left)}px`, top: `${r.bottom + (fnhint.hidden ? 2 : 4 + fnhint.offsetHeight)}px` });
         const row = fnlist.querySelector(".item.on");
