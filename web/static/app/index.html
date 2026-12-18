@@ -34,11 +34,29 @@
   <button id="notice-close" class="notice-close" type="button" aria-label="閉じる" data-i18n-aria-label="Close" title="閉じる" data-i18n-title="Close">×</button>
 </div>
 <main class="webapp-main">
-  <section id="welcome" class="welcome">
-    <h1 data-i18n="Open a workbook made with RAS">RAS で作ったブックを開く</h1>
-    <p data-i18n="Open a macro-enabled workbook written with ras pack --web, or drop it here. Its macros run in this page, without Excel. The workbook is not sent anywhere.">ras pack --web で書き込んだマクロ有効ブックを開くか、ここにドロップしてください。マクロは Excel なしでこのページの中で動きます。ブックはどこにも送られません。</p>
-    <p><button id="welcome-open" class="primary" data-i18n="Open…">開く…</button></p>
-    <p class="welcome-links"><a class="link" href="./" data-i18n="Playground">プレイグラウンド</a></p>
+  <!-- The home, as Excel's: a band of the logo, the name, a blank workbook and 開く…, and under it the workbooks
+       opened lately (kept with their handles: opened again with a click). -->
+  <section id="welcome" class="welcome home">
+    <div class="home-band">
+      <div class="home-band-inner">
+        <img class="home-logo" src="icon.png" alt="" width="40" height="40">
+        <h1 class="home-title">RAS on web</h1>
+        <button id="welcome-new" class="primary home-open" data-i18n="Create a Blank Workbook">空白のブックを作成</button>
+        <button id="welcome-open" class="home-open home-open-file" data-i18n="Open…">開く…</button>
+      </div>
+    </div>
+    <div class="home-body">
+      <div class="home-head">
+        <h2 data-i18n="Recent">最近使ったブック</h2>
+        <input id="recent-filter" class="home-filter" type="search" placeholder="名前でフィルター" data-i18n-placeholder="Filter by name" hidden>
+      </div>
+      <table id="recent" class="recent" hidden>
+        <thead><tr><th data-i18n="Name">名前</th><th class="recent-when" data-i18n="Opened">開いた時刻</th><th class="recent-x"></th></tr></thead>
+        <tbody id="recent-list"></tbody>
+      </table>
+      <p id="recent-empty" class="home-empty" data-i18n="Open a macro-enabled workbook written with ras pack --web, or drop it here. Its macros run in this page, without Excel. The workbook is not sent anywhere.">ras pack --web で書き込んだマクロ有効ブックを開くか、ここにドロップしてください。マクロは Excel なしでこのページの中で動きます。ブックはどこにも送られません。</p>
+      <p class="home-links"><a class="link" href="./" data-i18n="Playground">プレイグラウンド</a></p>
+    </div>
   </section>
   <div id="book-frames" class="book-frames" hidden><iframe id="book" class="book" title="ブック" data-i18n-title="Workbook" sandbox="allow-scripts allow-modals" allow="local-fonts"></iframe></div>
   <!-- A long task (a workbook read, drawn, saved; the macros compiled): the circle turns while it runs. -->

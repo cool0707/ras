@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, debugFormula, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, debugFormula, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -21,6 +21,7 @@ import { versioned } from "../versioned";
 import type { FromWorker, ToWorker } from "../worker";
 import { otherExcels } from "../excels";
 import { lastFolder, mayEdit, mount, remember as rememberFolder, unmountAll, writeBack } from "./folders";
+import { addRecent, mayRead, recentBooks, removeRecent, whenOpened, type Recent } from "./recent";
 
 /** What `readWeb` tells of a workbook. */
 interface WebInfo {
@@ -109,6 +110,7 @@ interface Session {
 
 const TRUSTED = "ras-web:trusted";
 const XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12";
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 let wasmModule: WebAssembly.Module;
 let book: OpenBook | null = null;
@@ -458,6 +460,7 @@ function openFileMenu(frame: Window, x: number, y: number) {
     };
     const sep = () => el("div", "file-sep");
     const items: HTMLElement[] = [
+        item(t("空白のブックを作成", "Create a Blank Workbook"), "", () => void newBook()),
         item(t("開く…", "Open…"), "Ctrl+O", () => void chooseFile()),
         item(t("保存", "Save"), "Ctrl+S", () => void saveBook(), !book),
         item(t("名前を付けて保存…", "Save As…"), "Ctrl+Shift+S", () => void saveBook(true), !book),
@@ -589,6 +592,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     const page = pageFor(web);
     if (page && (await handOver(page, file.name, bytes, handle))) return;
     book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web };
+    if (handle) void addRecent(handle);
     dropSpare();
     startRecording(bytes);
     prepared = { bytes, data, index: JSON.parse(index) as SheetIndex };
@@ -2430,7 +2434,10 @@ async function saveBook(as = false, byMacro = false) {
         // workbook the program changed takes a while to come from its worker.)
         let handle = as ? null : book.handle;
         if (!handle && picker && !byMacro) {
-            handle = await picker({ suggestedName: book.name, types: [{ description: t("Excel マクロ有効ブック", "Excel Macro-Enabled Workbook"), accept: { [XLSM]: [".xlsm"] } }] });
+            // (A workbook without macros, as a blank one, is saved as .xlsx first.)
+            const xlsm = { description: t("Excel マクロ有効ブック", "Excel Macro-Enabled Workbook"), accept: { [XLSM]: [".xlsm"] } };
+            const xlsx = { description: t("Excel ブック", "Excel Workbook"), accept: { [XLSX]: [".xlsx"] } };
+            handle = await picker({ suggestedName: book.name, types: /\.xlsx$/i.test(book.name) ? [xlsx, xlsm] : [xlsm] });
         }
         const saved = await busy(async () => {
             const bytes = await savedBytes();
@@ -2441,8 +2448,9 @@ async function saveBook(as = false, byMacro = false) {
                 await w.close();
                 of.handle = handle;
                 of.name = handle.name;
+                void addRecent(handle);
             } else {
-                download(of.name, bytes, XLSM);
+                download(of.name, bytes, /\.xlsx$/i.test(of.name) ? XLSX : XLSM);
             }
             return true;
         }, t("保存しています…", "Saving…"));
@@ -2462,11 +2470,90 @@ async function chooseFile() {
     const opener = (window as unknown as { showOpenFilePicker?: (o: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
     if (!opener) return $("file").click();
     try {
-        const [handle] = await opener({ types: [{ description: t("Excel ブック", "Excel workbooks"), accept: { [XLSM]: [".xlsm", ".xltm"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }] });
+        const [handle] = await opener({ types: [{ description: t("Excel ブック", "Excel workbooks"), accept: { [XLSM]: [".xlsm", ".xltm"], [XLSX]: [".xlsx"] } }] });
         await openFile(await handle.getFile(), handle);
     } catch (e) {
         if ((e as Error).name !== "AbortError") toast(String((e as Error).message || e));
     }
+}
+
+/** Blank workbooks made in this page (their names: Book1, Book2, … as Excel's). */
+let blanks = 0;
+
+/** A blank workbook (one sheet), opened as a workbook read: saved, it asks where (.xlsx). */
+async function newBook() {
+    const b = Book.create();
+    let bytes: Uint8Array;
+    try {
+        bytes = b.toBytes();
+    } finally {
+        b.free();
+    }
+    await openFile(new File([bytes as Uint8Array<ArrayBuffer>], `Book${++blanks}.xlsx`, { type: XLSX }));
+}
+
+// ---------------------------------------------------------------------------- the home
+
+/** The workbooks opened lately, listed on the home (those of the filter's text). */
+let recents: Recent[] = [];
+
+async function loadRecent() {
+    recents = await recentBooks();
+    renderRecent();
+}
+
+function renderRecent() {
+    const filter = $<HTMLInputElement>("recent-filter");
+    const words = filter.value.trim().toLowerCase();
+    const shown = recents.filter((r) => !words || r.name.toLowerCase().includes(words));
+    const list = $("recent-list");
+    list.replaceChildren(
+        ...shown.map((r) => {
+            const row = el("tr");
+            row.tabIndex = 0;
+            row.title = r.name;
+            const name = el("td");
+            const box = el("div", "recent-name");
+            const macro = /\.xl[st]m$/i.test(r.name);
+            box.append(el("span", macro ? "recent-icon xlsm" : "recent-icon", "X"), el("span", "recent-file", r.name));
+            name.append(box);
+            const when = el("td", "recent-when", whenOpened(r.at, lang === "ja"));
+            const x = el("td", "recent-x");
+            const remove = el("button", "recent-remove", "×");
+            remove.type = "button";
+            remove.title = t("一覧から削除", "Remove from the list");
+            remove.setAttribute("aria-label", remove.title);
+            remove.onclick = (e) => {
+                e.stopPropagation();
+                void removeRecent(r.handle).then(loadRecent);
+            };
+            x.append(remove);
+            row.append(name, when, x);
+            row.onclick = () => void openRecent(r);
+            row.onkeydown = (e) => {
+                if (e.key === "Enter" && e.target === row) void openRecent(r);
+            };
+            return row;
+        }),
+    );
+    $("recent").hidden = !shown.length;
+    filter.hidden = !recents.length;
+    $("recent-empty").hidden = recents.length > 0;
+}
+
+/** A workbook of the list opened again (the browser may ask to read it). */
+async function openRecent(r: Recent) {
+    let file: File;
+    try {
+        if (!(await mayRead(r.handle))) return;
+        file = await r.handle.getFile();
+    } catch (e) {
+        const gone = (e as Error).name === "NotFoundError";
+        toast(gone ? t(`${r.name} が見つかりません。移動または削除された可能性があります。`, `${r.name} was not found: it may have been moved or deleted.`) : String((e as Error).message || e));
+        if (gone) void removeRecent(r.handle).then(loadRecent);
+        return;
+    }
+    await openFile(file, r.handle);
 }
 
 /** The page cross-origin isolated by sw.js (which also gives the worker its policy). */
@@ -2495,6 +2582,9 @@ async function main() {
     await loadVersions();
     renderTitle();
     $("welcome-open").onclick = () => void chooseFile();
+    $("welcome-new").onclick = () => void newBook();
+    $("recent-filter").oninput = renderRecent;
+    void loadRecent();
     // The ファイル menu closes with a click elsewhere (in the workbook's page too: this one is left), Esc.
     document.addEventListener("mousedown", (e) => {
         if (!$("file-menu").contains(e.target as Node)) closeFileMenu();
