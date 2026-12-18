@@ -1462,6 +1462,9 @@ impl Book {
                 if let Some(a) = &o.adjust {
                     j["adjust"] = a.clone();
                 }
+                if let Some(p) = &o.prst {
+                    j["prst"] = json!(p);
+                }
                 if let Some(f) = &o.freeform {
                     j["freeform"] = f.clone();
                 }

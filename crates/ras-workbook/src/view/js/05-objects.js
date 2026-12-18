@@ -1006,6 +1006,8 @@
                 beginObjectDrag(e, box, obj, h);
             });
         }
+        // (The presets, for the shape drawn again as it is sized.)
+        if (obj.prst && editable) loadPreviews();
         // 調整ハンドル: where the shape's adjust values put them.
         const def = obj.adjust;
         if (!def) return;
@@ -1380,11 +1382,25 @@
         // Sized: only a see-through copy of it as it will be (the object hidden meanwhile); of
         // an object of no width or height, its outline (what it draws would be stretched without
         // end).
+        // A preset shape: the copy drawn again at its new size (its outline as the preset makes
+        // it, its line as wide as it is), as it is drawn when it is put; of no width or height
+        // too.
         if (!d.ghost) {
-            d.ghost = f.w >= 1 && f.h >= 1 ? copyOfObject(d.box) : view.layer.appendChild(el("div", "objghost"));
+            const def = presetOf(d.obj);
+            const sized = f.w >= 1 && f.h >= 1;
+            if (def || sized) {
+                d.ghost = copyOfObject(d.box);
+                d.reshape = def ? drawnPaths(d.ghost, def) : null;
+                if (d.reshape) d.reshape.def = def;
+            }
+            if (!d.reshape && !sized) {
+                if (d.ghost) d.ghost.remove();
+                d.ghost = view.layer.appendChild(el("div", "objghost"));
+            }
             d.box.classList.add("sizing");
         }
         Object.assign(d.ghost.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(0, w)}px`, height: `${Math.max(0, h)}px` });
+        if (d.reshape) reshapeCopy(d.ghost, d.reshape, d.obj, Math.max(0, w), Math.max(0, h));
         if (d.obj.chart && window.rasChart && !d.redraw) {
             d.redraw = requestAnimationFrame(() => {
                 d.redraw = 0;
@@ -1499,6 +1515,25 @@
     }
     function placeBox(box, x, y) {
         Object.assign(box.style, { left: `${x}px`, top: `${y}px` });
+    }
+    // The preset a shape is drawn with (with its own adjust values; null for what has none, or
+    // before the presets are read).
+    function presetOf(obj) {
+        if (obj.adjust && obj.adjust.path) return obj.adjust;
+        return obj.prst && previewDefs ? previewDefs[obj.prst] || null : null;
+    }
+    // The copy of a shape (`drawn`: its paths, `drawnPaths`) drawn at w × h (px): its outline
+    // made again in the points of its SVG, so that its corners and its line are not stretched.
+    function reshapeCopy(copy, drawn, obj, w, h) {
+        const svg = copy.querySelector(":scope > .shape > svg, :scope > .refl > .shape > svg");
+        if (!svg) return;
+        const [W, H] = [Math.max(0.01, w * 0.75), Math.max(0.01, h * 0.75)];
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        const def = drawn.def;
+        const adj = adjustValues(def);
+        for (const [p, i] of drawn.paths) p.setAttribute("d", shapeOutline({ ...def, path: [def.path[i]] }, adj, W, H));
+        const g = svg.querySelector(":scope > g");
+        if (g && (obj.flipH || obj.flipV)) g.setAttribute("transform", `translate(${obj.flipH ? W : 0},${obj.flipV ? H : 0}) scale(${obj.flipH ? -1 : 1},${obj.flipV ? -1 : 1})`);
     }
     // A copy of an object's box (without its handles), half seen and not in the mouse's way.
     function copyOfObject(box) {
