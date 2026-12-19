@@ -3033,7 +3033,7 @@ VS Code 拡張のシートプレビューでプロジェクトのブック（`ra
 * **変換できない文:** 取り込みはその文のあるプロシージャ全体を `vba` ブロック（§14.7.4）にするが、ここではその文だけを、実行時エラーを起こす文（`throw new Error("VBA の `…` は変換できないため実行できません（理由）")`）にし、プロシージャの残りは変換する。その文に届くまでの処理は動く。元の VBA の行は、その上に `// VBA: 理由` のコメントとして残す。
 * **コンパイルできないプロシージャ:** 変換したファイルをすべて合わせて型チェックし、取り込みと同じ型に基づく書き換え（§14.7.4）をした後もエラーの残るプロシージャは、`vba` ブロックにする（呼び出すと実行時エラーになる）。`vba` ブロックにできないもの（クラスのメソッド、`Property`）は、本体をエラーを起こす文だけにする。`Declare` した関数を呼ぶプロシージャは `vba` ブロックにせず、その呼び出しがエラーになる。
 * **結果:** 変換したファイルと、モジュールごとの結果（変換したプロシージャ、変換できない文のあるプロシージャとその文・理由、動かないプロシージャ、宣言部で変換できなかったもの）を返す。プロシージャの外（宣言部）にコンパイル エラーが残るときは、何も実行できない（エラーを表示する）。
-* **制限:** フォームの画像は表示しない。Excel 互換レイヤー（§14.10.8）に無いメンバー、`Declare` した DLL 関数、互換レイヤーが代わりを持たない COM オブジェクト（§14.10.5）は実行時エラーになる。`End`（プログラム全体の終了）、`AddressOf`、ユーザー定義型どうしの `LSet` などは「変換できない文」になる。`Option Compare Text` は効かない（文字列の比較は大文字と小文字を区別する）。`Class_Terminate` は呼ばれない。意味論の違い（§14.10.5）はデバッグ実行と同じ。
+* **制限:** フォームの画像は表示しない。Excel 互換レイヤー（§14.10.8）に無いメンバー、`Declare` した DLL 関数、互換レイヤーが代わりを持たない COM オブジェクト（§14.10.5）は実行時エラーになる。`AddressOf`、ユーザー定義型どうしの `LSet` などは「変換できない文」になる。`Class_Terminate` は呼ばれない。意味論の違い（§14.10.5）はデバッグ実行と同じ。
 * **ブロックに書けない流れ（状態機械）:** 取り込みがブロックにできない文（§14.7.3: ブロックの中へ飛ぶ `GoTo`、行番号への `GoTo`、`GoSub` / `Return`、`On n GoTo` / `On n GoSub`、`Resume` / `Resume Next`、決まった形でない `On Error`）のあるプロシージャは、本体を状態機械にする。文の並びを `switch` の `case`（状態）に分け、ジャンプは状態の番号を入れて繰り返しをやり直す（`pc = 3; continue flow;`）。
 
   ```typescript
@@ -3061,6 +3061,11 @@ VS Code 拡張のシートプレビューでプロジェクトのブック（`ra
   * `Err.Number` / `Err.Description` / `Err.Source` は、捕まえたエラーの値を返す（JavaScript での実行では、`catch (e)` で捕まえたエラーと、`try { … } catch { resume; }` の中で失敗した文のエラーを `err` に入れる。`err.clear()`、`On Error`、`Resume` で消える）。
 * **`Err` が消えるとき:** VBA と同じく、`On Error` の文、`Resume`（ブロックにした `Resume <ラベル>` を含む）、ハンドラの中の `Exit Sub` / `Exit Function` / `Exit Property` で `err` を消す。
 * **`Debug.Print`:** VBA と同じ書式で出力する（変換したプロジェクトに足すモジュール `src/RasVbaPrint.ras` の `vbaDebugPrint` を呼ぶ）。数値は前に符号の分の空白（負なら `-`）、後ろに空白 1 つ（`Debug.Print 5` は ` 5 `）、日付は後ろに空白 1 つ、真偽値は `True` / `False`、`Null` は `Null`、`Empty` は空、エラー値は `エラー 2042`。`;` は間に何も入れず、`,` と引数の無い `Tab` は 14 文字ごとの次の桁へ（文字数で数える）、`Spc(n)` は空白 n 個、`Tab(n)` は n 桁目へ（行がそこを過ぎていれば次の行の n 桁目へ）。最後が `;` か `,` の `Debug.Print` は行を終えず、次の `Debug.Print` が同じ行に続ける。Excel 2021（日本語）の `Print #` が書くものと突き合わせている。
+* **`End`:** プログラム全体を終える（`vbaEnd()`。`target.vba-run` のプロジェクトだけで使える関数）。`On Error` のハンドラも `On Error Resume Next` も受け取らず、外から呼んだところ（`ras run`、マクロの一覧、イベント、フォームのボタン、`OnTime`）まで戻って、エラーにせずに終わる。VBA と同じく、モジュールの変数を最初の値に戻し、フォームを `QueryClose`・`Terminate` なしで閉じ、次のマクロでプロジェクトを初期化し直す。
+* **`Option Explicit` の無いモジュール:** 宣言していない名前（型チェックで見つからないもの）は、それを書いたプロシージャごとの変数（`Variant`。最初は `Empty`）にする。呼び出しの形の名前とライブラリの定数の形の名前（`xlUp`・`msoBarPopup` など）は除く。
+* **`Option Compare Text`:** そのモジュールの文字列の比較（`=`・`<>`・`<`・`>`・`<=`・`>=`、`Select Case`、`Like`）と、比較方法を省略した `InStr`・`InStrRev`・`StrComp`・`Replace`・`Split`・`Filter` を、テキストの比較にする（Excel 2021 で確かめたとおり、どれも従う）。テキストの比較は日本語版 Excel と同じく、大文字と小文字、全角と半角、ひらがなとカタカナを区別しない（`vbTextCompare` も同じ）。ほかのモジュールは影響を受けない。
+* **Office・MSForms の部品:** `MSForms.DataObject`（`CreateObject("new:{1C3B4210-F441-11CE-B9EA-00AA006B1A69}")` / `New MSForms.DataObject`。`SetText`・`GetText`・`GetFormat`・`Clear`、`PutInClipboard`・`GetFromClipboard` は実行の中のクリップボード）、`UserForms`（読み込まれているフォーム。0 始まり）、`Application.CommandBars`（メニューとボタンを作って覚えるだけで表示しない。`ShowPopup` は何もしない。ボタンの `Execute` は `OnAction` のマクロを実行する）と `msoBarPopup`・`msoControlButton` などの定数。
+* **`&` でつなぐ値:** 実行時に型の分かる値（`Variant`・`Object` のメンバー）は、VBA の `&` と同じ文字列にする（真偽値は `True` / `False`、`Null` は空。`vbaText`）。
 * **`Optional ByRef`:** 変換したプロジェクトの `ras.toml` は `target.vba-run = true`（`ras run --vba` が作るプロジェクトのためのもの。JavaScript でだけ動かす）にし、RAS では書けない省略可能な `byref` 引数（`E0154`）を許す。省略した引数は、そのプロシージャだけの値（既定値か、型の既定の値）になり、書き換えは捨てられる（VBA と同じ）。
 * **変換が作る名前:** VBA の名前は大文字と小文字を区別せず、VBE はプロジェクト全体で 1 つの綴りにする。変換が作る名前（関数の戻り値の変数 `result`、`Workbook_WindowResize` のハンドラ `onWindowResize`、`arrayBase1` など）は、プロジェクトの VBA の綴り（`Result` があればそれ）に合わせ、ほかのモジュールの公開している名前と大文字・小文字だけが違う名前にはしない（`E0430` にしない）。
 * **Excel との突き合わせ:** `tools/standin-check/vba` の VBA を、Excel で実行した結果と `ras run --vba` の結果で、行の空白まで比べる。既知の違いは数値リテラルの型（VBA は小さい整数が `Integer`、RAS の実行では `Long`）。

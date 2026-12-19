@@ -1571,16 +1571,52 @@ module.exports = function createScripting(rt) {
         },
     };
 
+    /**
+     * `MSForms.DataObject` (`CreateObject("new:{1C3B4210-F441-11CE-B9EA-00AA006B1A69}")`): text
+     * put on a clipboard of the run (`PutInClipboard`) and read back (`GetFromClipboard`).
+     */
+    let clipboardText = null;
+    class DataObject {
+        constructor() {
+            this.$text = null;
+        }
+        get $typeName() {
+            return "DataObject";
+        }
+        SetText(text) {
+            this.$text = rt.cstr(text);
+        }
+        GetText() {
+            // (Nothing in it: VBA's "DataObject:GetText Invalid FORMATETC structure".)
+            if (this.$text === null) fail(-2147221404);
+            return this.$text;
+        }
+        GetFormat() {
+            return this.$text !== null;
+        }
+        Clear() {
+            this.$text = null;
+        }
+        PutInClipboard() {
+            clipboardText = this.$text;
+        }
+        GetFromClipboard() {
+            this.$text = clipboardText;
+        }
+    }
+
     const CLASSES = {
         "scripting.filesystemobject": FileSystemObject,
         "scripting.dictionary": Dictionary,
         "vbscript.regexp": RegExpObject,
         "adodb.stream": Stream,
+        "msforms.dataobject": DataObject,
+        "new:{1c3b4210-f441-11ce-b9ea-00aa006b1a69}": DataObject,
     };
     /** The object a ProgID names, or undefined when it is not one of these. */
     function create(progId) {
         const made = CLASSES[String(progId).trim().toLowerCase()];
         return made === undefined ? undefined : new made();
     }
-    return { create, names: ["Scripting.FileSystemObject", "Scripting.Dictionary", "VBScript.RegExp", "ADODB.Stream"], files };
+    return { create, names: ["Scripting.FileSystemObject", "Scripting.Dictionary", "VBScript.RegExp", "ADODB.Stream", "MSForms.DataObject"], files };
 };

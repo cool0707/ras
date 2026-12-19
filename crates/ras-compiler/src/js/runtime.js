@@ -213,7 +213,47 @@ function noteErr(err) {
 }
 /** A statement failed under `try { } catch { resume; }` (`On Error Resume Next`). */
 function skipped(e) {
+    passEnd(e);
     noteErr(rasError(e));
+}
+/** The value of a `catch (e)` of the program: `End` goes on to the outermost caller. */
+function handled(e) {
+    passEnd(e);
+    return caught(e);
+}
+
+// ---------------------------------------------------------------------------- `End`
+
+/**
+ * VBA's `End` (`vbaEnd()`, only in the VBA of a workbook run as it is, spec §14.10.12): thrown
+ * through every handler of the program to whatever called it from outside (`ras run`, an
+ * event, a form, `OnTime`, a request of the page), which ends quietly and calls `ended`.
+ */
+class RasEnd extends Error {
+    constructor() {
+        super("End");
+        this.name = "RasEnd";
+    }
+}
+function vbaEnd() {
+    throw new RasEnd();
+}
+function isEnd(e) {
+    return e instanceof RasEnd;
+}
+/** A `catch` of the program does not take `End`. */
+function passEnd(e) {
+    if (e instanceof RasEnd) throw e;
+}
+/**
+ * What `End` leaves, as VBA does: the variables of the modules back to their first values, the
+ * forms gone without their events, the project to be initialised again.
+ */
+function ended() {
+    if (formsApi !== null) formsApi.endAll();
+    for (const m of modules.values()) if (m.reset) m.reset();
+    initialised = false;
+    resetAppState();
 }
 
 // ---------------------------------------------------------------------------- values
@@ -547,6 +587,30 @@ function bankersRound(x, digits) {
     const diff = y - floor;
     const r = diff === 0.5 ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(y);
     return r / Math.pow(10, digits || 0) || 0;
+}
+
+/**
+ * A string as VBA's text comparison (`vbTextCompare`, `Option Compare Text`) of Japanese
+ * Excel sees it: without case, full and half width, hiragana and katakana. Each character
+ * stays one, so a position found in it is the position in the string.
+ */
+function textFold(s) {
+    let out = "";
+    for (const ch of String(s)) {
+        const c = ch.charCodeAt(0);
+        let f = ch;
+        if (c >= 0xff01 && c <= 0xff5e) f = String.fromCharCode(c - 0xfee0);
+        else if (c === 0x3000) f = " ";
+        else if (c >= 0xff61 && c <= 0xff9f) {
+            const n = ch.normalize("NFKC");
+            if (n.length === 1) f = n;
+        }
+        const k = f.charCodeAt(0);
+        if (k >= 0x3041 && k <= 0x3096) f = String.fromCharCode(k + 0x60);
+        const lower = f.toLowerCase();
+        out += lower.length === f.length ? lower : f;
+    }
+    return out;
 }
 
 /** Number to string as VBA prints a Double: 15 significant digits, `.` as the separator. */
@@ -1045,7 +1109,8 @@ function contentJa() {
  * `getOpenFilename(...)`, `getSaveAsFilename(...)` (returning `undefined` leaves the answer to
  * the run time); `run(name, args)` for hand-written VBA and `createObject(progId)` (`undefined`:
  * not replaced); `note(text)` for what the run time tells the user; `saved(name, file)` for
- * each workbook saved; `eventError(error, handler)` for an error an event handler did not catch.
+ * each workbook saved; `eventError(error, handler)` for an error an event handler did not catch;
+ * `printSheet({ workbook, project, sheet, how, pages })` for a sheet printed (`PrintOut`).
  */
 const hooks = {};
 /** Something the run time tells the user (`[ras] ...`). */
@@ -1246,8 +1311,13 @@ class Link {
             try {
                 a = { value: this.encode(this.answer(q)) };
             } catch (err) {
-                const e = caught(err);
-                a = { error: { number: e.code, description: e.description, source: e.source } };
+                if (isEnd(err)) {
+                    ended();
+                    a = { value: this.encode(undefined) };
+                } else {
+                    const e = caught(err);
+                    a = { error: { number: e.code, description: e.description, source: e.source } };
+                }
             }
             this.write(`${this.files.reply}${n}`, a);
             count++;
@@ -1540,13 +1610,15 @@ function serveInstance(dir) {
             try {
                 formsApi.doEvents();
             } catch (err) {
-                console.error(require("util").inspect(caught(err)));
+                if (isEnd(err)) ended();
+                else console.error(require("util").inspect(caught(err)));
             }
         }
         try {
             host.runOnTime();
         } catch (err) {
-            console.error(require("util").inspect(caught(err)));
+            if (isEnd(err)) ended();
+            else console.error(require("util").inspect(caught(err)));
         }
         if (config.instance.quit) process.exit(0);
         // The one that started it has ended: so does it.
@@ -2449,6 +2521,29 @@ class Collection {
     }
 }
 
+/** `UserForms`: the forms loaded, from 0. */
+class LoadedForms {
+    get list() {
+        return formsApi === null ? [] : formsApi.loadedForms();
+    }
+    get Count() {
+        return this.list.length;
+    }
+    Item(i) {
+        const f = this.list[i];
+        if (f === undefined) raise(9, String(i));
+        return f;
+    }
+    Add(name) {
+        const f = forms().instance(String(name));
+        if (f && typeof f.$load === "function") f.$load();
+        return f;
+    }
+    [Symbol.iterator]() {
+        return this.list[Symbol.iterator]();
+    }
+}
+
 let scriptingApi = null;
 /** `Scripting.FileSystemObject`, `Scripting.Dictionary`, `VBScript.RegExp` and `ADODB.Stream` without COM (spec §14.10.8). */
 function scripting() {
@@ -2476,6 +2571,8 @@ function createObject(progId) {
 }
 function newHost(namespace, name) {
     if (namespace === "VBA" && name === "Collection") return new Collection();
+    // (`MSForms.DataObject` has no ProgID: COM creates it by its class ID.)
+    if (namespace === "MSForms" && name === "DataObject") return createObject("new:{1C3B4210-F441-11CE-B9EA-00AA006B1A69}");
     return createObject(`${namespace}.${name}`);
 }
 /** A regular expression literal (spec §2.8): a `VBScript.RegExp` with that pattern and the flags `g`, `i`, `m`. */
@@ -2951,6 +3048,9 @@ const vbaImpl = {
     vbObjectError: VB_OBJECT_ERROR,
     dbNull: Null,
     Err: vbaErr,
+    get UserForms() {
+        return new LoadedForms();
+    },
     Debug: {
         Print: (...args) => print(...args.map(str)),
         Assert: (c) => {
@@ -3079,8 +3179,8 @@ const vbaImpl = {
         a = cstr(a);
         b = cstr(b);
         if (mode === 1) {
-            a = a.toLowerCase();
-            b = b.toLowerCase();
+            a = textFold(a);
+            b = textFold(b);
         }
         if (start > a.length) return 0;
         return a.indexOf(b, start - 1) + 1;
@@ -3088,8 +3188,8 @@ const vbaImpl = {
     InStrRev(s, find, start, mode) {
         let [a, b] = [s, find];
         if (mode === 1) {
-            a = a.toLowerCase();
-            b = b.toLowerCase();
+            a = textFold(a);
+            b = textFold(b);
         }
         if (b === "") return start === undefined || start === -1 ? a.length : start;
         const from = start === undefined || start === -1 ? a.length : start;
@@ -3098,9 +3198,19 @@ const vbaImpl = {
     Replace(s, find, rep, start, count, mode) {
         let text = start > 1 ? s.slice(start - 1) : s;
         if (find === "") return text;
-        const flags = mode === 1 ? "gi" : "g";
-        const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
         let left = count === undefined || count < 0 ? Infinity : count;
+        if (mode === 1) {
+            // (Found where the text as text comparison sees it has it; each character stays one.)
+            const [t, f] = [textFold(text), textFold(find)];
+            let out = "";
+            let from = 0;
+            for (let at = t.indexOf(f); at >= 0 && left > 0; at = t.indexOf(f, from), left--) {
+                out += text.slice(from, at) + rep;
+                from = at + f.length;
+            }
+            return out + text.slice(from);
+        }
+        const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g");
         return text.replace(re, (m) => (left-- > 0 ? rep : m));
     },
     Trim: (s) => trim(s, 3),
@@ -3111,8 +3221,8 @@ const vbaImpl = {
     StrComp(a, b, mode) {
         let [x, y] = [cstr(a), cstr(b)];
         if (mode === 1) {
-            x = x.toLowerCase();
-            y = y.toLowerCase();
+            x = textFold(x);
+            y = textFold(y);
         }
         return x < y ? -1 : x > y ? 1 : 0;
     },
@@ -3120,14 +3230,27 @@ const vbaImpl = {
     StrReverse: (s) => [...s].reverse().join(""),
     Space: (n) => repeat(" ", n),
     String: (n, ch) => repeat(typeof ch === "number" ? String.fromCharCode(ch) : cstr(ch).charAt(0), n),
-    Split(s, delimiter, limit) {
+    Split(s, delimiter, limit, mode) {
+        // (Text comparison: the delimiter in any case, split where the folded text has it.)
+        if (mode === 1 && delimiter !== undefined && cstr(delimiter) !== "") {
+            const [t, d, text] = [textFold(cstr(s)), textFold(cstr(delimiter)), cstr(s)];
+            const parts = [];
+            let from = 0;
+            for (let at = t.indexOf(d); at >= 0 && (limit === undefined || limit < 0 || parts.length < limit - 1); at = t.indexOf(d, from)) {
+                parts.push(text.slice(from, at));
+                from = at + d.length;
+            }
+            parts.push(text.slice(from));
+            return parts;
+        }
         const parts = split(s, delimiter === undefined ? " " : cstr(delimiter));
         if (limit === undefined || limit < 0 || parts.length <= limit) return parts;
         const sep = delimiter === undefined ? " " : cstr(delimiter);
         return [...parts.slice(0, limit - 1), parts.slice(limit - 1).join(sep)];
     },
     Join: (a, delimiter) => a.map(cstr).join(delimiter === undefined ? " " : cstr(delimiter)),
-    Filter: (a, text, include) => a.filter((x) => cstr(x).includes(text) === (include === undefined ? true : include)),
+    Filter: (a, text, include, mode) =>
+        a.filter((x) => (mode === 1 ? textFold(cstr(x)).includes(textFold(cstr(text))) : cstr(x).includes(text)) === (include === undefined ? true : include)),
     Asc(s) {
         if (s === "") raise(5);
         return s.charCodeAt(0);
@@ -3414,6 +3537,7 @@ function fireListeners(target, event, cells, onError) {
             const result = l.owner && typeof l.owner.$enter === "function" ? l.owner.$enter(call) : call();
             if (result === false && l.cancel >= 0 && cells[l.cancel]) cells[l.cancel].v = true;
         } catch (err) {
+            passEnd(err);
             onError(err, { target: typeName(target), event: l.event });
         } finally {
             l.busy = false;
@@ -3612,6 +3736,7 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
     // Report an error that escapes the entry point with its RAS frames only. The debugger
     // still stops on it as an uncaught exception before this runs.
     process.on("uncaughtException", (e) => {
+        if (isEnd(e)) return ended();
         console.error(require("util").inspect(caught(e)));
         process.exitCode = 1;
     });
@@ -3619,7 +3744,13 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
     const callable = findCallable(entry);
     if (callable !== null && (args !== null || !entries().some((e) => e.toLowerCase() === String(entry).toLowerCase()))) {
         ensureInit();
-        const out = callWith(callable, args || []);
+        let out;
+        try {
+            out = callWith(callable, args || []);
+        } catch (err) {
+            if (!isEnd(err)) throw err;
+            ended();
+        }
         if (formsApi !== null) formsApi.idle();
         return out;
     }
@@ -3632,6 +3763,9 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
     let result;
     try {
         result = f();
+    } catch (err) {
+        if (!isEnd(err)) throw err;
+        ended();
     } finally {
         module.exports.breakOnEntry = false;
     }
@@ -3772,7 +3906,8 @@ function ribbonCalls(m, failed) {
         try {
             call(m.onLoad, [ribbonUi]);
         } catch (err) {
-            failed(caught(err), { target: "Ribbon", event: String(m.onLoad) });
+            if (isEnd(err)) ended();
+            else failed(caught(err), { target: "Ribbon", event: String(m.onLoad) });
         }
     }
     const values = {};
@@ -3786,7 +3921,8 @@ function ribbonCalls(m, failed) {
                 values[c.key] = ribbonValue(call(c.callback, [control(c), ...(c.args || [])]));
             }
         } catch (err) {
-            failed(caught(err), { target: "Ribbon", event: String(c.callback || (c.items && c.items.count)) });
+            if (isEnd(err)) ended();
+            else failed(caught(err), { target: "Ribbon", event: String(c.callback || (c.items && c.items.count)) });
         }
     }
     if (m.action) call(m.action.callback, [control(m.action), ...(m.action.args || [])]);
@@ -3902,6 +4038,7 @@ function serve(dir) {
         try {
             h.fn((args || []).map((v) => ({ v })));
         } catch (err) {
+            if (isEnd(err)) return ended();
             const e = caught(err);
             hooks.eventError(e, h);
         }
@@ -3922,9 +4059,14 @@ function serve(dir) {
             Object.assign(reply, op(m) || {});
             if (formsApi !== null) formsApi.idle();
         } catch (err) {
-            const e = caught(err);
-            reply.ok = false;
-            reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+            if (isEnd(err)) {
+                // (`End`: the macro ended, nothing failed.)
+                ended();
+            } else {
+                const e = caught(err);
+                reply.ok = false;
+                reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+            }
         }
         answer(finish(reply));
         arm();
@@ -3937,8 +4079,8 @@ function serve(dir) {
             // rules return.)
             host.settleRules();
         } catch (err) {
-            const e = caught(err);
-            console.error(`[ras] ${e.description}`);
+            if (isEnd(err)) ended();
+            else console.error(`[ras] ${caught(err).description}`);
         }
         try {
             host.saveSnapshot(dir);
@@ -3976,9 +4118,13 @@ function serve(dir) {
                 ensureInit();
                 called = host.runOnTime();
             } catch (err) {
-                const e = caught(err);
-                reply.ok = false;
-                reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+                if (isEnd(err)) {
+                    ended();
+                } else {
+                    const e = caught(err);
+                    reply.ok = false;
+                    reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+                }
             }
             // (The timer may come a little early, before anything is due: no reply then.)
             if (called > 0) answer(finish(reply));
@@ -4011,6 +4157,7 @@ function runEvents(list) {
         try {
             h.fn((args || []).map((v) => ({ v })));
         } catch (err) {
+            if (isEnd(err)) return ended();
             hooks.eventError(caught(err), h);
         }
     });
@@ -4245,6 +4392,7 @@ module.exports = {
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
+    vbaEnd, isEnd, handled, passEnd, ended, RasEnd,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, udfs, setUdfRunner, udfArgValue, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,

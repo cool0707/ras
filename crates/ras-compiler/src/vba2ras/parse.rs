@@ -195,8 +195,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if kw("Option") {
-                // (`Option Base 1` is read by the emitter; `Option Explicit` has no counterpart.)
-                if self.starts_with(&["Option", "Compare", "Text"]) {
+                // (`Option Base 1` is read by the emitter; `Option Explicit` has no counterpart.
+                // Run as it is, `Option Compare Text` is: the emitter compares as text.)
+                if self.starts_with(&["Option", "Compare", "Text"]) && !self.run {
                     items.push(Item::Todo {
                         from: start,
                         to: start,
@@ -987,6 +988,18 @@ impl<'a> Parser<'a> {
             self.ti += 1;
             self.end_of_stmt()?;
             return Ok(StmtKind::Stop);
+        }
+        let alone = self
+            .peek_at(1)
+            .is_none_or(|t| *t == Tok::Colon || t.is_kw("Else"));
+        // Run as it is: the whole program ends (`vbaEnd()`, `target.vba-run`).
+        if kw("End") && alone && self.run {
+            self.ti += 1;
+            self.end_of_stmt()?;
+            return Ok(StmtKind::Call(Expr::Call(
+                Box::new(Expr::Ident("vbaEnd".into(), None)),
+                Vec::new(),
+            )));
         }
         if kw("End") && self.peek_at(1).is_none_or(|t| *t == Tok::Colon) {
             return Err(ras_i18n::tr!(

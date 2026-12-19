@@ -105,3 +105,26 @@ counted
 3 3 True
 8 kept
 False True 1 n1
+== Implicit.Undeclared
+total 6
+unset True
+other True
+after 6
+== Ending.Ends
+count 1
+inner
+== Compare.Texts
+True True True False
+3 3 0
+4 0 1
+True True
+xxbB 2 1
+select text
+True True True
+binary False 0
+== OfficeParts.Parts
+text False
+copied text True
+forms 0
+RasCheckPopup 1 Copy 5 1
+after delete 5

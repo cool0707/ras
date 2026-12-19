@@ -30,9 +30,9 @@ Private Function Flagged(ByRef rowsOut() As Boolean) As Long
     Flagged = 3
 End Function
 
-Private Function Found(ByVal key As String, Optional ByRef count As Long = 5, Optional ByRef note As String) As Boolean
-    count = count + 1
-    note = "n" & count
+Private Function Found(ByVal key As String, Optional ByRef times As Long = 5, Optional ByRef note As String) As Boolean
+    times = times + 1
+    note = "n" & times
     Found = (key = "b")
 End Function
 

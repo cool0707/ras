@@ -333,7 +333,10 @@ End Function
             Remove-Item $printed -ErrorAction SilentlyContinue
             $wb = $xl.Workbooks.Open($run)
             $xl.DisplayAlerts = $false
-            [void]$xl.Run("Run.xlsm!RasCapture.RasRun", $entry, $printed)
+            # `End` in the macro: Excel's Run fails with 0x800A9C68 (the files are closed, what
+            # was printed is there).
+            try { [void]$xl.Run("Run.xlsm!RasCapture.RasRun", $entry, $printed) }
+            catch { if ("$_" -notmatch "800A9C68") { throw } }
             $excelBook = Join-Path $Out "excel\$name.xlsm"
             try { $wb.SaveCopyAs($excelBook) } catch { Write-Host "  SaveCopyAs: $_" -ForegroundColor Yellow }
             foreach ($open in @($xl.Workbooks)) { $open.Close($false) }

@@ -165,6 +165,9 @@ struct Unit {
     form: Option<FormDecl>,
     /// The procedures to keep as VBA: their conversion does not compile.
     keep: Vec<String>,
+    /// The names its procedures use without declaring them (a module without `Option
+    /// Explicit`): variables of each procedure that writes them, as VBA makes them.
+    implicit: Vec<String>,
     converted: vba2ras::Converted,
     warnings: Vec<String>,
 }
@@ -184,7 +187,8 @@ impl Unit {
             },
             ImportKind::Standard => Target::Standard,
         };
-        self.converted = vba2ras::convert_running(&self.code, &target, peers, &self.keep);
+        self.converted =
+            vba2ras::convert_running(&self.code, &target, peers, &self.keep, &self.implicit);
     }
 
     /// The procedure of the VBA the line `line` (1-based) of the converted file is in.
@@ -203,6 +207,18 @@ fn code_pane(code: &str) -> String {
         .skip_while(|l| l.starts_with("Attribute ") || l.starts_with("VERSION "))
         .map(|l| format!("{l}\n"))
         .collect()
+}
+
+/// Whether `name` can be a variable that VBA makes up: a name, not a constant of a library
+/// (`xlUp`, `vbYes`, `msoBarPopup`, `fmAlignLeft`, `adOpenStatic`).
+fn is_variable_name(name: &str) -> bool {
+    let library = ["xl", "vb", "mso", "fm", "ad"].iter().any(|p| {
+        name.strip_prefix(p)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+    });
+    !library
+        && name.chars().next().is_some_and(|c| !c.is_ascii_digit())
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 fn has_code(code: &str) -> bool {
@@ -315,6 +331,7 @@ pub fn convert(source: &Source) -> Converted {
             code,
             form: None,
             keep: Vec::new(),
+            implicit: Vec::new(),
             converted: vba2ras::Converted::default(),
             warnings: Vec::new(),
         };
@@ -476,7 +493,33 @@ pub fn convert(source: &Source) -> Converted {
         let Some(prog) = prog else { break };
         errors.clear();
         let mut kept = false;
+        let mut declared = false;
+        let mut keep: Vec<(String, String)> = Vec::new();
         for d in prog.diagnostics.iter().filter(|d| d.is_error()) {
+            // A name nothing declares, in a module without `Option Explicit`: a variable, as
+            // VBA makes it (`Case Default` is `Case Empty`). Not a call of a procedure that
+            // is not there, nor a constant of a library (`msoBarPopup`): VBA knows those.
+            if d.code == "E0201" {
+                if let Some(md) = d.module.map(|m| &prog.modules[m]) {
+                    let from = u32::from(d.span.start()) as usize;
+                    let to = u32::from(d.span.end()) as usize;
+                    let name = md.text.get(from..to).unwrap_or_default().to_string();
+                    let called = md.text[to.min(md.text.len())..]
+                        .trim_start()
+                        .starts_with('(');
+                    if let Some(unit) = units.iter_mut().find(|u| u.path == md.rel_path) {
+                        if !vba2ras::option_explicit(&unit.code)
+                            && is_variable_name(&name)
+                            && !called
+                            && !unit.implicit.iter().any(|n| n.eq_ignore_ascii_case(&name))
+                        {
+                            unit.implicit.push(name);
+                            declared = true;
+                            continue;
+                        }
+                    }
+                }
+            }
             let located = d.module.map(|m| &prog.modules[m]).map(|md| {
                 let line = line_of(&md.text, u32::from(d.span.start()) as usize);
                 (md.rel_path.clone(), line)
@@ -496,15 +539,28 @@ pub fn convert(source: &Source) -> Converted {
                 continue;
             };
             if !unit.keep.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
-                unit.keep.push(name);
-                kept = true;
+                keep.push((path, name));
             }
         }
-        if errors.is_empty() || !kept || round == 11 {
+        // (Not while names were declared: the procedures are checked again with them.)
+        if !declared {
+            for (path, name) in keep {
+                if let Some(unit) = units.iter_mut().find(|u| u.path == path) {
+                    if !unit.keep.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+                        unit.keep.push(name);
+                        kept = true;
+                    }
+                }
+            }
+        }
+        if errors.is_empty() || !(kept || declared) || round == 11 {
             break;
         }
         // (The corrections are made again: they are the same for what did not change.)
-        for u in units.iter_mut().filter(|u| !u.keep.is_empty()) {
+        for u in units
+            .iter_mut()
+            .filter(|u| !u.keep.is_empty() || !u.implicit.is_empty())
+        {
             u.convert(&peers);
         }
     }

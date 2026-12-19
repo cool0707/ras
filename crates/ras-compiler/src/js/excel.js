@@ -191,11 +191,107 @@ module.exports = function createExcel(rt, addon, options) {
         throw new RasError(L("インデックスが有効範囲にありません。", "Subscript out of range"), 9, "RAS");
     }
 
+    /**
+     * `Application.CommandBars`: menus and their buttons made and kept, never shown (there is
+     * no menu of Excel here; `ShowPopup` does nothing). A control's `Execute` runs its `OnAction`.
+     */
+    class CommandBarControls {
+        constructor(parent) {
+            this.$items = [];
+            this.$parent = parent;
+        }
+        get Count() {
+            return this.$items.length;
+        }
+        Item(k) {
+            const c = typeof k === "number" ? this.$items[k - 1] : this.$items.find((x) => sameName(x.Caption, k) || sameName(x.Tag, k));
+            if (c === undefined) raiseIndex();
+            return c;
+        }
+        Add(type, id, parameter, before) {
+            const c = new CommandBarControl(type === undefined ? 1 : rt.toInt(type), this);
+            if (typeof before === "number" && before >= 1 && before <= this.$items.length) this.$items.splice(before - 1, 0, c);
+            else this.$items.push(c);
+            return c;
+        }
+        [Symbol.iterator]() {
+            return this.$items[Symbol.iterator]();
+        }
+    }
+    class CommandBarControl {
+        constructor(type, owner) {
+            this.Type = type;
+            this.$owner = owner;
+            Object.assign(this, { Caption: "", OnAction: "", FaceId: 0, Tag: "", Parameter: "", TooltipText: "", Enabled: true, Visible: true, BeginGroup: false, Style: 0 });
+            this.Controls = new CommandBarControls(this);
+        }
+        get $typeName() {
+            return this.Type === 10 ? "CommandBarPopup" : "CommandBarButton";
+        }
+        Delete() {
+            const at = this.$owner.$items.indexOf(this);
+            if (at >= 0) this.$owner.$items.splice(at, 1);
+        }
+        Execute() {
+            if (this.OnAction) app.Run(this.OnAction);
+        }
+    }
+    class CommandBar {
+        constructor(name, position, owner) {
+            Object.assign(this, { Name: name, NameLocal: name, Position: position, Visible: false, Enabled: true });
+            this.$owner = owner;
+            this.Controls = new CommandBarControls(this);
+        }
+        get $typeName() {
+            return "CommandBar";
+        }
+        ShowPopup() {}
+        Delete() {
+            const at = this.$owner.$bars.indexOf(this);
+            if (at >= 0) this.$owner.$bars.splice(at, 1);
+        }
+        FindControl(type, id, tag) {
+            return this.Controls.$items.find((c) => (tag === undefined || sameName(c.Tag, tag)) && (type === undefined || c.Type === type)) || null;
+        }
+    }
+    class CommandBars {
+        constructor() {
+            this.$bars = [];
+        }
+        get $typeName() {
+            return "CommandBars";
+        }
+        get Count() {
+            return this.$bars.length;
+        }
+        Item(k) {
+            const b = typeof k === "number" ? this.$bars[k - 1] : this.$bars.find((x) => sameName(x.Name, k));
+            if (b === undefined) throw new RasError(L("プロシージャの呼び出し、または引数が不正です。", "Invalid procedure call or argument"), 5, "RAS");
+            return b;
+        }
+        Add(name, position, menuBar, temporary) {
+            const b = new CommandBar(name === undefined ? `Custom ${this.$bars.length + 1}` : rt.cstr(name), position === undefined ? 4 : rt.toInt(position), this);
+            this.$bars.push(b);
+            return b;
+        }
+        FindControl(type, id, tag) {
+            for (const b of this.$bars) {
+                const c = b.FindControl(type, id, tag);
+                if (c !== null) return c;
+            }
+            return null;
+        }
+        [Symbol.iterator]() {
+            return this.$bars[Symbol.iterator]();
+        }
+    }
+
     /** A sheet printed (`how`: "print" or "preview"), pages `from` to `to` when given. */
     function printSheet(ws, how, from, to) {
         const sheet = ws.Name;
         const pages = from !== undefined || to !== undefined ? { from: from === undefined ? 1 : rt.toInt(from), to: to === undefined ? null : rt.toInt(to) } : null;
-        if (hooks.print && hooks.print({ workbook: ws.$wb.$name, project: !!ws.$wb.$project, sheet, how, pages }) !== undefined) return true;
+        // (`printSheet`, not `print`: that one takes the lines of `debug.print`.)
+        if (hooks.printSheet && hooks.printSheet({ workbook: ws.$wb.$name, project: !!ws.$wb.$project, sheet, how, pages }) !== undefined) return true;
         console.log(`[${how === "preview" ? "PrintPreview" : "PrintOut"}] ${ws.$wb.$name}!${sheet}`);
         return true;
     }
@@ -413,6 +509,8 @@ module.exports = function createExcel(rt, addon, options) {
         return cells;
     }
     function failed(err, h) {
+        // (`End` in a handler ends the whole program, the macro that raised the event too.)
+        rt.passEnd(err);
         const e = rt.caught(err);
         const at = e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : "";
         if (hooks.eventError) hooks.eventError(e, h);
@@ -6293,6 +6391,10 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Hwnd() {
             return 0;
+        }
+        get CommandBars() {
+            if (!this.$commandBars) this.$commandBars = new CommandBars();
+            return this.$commandBars;
         }
         /** `Ready`: a call that comes from another program waits until Excel is not busy, so it is ready then. */
         get Ready() {

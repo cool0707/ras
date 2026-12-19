@@ -1768,6 +1768,7 @@ impl<'p> Gen<'p> {
             ConsoleTimeEnd => format!("$rt.consoleTimeLog({}, true)", arg(0, "\"default\"")),
             WaitUntil => format!("$rt.waitUntil({argv})"),
             YieldNow => "$rt.yieldNow()".into(),
+            VbaEnd => "$rt.vbaEnd()".into(),
             PlatformIs64 => "$rt.is64()".into(),
             PlatformIsVba7 => "true".into(),
             FormShowModal => {

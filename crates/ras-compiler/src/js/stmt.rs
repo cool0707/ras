@@ -400,10 +400,14 @@ impl<'p> Gen<'p> {
                         .get(&u32::from(p.span.start()))
                         .map(|&l| self.local_name(l))
                         .unwrap_or_else(|| js_ident(&p.text));
+                    // (`End` of VBA run as it is is not the program's to catch.)
                     self.w("} catch ($e) {");
-                    self.wm(c.span, format!("    const {name} = $rt.caught($e);"));
+                    self.wm(c.span, format!("    const {name} = $rt.handled($e);"));
                 }
-                None => self.w("} catch {"),
+                None => {
+                    self.w("} catch ($e) {");
+                    self.w("    $rt.passEnd($e);");
+                }
             }
             self.indent += 1;
             self.stmts(&c.body.stmts);

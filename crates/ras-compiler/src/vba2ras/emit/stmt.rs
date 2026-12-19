@@ -568,6 +568,38 @@ impl Emitter<'_> {
         };
         let mut conds = Vec::new();
         for item in items {
+            // `Option Compare Text` (run as it is): strings compare as text.
+            if self.compare_text {
+                let f = self.support("vbaTextCompare");
+                let c = match item {
+                    CaseItem::Value(v) => self
+                        .value_expr(v)
+                        .map(|(t, _)| format!("{f}({subj_text}, {t}) == 0")),
+                    CaseItem::Range(a, b) => self.value_expr(a).and_then(|(a, _)| {
+                        self.value_expr(b).map(|(b, _)| {
+                            format!("({f}({subj_text}, {a}) >= 0 && {f}({subj_text}, {b}) <= 0)")
+                        })
+                    }),
+                    CaseItem::Is(op, v) => {
+                        let op = match op.as_str() {
+                            "=" => "==",
+                            "<>" => "!=",
+                            other => other,
+                        }
+                        .to_string();
+                        self.value_expr(v)
+                            .map(|(t, _)| format!("{f}({subj_text}, {t}) {op} 0"))
+                    }
+                };
+                match c {
+                    Ok(c) => conds.push(c),
+                    Err(reason) => {
+                        self.todo(s.line, s.line, &reason);
+                        conds.push("false".into());
+                    }
+                }
+                continue;
+            }
             let c = match item {
                 CaseItem::Value(v) => self
                     .expr(v)
@@ -618,6 +650,11 @@ impl Emitter<'_> {
         let subj_text = match self.select_subject(subject) {
             Ok((text, init)) => {
                 if let Some(init) = init {
+                    // (`Select Case Empty`: a constant that is `null` says its type.)
+                    let init = match init.strip_suffix(" = null") {
+                        Some(name) => format!("{name}: any = null"),
+                        None => init,
+                    };
                     self.line(format!("const {init};"));
                 }
                 text

@@ -718,6 +718,8 @@ impl<'p> Gen<'p> {
         let prog = self.prog;
         let md = &prog.modules[self.module];
         // Module-level variables.
+        // (VBA run as it is: `End` sets them back to what they start with, `reset`.)
+        let mut resets: Vec<String> = Vec::new();
         for &v in &md.vars {
             let d = &prog.vars[v];
             if d.declared {
@@ -730,6 +732,9 @@ impl<'p> Gen<'p> {
                 Some(ConstVal::Bool(b)) => b.to_string(),
                 None => self.zero(&d.ty),
             };
+            if prog.config.target.vba_run && !d.is_const {
+                resets.push(format!("{} = {init};", js_ident(&d.name)));
+            }
             self.w(format!("let {} = {init};", js_ident(&d.name)));
         }
         // The variables of the modules of `vba/` it imports start with the zero of their type.
@@ -953,6 +958,9 @@ impl<'p> Gen<'p> {
             ));
         }
         self.w(format!("    init: {init},"));
+        if !resets.is_empty() {
+            self.w(format!("    reset: () => {{ {} }},", resets.join(" ")));
+        }
         self.w(format!("    inits: [{}],", inits.join(", ")));
         self.w(format!("    entries: {{ {entries} }},"));
         self.w(format!("    macros: [{macros}],"));

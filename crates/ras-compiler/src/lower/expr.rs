@@ -3160,6 +3160,7 @@ impl<'p> Lowerer<'p> {
                 c
             }
             YieldNow => return stmt(self, "RAS_YieldNow", vec![]),
+            VbaEnd => return stmt(self, "End", vec![]),
             PlatformIs64 => call("RAS_Is64", vec![]),
             PlatformIsVba7 => call("RAS_IsVBA7", vec![]),
             RangeToArray => call("RAS_Read2D", vec![self.expr(recv?)]),

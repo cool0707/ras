@@ -835,6 +835,12 @@ pub const PROG_IDS: &[(&str, &str, &str)] = &[
     ("Scripting.Dictionary", "Scripting", "Dictionary"),
     ("VBScript.RegExp", "VBScript", "RegExp"),
     ("ADODB.Stream", "ADODB", "Stream"),
+    // (No ProgID: VBA's `CreateObject` takes its class ID.)
+    (
+        "new:{1C3B4210-F441-11CE-B9EA-00AA006B1A69}",
+        "MSForms",
+        "DataObject",
+    ),
 ];
 
 /// The ProgID of a host class of namespace `namespace`, when it has one.

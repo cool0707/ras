@@ -129,7 +129,7 @@ pub struct PublicName {
 /// Converts a module of VBA (its code pane, without `Attribute` lines). Names that the
 /// `peers` make public are imported from them.
 pub fn convert(vba: &str, target: &Target, peers: &[Peer]) -> Converted {
-    convert_with(vba, target, peers, None, false)
+    convert_with(vba, target, peers, None, false, &[])
 }
 
 /// The module (its key in `src/`) that [`convert_running`] imports `vbaDebugPrint` from:
@@ -172,6 +172,38 @@ function rvpItem(rvpValue: any): string {
     return `${rvpValue}`;
 }
 
+/** `Option Compare Text`: strings compared as text (`StrComp(…, vbTextCompare)`), anything else as it is. */
+export function vbaTextCompare(rvpA: any, rvpB: any): int {
+    if (typeof rvpA == "String" && typeof rvpB == "String") {
+        return strComp(rvpA, rvpB, vbTextCompare);
+    }
+    if (rvpA == rvpB) {
+        return 0;
+    }
+    return rvpA < rvpB ? -1 : 1;
+}
+
+/** A value joined with `&`: what VBA's `&` makes of it. */
+export function vbaText(rvpValue: any): string {
+    if (typeof rvpValue == "Boolean") {
+        return cStr(rvpValue);
+    }
+    if (isNull(rvpValue)) {
+        return "";
+    }
+    return `${rvpValue}`;
+}
+
+/** `Like` under `Option Compare Text`: without case, width and kana. */
+export function vbaLikeText(rvpText: any, rvpPattern: any): boolean {
+    return like(vbaTextFold(cStr(rvpText)), vbaTextFold(cStr(rvpPattern)));
+}
+
+/** A string as text comparison sees it: katakana, narrow, lower case. */
+function vbaTextFold(rvpText: string): string {
+    return lCase(strConv(strConv(rvpText, vbKatakana), vbNarrow));
+}
+
 /** The items (`rvpKinds`: `v` a value, `s` `Spc(n)`, `t` `Tab(n)`, `,` the next column). */
 export function vbaDebugPrint(rvpItems: any[], rvpKinds: string, rvpNewline: boolean) {
     let rvpLine: string = rvpPending;
@@ -206,8 +238,16 @@ export function vbaDebugPrint(rvpItems: any[], rvpKinds: string, rvpNewline: boo
 /// raises an error when it is reached, and the rest of its procedure is converted
 /// ([`Converted::stubs`]). A procedure named in `keep` stays VBA (calling it raises an error);
 /// one that cannot stay VBA (of a class, a `Property`) gets a body that raises an error.
-pub fn convert_running(vba: &str, target: &Target, peers: &[Peer], keep: &[String]) -> Converted {
-    convert_with(vba, target, peers, Some(keep), true)
+/// `implicit`: names (of a module without `Option Explicit`) that the procedures use without
+/// declaring them; each procedure that writes one declares it, as VBA does.
+pub fn convert_running(
+    vba: &str,
+    target: &Target,
+    peers: &[Peer],
+    keep: &[String],
+    implicit: &[String],
+) -> Converted {
+    convert_with(vba, target, peers, Some(keep), true, implicit)
 }
 
 /// [`convert`] for the take-over of a workbook's VBA (spec §14.7.4): what RAS cannot express
@@ -216,7 +256,7 @@ pub fn convert_running(vba: &str, target: &Target, peers: &[Peer], keep: &[Strin
 /// conversion did not compile), each as a `` vba`…` `` block with a `declare function` for
 /// the code that calls it.
 pub fn convert_keeping(vba: &str, target: &Target, peers: &[Peer], keep: &[String]) -> Converted {
-    convert_with(vba, target, peers, Some(keep), false)
+    convert_with(vba, target, peers, Some(keep), false, &[])
 }
 
 fn convert_with(
@@ -225,6 +265,7 @@ fn convert_with(
     peers: &[Peer],
     keep: Option<&[String]>,
     run: bool,
+    implicit: &[String],
 ) -> Converted {
     if vba.trim().is_empty() {
         return Converted::default();
@@ -245,6 +286,12 @@ fn convert_with(
     let mut em = Emitter::new(&host, *target, peers, &lines);
     em.fallback = keep.is_some();
     em.run = run;
+    em.implicit = implicit.iter().map(|n| n.to_lowercase()).collect();
+    em.compare_text = run
+        && lines.iter().any(|l| {
+            matches!(l.toks.as_slice(), [a, b, c]
+                if a.is_kw("Option") && b.is_kw("Compare") && c.is_kw("Text"))
+        });
     em.keep = keep
         .unwrap_or_default()
         .iter()
@@ -253,6 +300,14 @@ fn convert_with(
     em.with_events = parser.with_events;
     em.module(&items);
     em.finish()
+}
+
+/// Whether a module of VBA says `Option Explicit` (without it, VBA takes a name it does not
+/// know for a variable).
+pub fn option_explicit(vba: &str) -> bool {
+    logical_lines(vba)
+        .iter()
+        .any(|l| matches!(l.toks.as_slice(), [a, b] if a.is_kw("Option") && b.is_kw("Explicit")))
 }
 
 /// The names a module of VBA writes, each once, as it spells them (for a [`Peer`]).

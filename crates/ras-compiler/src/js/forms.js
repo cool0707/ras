@@ -1355,6 +1355,18 @@ module.exports = function install(rt) {
             this.$unload();
             return true;
         }
+        /** Gone by `End`: without `QueryClose` and `Terminate`, as in VBA. */
+        $end() {
+            if (!this.$loaded) return;
+            if (this.$visible) {
+                this.$visible = false;
+                host().send({ t: "unload", id: this.$id });
+            }
+            rt.unlistenOwner(this);
+            this.$loaded = false;
+            loaded.delete(this);
+            if (this.$entry.instance === this) this.$entry.instance = null;
+        }
         $unload() {
             if (!this.$loaded) return;
             if (this.$visible) {
@@ -1488,6 +1500,8 @@ module.exports = function install(rt) {
      * on (`RAS_EventError`); here it goes to the debug console and to the form's panel.
      */
     function reportError(form, where, err) {
+        // (`End` goes on to whatever called the program from outside.)
+        rt.passEnd(err);
         const e = rt.caught(err);
         const at = e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : "";
         const text = `${where}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${at}`;
@@ -1739,5 +1753,13 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
             return { $picture: data, Handle: 1, Type: 1 };
         },
     };
-    return { register, names, instance, create, idle, doEvents, relay, msforms, UserForm };
+    /** `End`: every form goes (`ended`). */
+    function endAll() {
+        for (const f of [...loaded]) f.$end();
+    }
+    /** The forms loaded, in the order they were loaded (`UserForms`). */
+    function loadedForms() {
+        return [...loaded];
+    }
+    return { register, names, instance, create, idle, doEvents, relay, msforms, UserForm, endAll, loadedForms };
 };

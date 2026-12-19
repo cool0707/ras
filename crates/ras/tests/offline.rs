@@ -7533,10 +7533,9 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
     assert!(out.contains("K1=6\nK0=9\ntotal 30\n"), "{out}");
     assert!(out.contains("  B4\t（空） → 6"), "{out}");
     assert!(
-        err.contains("プロシージャ 5 個（うち一部が動かないもの 1 個、動かないもの 0 個）"),
+        err.contains("プロシージャ 5 個（うち一部が動かないもの 0 個、動かないもの 0 個）"),
         "{err}"
     );
-    assert!(err.contains("Report.Quits: `End` は動きません"), "{err}");
     // The workbook itself is not written, and the project is where it was asked for.
     assert_eq!(std::fs::read(dir.join("Legacy.xlsm")).unwrap(), book);
     assert!(out_dir.join("src/Report.ras").is_file());
@@ -7573,13 +7572,10 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
             "Report.Quits",
         ],
     );
-    assert_ne!(code, 0, "{out}{err}");
+    // `End` ends the whole program: quietly, nothing after it.
+    assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("before\n"), "{out}");
     assert!(!out.contains("after\n"), "{out}");
-    assert!(
-        format!("{out}{err}").contains("変換できないため実行できません"),
-        "{out}{err}"
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

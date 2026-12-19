@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Graphic`・`Excel.HeaderFooter`・`Excel.Page`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-1045 / 1665 個のメンバーを互換レイヤーで使えます。
+1046 / 1665 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -15,7 +15,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Application
 
-72 / 128 個
+73 / 128 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -49,7 +49,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `checkSpelling` | `Application.CheckSpelling` | ✗ |
 | `columns` | `Application.Columns` | ✓ |
 | `comAddIns` | `Application.COMAddIns` | ✗ |
-| `commandBars` | `Application.CommandBars` | ✗ |
+| `commandBars` | `Application.CommandBars` | ✓ |
 | `convertFormula` | `Application.ConvertFormula` | ✗ |
 | `copyObjectsWithCells` | `Application.CopyObjectsWithCells` | ✗ |
 | `cursor` | `Application.Cursor` | ✓ |

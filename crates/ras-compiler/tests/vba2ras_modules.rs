@@ -1047,7 +1047,7 @@ fn jumps_and_handlers_become_blocks() {
 #[test]
 fn what_blocks_cannot_say_runs_as_a_state_machine() {
     let vba = "Option Explicit\n\n#If Win64 Then\nPrivate Const BITS As Long = 64\n#Else\nPrivate Const BITS As Long = 32\n#End If\n\nPublic Sub Main()\n    Dim n As Long\n    GoTo Inside\n    Do While n < 3\n        n = n + 1\nInside:\n        GoSub Show\n    Loop\n    Exit Sub\nShow:\n    Debug.Print n; BITS\n    Return\nEnd Sub\n\nPublic Sub Plain()\n    Debug.Print 1\nEnd Sub\n";
-    let m = ras_compiler::vba2ras::convert_running(vba, &Target::Standard, &[], &[]);
+    let m = ras_compiler::vba2ras::convert_running(vba, &Target::Standard, &[], &[], &[]);
     println!("{}", m.text);
     assert!(m.stubs.is_empty() && m.todos.is_empty(), "{:?}", m.todos);
     for want in [
@@ -1074,4 +1074,26 @@ fn what_blocks_cannot_say_runs_as_a_state_machine() {
     // Read to be corrected by hand, the same statements are TODO comments.
     let plain = convert(vba, &Target::Standard, &[]);
     assert!(!plain.todos.is_empty() && !plain.text.contains("switch (pc)"));
+}
+
+/// A module without `Option Explicit`, run as it is: the names it uses without declaring them
+/// (`implicit`, from the checker) are variables of each procedure that writes them.
+#[test]
+fn undeclared_names_are_variables_of_the_procedure() {
+    let vba = "Public Sub Loose()\n    For i = 1 To 4\n        Total = Total + i\n    Next i\n    Debug.Print \"total \" & Total\nEnd Sub\n";
+    let m = ras_compiler::vba2ras::convert_running(
+        vba,
+        &Target::Standard,
+        &[],
+        &[],
+        &["Total".to_string(), "i".to_string()],
+    );
+    println!("{}", m.text);
+    assert!(
+        m.raw.is_empty() && m.stubs.is_empty(),
+        "{:?} {:?}",
+        m.raw,
+        m.stubs
+    );
+    assert!(m.text.contains("let Total: any;"), "{}", m.text);
 }

@@ -341,7 +341,7 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         if (files) fileHooks(hooks, files, fs, chosen);
         // A sheet of the project's workbook printed (`PrintOut`, `PrintPreview`): the page prints it (RAS on web).
         if (files)
-            hooks.print = (p: PrintRequest) => {
+            hooks.printSheet = (p: PrintRequest) => {
                 if (!p || !p.project) return undefined;
                 printed.push({ sheet: p.sheet, how: p.how, pages: p.pages ?? null });
                 return true;

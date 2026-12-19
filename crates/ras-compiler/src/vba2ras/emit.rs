@@ -152,6 +152,11 @@ pub(super) struct Emitter<'a> {
     pub(super) declared: HashSet<String>,
     /// The procedures converted: (first line, last line in `out`, 1-based; name in the VBA).
     pub(super) spans: Vec<(usize, usize, String)>,
+    /// Names (lower-cased) that a module without `Option Explicit` uses without declaring
+    /// them (`convert_running`): each procedure that writes one declares it (`Variant`).
+    pub(super) implicit: HashSet<String>,
+    /// `Option Compare Text`, run as it is: strings are compared as text (`vbaTextCompare`).
+    pub(super) compare_text: bool,
 }
 
 impl<'a> Emitter<'a> {
@@ -226,6 +231,8 @@ impl<'a> Emitter<'a> {
             raw: Vec::new(),
             declared: HashSet::new(),
             spans: Vec::new(),
+            implicit: HashSet::new(),
+            compare_text: false,
         }
     }
 
@@ -1873,8 +1880,67 @@ impl<'a> Emitter<'a> {
 
     pub(super) fn procedure(&mut self, p: &Proc) {
         self.in_proc = 1;
+        let declared;
+        let p = match self.implicit_dim(p) {
+            Some(with) => {
+                declared = with;
+                &declared
+            }
+            None => p,
+        };
         self.procedure_text(p);
         self.in_proc = 0;
+    }
+
+    /// `p` with a `Dim` of the names it uses without declaring them, as VBA without `Option
+    /// Explicit` makes them: variables of the procedure, `Empty` at first.
+    fn implicit_dim(&self, p: &Proc) -> Option<Proc> {
+        if self.implicit.is_empty() {
+            return None;
+        }
+        let mut own: HashSet<String> = p.params.iter().map(|x| x.name.to_lowercase()).collect();
+        each_stmt(&p.body, &mut |s| {
+            if let StmtKind::Dim { vars, .. } | StmtKind::Const(vars) = &s.kind {
+                own.extend(vars.iter().map(|v| v.name.to_lowercase()));
+            }
+        });
+        let mut vars: Vec<VarDecl> = Vec::new();
+        for line in self.lines.get(p.line..=p.end).unwrap_or_default() {
+            for t in &line.toks {
+                if let Tok::Word(w, suffix) = t {
+                    let lower = w.to_lowercase();
+                    if self.implicit.contains(&lower)
+                        && !own.contains(&lower)
+                        && !vars.iter().any(|v| v.name.eq_ignore_ascii_case(w))
+                    {
+                        vars.push(VarDecl {
+                            name: w.clone(),
+                            suffix: *suffix,
+                            ty: None,
+                            dims: None,
+                            value: None,
+                        });
+                    }
+                }
+            }
+        }
+        if vars.is_empty() {
+            return None;
+        }
+        let mut with = p.clone();
+        with.body.insert(
+            0,
+            Stmt {
+                kind: StmtKind::Dim {
+                    vars,
+                    is_static: false,
+                },
+                line: p.line,
+                comment: None,
+                blank_before: false,
+            },
+        );
+        Some(with)
     }
 
     fn procedure_text(&mut self, p: &Proc) {

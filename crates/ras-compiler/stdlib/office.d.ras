@@ -322,6 +322,34 @@ declare namespace Office {
      * @en A three-state value that can express "mixed" and so on besides true / false.
      * @see https://learn.microsoft.com/office/vba/api/office.msotristate
      */
+    /**
+     * コマンド バーの位置（`CommandBars.Add` の `Position`）。`msoBarPopup` は右クリック メニュー。
+     * @en Where a command bar is (`Position` of `CommandBars.Add`). `msoBarPopup` is a shortcut menu.
+     * @see https://learn.microsoft.com/office/vba/api/office.msobarposition
+     */
+    enum MsoBarPosition {
+        msoBarLeft = 0,
+        msoBarTop = 1,
+        msoBarRight = 2,
+        msoBarBottom = 3,
+        msoBarFloating = 4,
+        msoBarPopup = 5,
+        msoBarMenuBar = 6
+    }
+
+    /**
+     * コマンド バーのコントロールの種類（`Controls.Add` の `Type`）。
+     * @en The kind of a control of a command bar (`Type` of `Controls.Add`).
+     * @see https://learn.microsoft.com/office/vba/api/office.msocontroltype
+     */
+    enum MsoControlType {
+        msoControlButton = 1,
+        msoControlEdit = 2,
+        msoControlDropdown = 3,
+        msoControlComboBox = 4,
+        msoControlPopup = 10
+    }
+
     enum MsoTriState {
         msoCTrue = 1,
         msoFalse = 0,
