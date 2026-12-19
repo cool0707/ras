@@ -848,7 +848,7 @@ body.splitting iframe {
     max-width: calc(100vw - 32px);
     max-height: calc(100vh - 32px);
     background: transparent;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
 .dialog {
