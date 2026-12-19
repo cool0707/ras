@@ -833,9 +833,10 @@ body.splitting iframe {
 .form-layer[hidden] {
     display: none;
 }
+/* A modal form takes the clicks behind it; as in Excel, the page behind is not darkened (the
+   form has its shadow). */
 .form-layer.modal {
     pointer-events: auto;
-    background: rgba(0, 0, 0, 0.25);
 }
 .form-box {
     position: absolute;
