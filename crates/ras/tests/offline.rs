@@ -2120,7 +2120,7 @@ fn book_view_draws_the_sheets_and_marks_changes() {
     assert_eq!(changed, vec!["B3", "C3", "C5"]);
     assert_eq!(
         data["diff"]["changes"]["Sheet1"][0],
-        serde_json::json!({ "a": "B3", "before": "5", "after": "70" })
+        serde_json::json!({ "a": "B3", "before": "5", "after": "70", "bt": "5", "at": "70" })
     );
 
     // The drawings of another workbook (the one a run read).
@@ -2230,7 +2230,7 @@ console.log($rasBookSnapshot(out));
     );
     assert_eq!(
         data["diff"]["changes"]["Sheet1"][0],
-        serde_json::json!({ "a": "D2", "before": "（空）", "after": "6" })
+        serde_json::json!({ "a": "D2", "before": "（空）", "after": "6", "bt": "", "at": "6" })
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

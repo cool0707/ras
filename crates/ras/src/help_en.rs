@@ -246,6 +246,11 @@ const EN: &[(&str, &str)] = &[
     ("各手順の後のブックを、その時点の編集をファイルに順に行ったブックと比べ、違いを出力する（違いがあれば終了コード 1）", "Compare the workbook after each step with the one the edits so far made on the file in turn give, and print what differs (exit code 1 when anything does)"),
     ("2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）、ハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクの差分を出力する", "Print the differences between two workbooks: their cells (values, formulas, number formats; with --styles, formats too), structure (sheets, likely inserted and deleted rows and columns), hyperlinks, shapes and controls, views, sheet protection and external links"),
     ("text 形式で出力するセルの数の上限", "The maximum number of cells printed in the text format"),
+    ("--diff の差分を、グリッドではなく行ごと（GitHub の差分のような表示）で開く", "Open the differences of --diff row by row (as GitHub shows a diff) instead of as the grid"),
+    ("text・markdown 形式で出力するセルの数の上限", "The maximum number of cells written in the text and markdown formats"),
+    ("出力形式（csv: 1 行に 1 件の変更、markdown: シートごとの表、html: AFTER のグリッドに変更を強調したページ。ras book view --diff と同じ）", "The output format (csv: a change on each line; markdown: a table for each sheet; html: the grid of AFTER with the changes marked, as ras book view --diff makes it)"),
+    ("書き出すファイル（省略時は標準出力。拡張子が .csv / .json / .md / .html で --format が無ければ、その形式。csv のファイルは Excel で開けるように BOM 付き）", "The file to write (the standard output when omitted). Without --format, its extension (.csv / .json / .md / .html) gives the format. A CSV file has a BOM, for Excel to open it"),
+    ("行数・列数の上限を付けずに出力する（text・markdown ではセルの数、html では 500 行 × 100 列の表示）", "Write everything, without the limits (the number of cells for text and markdown; the 500 rows × 100 columns shown for html)"),
     ("セルの書式（フォント・塗りつぶし・罫線）の違いも出力する", "Also print the differences in the formats of the cells (font, fill, borders)"),
 ];
 

@@ -22,6 +22,16 @@ pub enum DiffFormat {
     Json,
 }
 
+/// `ras book diff --format`.
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
+pub enum DiffOutput {
+    Text,
+    Json,
+    Csv,
+    Markdown,
+    Html,
+}
+
 /// `ras book grep --look-in`.
 #[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
 pub enum LookIn {
@@ -123,6 +133,9 @@ pub enum BookCommand {
         /// コントロールの状態（実行モードでプログラムが変えたもの。シート名ごとの JSON のファイル）
         #[arg(long, hide = true, value_name = "FILE")]
         controls: Option<PathBuf>,
+        /// --diff の差分を、グリッドではなく行ごと（GitHub の差分のような表示）で開く
+        #[arg(long, requires = "diff")]
+        diff_rows: bool,
     },
     /// ブックのセルを Excel と同じように編集して、ファイルに書き込む（入力・クリア・コピーと移動・セルと行と列の挿入と削除）
     ///
@@ -224,12 +237,18 @@ pub enum BookCommand {
     Diff {
         before: PathBuf,
         after: PathBuf,
-        /// 出力形式
-        #[arg(long, value_enum, default_value_t = DiffFormat::Text)]
-        format: DiffFormat,
-        /// text 形式で出力するセルの数の上限
+        /// 出力形式（csv: 1 行に 1 件の変更、markdown: シートごとの表、html: AFTER のグリッドに変更を強調したページ。ras book view --diff と同じ）
+        #[arg(long, value_enum)]
+        format: Option<DiffOutput>,
+        /// 書き出すファイル（省略時は標準出力。拡張子が .csv / .json / .md / .html で --format が無ければ、その形式。csv のファイルは Excel で開けるように BOM 付き）
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// text・markdown 形式で出力するセルの数の上限
         #[arg(long, value_name = "N", default_value_t = 200)]
         max_cells: usize,
+        /// 行数・列数の上限を付けずに出力する（text・markdown ではセルの数、html では 500 行 × 100 列の表示）
+        #[arg(long)]
+        all: bool,
         /// セルの書式（フォント・塗りつぶし・罫線）の違いも出力する
         #[arg(long)]
         styles: bool,
@@ -542,14 +561,42 @@ pub fn compare_with(
     diff::diff_with(&mut a, &mut b, opts)
 }
 
+/// The format a file named `output` asks for: by its extension.
+fn diff_output_of(output: &Path) -> Option<DiffOutput> {
+    let ext = output.extension()?.to_string_lossy().to_lowercase();
+    Some(match ext.as_str() {
+        "csv" => DiffOutput::Csv,
+        "json" => DiffOutput::Json,
+        "md" | "markdown" => DiffOutput::Markdown,
+        "html" | "htm" => DiffOutput::Html,
+        "txt" => DiffOutput::Text,
+        _ => return None,
+    })
+}
+
+/// The name of a file as shown.
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// `ras book diff`: what differs between two workbooks, printed or written into `output`.
 /// Exit code 0 when the workbooks are the same, 1 when they differ.
+#[allow(clippy::too_many_arguments)]
 pub fn diff_cmd(
     before: &Path,
     after: &Path,
-    format: DiffFormat,
+    format: Option<DiffOutput>,
+    output: Option<&Path>,
     max_cells: usize,
+    all: bool,
     styles: bool,
 ) -> Result<ExitCode, String> {
+    let format = format
+        .or_else(|| output.and_then(diff_output_of))
+        .unwrap_or(DiffOutput::Text);
+    let max_cells = if all { usize::MAX } else { max_cells };
     let (mut a, mut b) = (open(before)?, open(after)?);
     let (fa, fb) = (file_of(before)?, file_of(after)?);
     let d = diff::diff_files(
@@ -565,12 +612,61 @@ pub fn diff_cmd(
         },
         &diff::Options { styles },
     )?;
-    match format {
-        DiffFormat::Text => print!("{}", diff::text(&d, max_cells)),
-        DiffFormat::Json => println!(
-            "{}",
+    let title = format!("{} → {}", file_name(before), file_name(after));
+    let text = match format {
+        DiffOutput::Text => diff::text(&d, max_cells),
+        DiffOutput::Json => format!(
+            "{}\n",
             serde_json::to_string_pretty(&diff::to_json(&d)).unwrap_or_default()
         ),
+        DiffOutput::Csv => diff::csv(&d),
+        DiffOutput::Markdown => diff::markdown(&d, &title, max_cells),
+        // (The page of `ras book view AFTER --diff BEFORE`.)
+        DiffOutput::Html => rows_first(view_page(
+            after,
+            Some(before),
+            all,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+        )?),
+    };
+    match output {
+        Some(out) => {
+            // (A CSV with a BOM: Excel reads it as UTF-8.)
+            let bom = if format == DiffOutput::Csv {
+                "\u{feff}"
+            } else {
+                ""
+            };
+            if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            std::fs::write(out, format!("{bom}{text}")).map_err(|e| {
+                trf!(
+                    "{} に書き込めません（{e}）",
+                    "Cannot write {} ({e})",
+                    out.display()
+                )
+            })?;
+            eprintln!(
+                "{}",
+                if d.is_empty() {
+                    trf!("差分はありません: {}", "No differences: {}", out.display())
+                } else {
+                    trf!(
+                        "差分 {} 件を書き出しました: {}",
+                        "Wrote {} differences: {}",
+                        d.total(),
+                        out.display()
+                    )
+                }
+            );
+        }
+        None => print!("{text}"),
     }
     Ok(if d.is_empty() {
         ExitCode::SUCCESS
@@ -687,7 +783,19 @@ fn sheet_named(book: &Book, wanted: &str) -> Option<String> {
     book.sheet_name(si).map(str::to_string)
 }
 
-/// Writes the page for `file` into `dir` (`<name>.html`); returns its path.
+/// The page of a workbook compared with another, opened at the differences row by row (as
+/// GitHub shows a diff) rather than at the grid.
+pub fn rows_first(page: String) -> String {
+    page.replacen(
+        "<script id=\"ras-data\" ",
+        "<script>window.RAS_DIFF_VIEW = \"rows\";</script>\n<script id=\"ras-data\" ",
+        1,
+    )
+}
+
+/// Writes the page for `file` into `dir` (`<name>.html`); returns its path. `rows`: opened at
+/// the differences row by row ([`rows_first`]).
+#[allow(clippy::too_many_arguments)]
 pub fn write_view(
     file: &Path,
     before: Option<&Path>,
@@ -696,8 +804,10 @@ pub fn write_view(
     dir: &Path,
     drawings: Option<&Path>,
     sheet: Option<&str>,
+    rows: bool,
 ) -> Result<PathBuf, String> {
     let page = view_page(file, before, all, None, drawings, sheet, false, false, None)?;
+    let page = if rows { rows_first(page) } else { page };
     let target = match output {
         Some(o) => o.to_path_buf(),
         None => dir.join(format!(

@@ -12,7 +12,7 @@ import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import init, { Analysis, Book, compile, debugFormula, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
+import init, { Analysis, Book, compile, debugFormula, diffExport, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
 import type { EventDescriptor } from "../../editors/vscode/src/userForm/events";
 import { bodyIndent, findHandler } from "../../editors/vscode/src/userForm/events";
 import type { RuntimeMessage } from "../../editors/vscode/src/formRunner/protocol";
@@ -1382,6 +1382,22 @@ function bookEdited(bytes: Uint8Array) {
 /** What the page of the book tab posts (as `{ rasView: message }`): edits, undo and redo, links. */
 function bookMessage(m: { type?: string; ops?: unknown; url?: string }, frame: Window) {
     const fail = (message: string) => frame.postMessage({ type: "error", message }, "*");
+    if (m.type === "exportDiff") {
+        // The workbook after the run, compared with the one before: what changed, downloaded.
+        const run = lastRun;
+        if (!run) return;
+        const format = String((m as { format?: unknown }).format ?? "csv");
+        const files: Record<string, [string, string]> = { csv: ["csv", "text/csv"], markdown: ["md", "text/markdown"], text: ["txt", "text/plain"], json: ["json", "application/json"], html: ["html", "text/html"] };
+        const [ext, type] = files[format] ?? files.csv;
+        const before = t("実行前", "Before");
+        try {
+            const text = format === "html" ? viewPage(run.after.bytes, run.after.name, run.before.bytes, before, false) : diffExport(run.before.bytes, run.after.bytes, before, run.after.name, format);
+            download(`${run.after.name.replace(/\.[^.]+$/, "")}.diff.${ext}`, text, `${type};charset=utf-8`);
+        } catch (e) {
+            fail(t(`差分を書き出せません: ${(e as Error).message}`, `Cannot export the differences: ${(e as Error).message}`));
+        }
+        return;
+    }
     if (m.type === "debug") {
         // The formula bar's debugging: the values of the parts of a formula of the workbook shown.
         const d = m as unknown as { id: unknown; sheet: string; at: string; exprs: unknown };

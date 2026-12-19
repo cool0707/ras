@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, convertVba, debugFormula, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, convertVba, debugFormula, diffExport, viewPage, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -466,6 +466,7 @@ function openFileMenu(frame: Window, x: number, y: number) {
         item(t("開く…", "Open…"), "Ctrl+O", () => void chooseFile()),
         item(t("保存", "Save"), "Ctrl+S", () => void saveBook(), !book),
         item(t("名前を付けて保存…", "Save As…"), "Ctrl+Shift+S", () => void saveBook(true), !book),
+        item(t("ほかのブックと比較…", "Compare with Another Workbook…"), "", () => $<HTMLInputElement>("compare-file").click(), !book),
         item(t("印刷…", "Print…"), "Ctrl+P", () => frame.postMessage({ type: "print", sheet: null, how: "preview", pages: null }, "*"), !book),
         item(t(`編集の記録を保存（${recording.lines.filter(Boolean).length} 手順）`, `Save the Edits Recorded (${recording.lines.filter(Boolean).length} steps)`), "", () => void saveRecording(), !book || (!recording.lines.length && !recording.pending)),
         sep(),
@@ -1676,6 +1677,90 @@ function showLive(out: { patch?: Patch; data?: boolean }) {
     renderBook(data ?? null);
 }
 
+// ---------------------------------------------------------------------------- comparing workbooks
+
+/** A workbook as compared: its name and its file. */
+interface Compared {
+    name: string;
+    bytes: Uint8Array;
+}
+
+/** The workbooks compared (ファイル > ほかのブックと比較…): `after` shown, with what differs from `before` marked. */
+let comparing: { before: Compared; after: Compared } | null = null;
+
+/** The workbook open compared with `file` (chosen): the workbook open as it is now is the one shown. */
+async function compareWith(file: File) {
+    if (!book) return;
+    const of = book;
+    const other = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+    const now = { name: of.name, bytes: await current() };
+    comparing = { before: other, after: now };
+    await showComparison();
+}
+
+async function showComparison() {
+    const c = comparing;
+    if (!c) return;
+    let html: string;
+    try {
+        html = await busy(() => viewPage(c.after.bytes, c.after.name, c.before.bytes, c.before.name, false, undefined), t("ブックを比較しています…", "Comparing the workbooks…"));
+    } catch (e) {
+        comparing = null;
+        toast(t(`ブックを比較できません: ${(e as Error).message}`, `Cannot compare the workbooks: ${(e as Error).message}`));
+        return;
+    }
+    $("compare-title").textContent = t(`比較: ${c.before.name}（変更前）→ ${c.after.name}（変更後）`, `Compare: ${c.before.name} (before) → ${c.after.name} (after)`);
+    // (Opened at the differences row by row, as GitHub shows a diff, unless the grid was chosen there.)
+    $<HTMLIFrameElement>("compare-frame").srcdoc = html.replace('<script id="ras-data" ', () => '<script>window.RAS_DIFF_VIEW = "rows";</script>\n<script id="ras-data" ');
+    $("compare").hidden = false;
+}
+
+function closeComparison() {
+    comparing = null;
+    $("compare").hidden = true;
+    $<HTMLIFrameElement>("compare-frame").srcdoc = "";
+    $<HTMLIFrameElement>("book").contentWindow?.focus();
+}
+
+/** The extension and the type of the file each format of the differences is written as. */
+const DIFF_FILES: Record<string, [string, string]> = {
+    csv: ["csv", "text/csv"],
+    markdown: ["md", "text/markdown"],
+    text: ["txt", "text/plain"],
+    json: ["json", "application/json"],
+    html: ["html", "text/html"],
+};
+
+/** The differences of the workbooks compared, downloaded as `format` says (as `ras book diff -o` writes them). */
+async function exportComparison(format: string) {
+    const c = comparing;
+    if (!c) return;
+    const [ext, type] = DIFF_FILES[format] ?? DIFF_FILES.csv;
+    const stem = (n: string) => n.replace(/\.[^.]+$/, "");
+    try {
+        const text = await busy(() => (format === "html" ? viewPage(c.after.bytes, c.after.name, c.before.bytes, c.before.name, false, undefined) : diffExport(c.before.bytes, c.after.bytes, c.before.name, c.after.name, format)));
+        download(`${stem(c.before.name)}-${stem(c.after.name)}.diff.${ext}`, text, `${type};charset=utf-8`);
+    } catch (e) {
+        toast(t(`差分を書き出せません: ${(e as Error).message}`, `Cannot export the differences: ${(e as Error).message}`));
+    }
+}
+
+/** The formats offered by the bar's 書き出す…. */
+async function chooseExport() {
+    const formats: [string, string][] = [
+        ["csv", t("CSV（Excel で開ける表）", "CSV (a table for Excel)")],
+        ["markdown", t("Markdown（シートごとの表）", "Markdown (a table for each sheet)")],
+        ["text", t("テキスト", "Text")],
+        ["json", "JSON"],
+        ["html", t("HTML（このグリッドのページ）", "HTML (this grid as a page)")],
+    ];
+    const chosen = await pick(
+        t("差分を書き出す形式", "Export the differences as"),
+        formats.map(([, label]) => ({ label })),
+    );
+    if (chosen !== undefined) await exportComparison(formats[chosen][0]);
+}
+
 function frameOf(source: MessageEventSource | null): Window | null {
     const shown = $<HTMLIFrameElement>("book").contentWindow;
     if (source && source === shown) return shown;
@@ -2647,6 +2732,19 @@ async function main() {
     $("output-close").onclick = () => showOutput(false);
     $("notice-close").onclick = () => ($("notice").hidden = true);
     $("output-clear").onclick = () => ($("output").textContent = "");
+    $<HTMLInputElement>("compare-file").onchange = (e) => {
+        const input = e.target as HTMLInputElement;
+        const file = input.files?.[0];
+        input.value = "";
+        if (file) void compareWith(file);
+    };
+    $("compare-close").onclick = () => closeComparison();
+    $("compare-export").onclick = () => void chooseExport();
+    $("compare-swap").onclick = () => {
+        if (!comparing) return;
+        comparing = { before: comparing.after, after: comparing.before };
+        void showComparison();
+    };
     $<HTMLInputElement>("file").onchange = (e) => {
         const input = e.target as HTMLInputElement;
         const file = input.files?.[0];
@@ -2654,9 +2752,16 @@ async function main() {
         if (file) void openFile(file);
     };
     window.addEventListener("message", (e) => {
+        const m = e.data && (e.data as { rasView?: unknown }).rasView;
+        // (The page of the workbooks compared: only its export.)
+        if (e.source && e.source === $<HTMLIFrameElement>("compare-frame").contentWindow) {
+            const x = m as { type?: string; format?: unknown } | undefined;
+            if (x && x.type === "exportDiff") void exportComparison(String(x.format ?? "csv"));
+            else if (x && x.type === "link" && typeof (x as { url?: unknown }).url === "string" && /^(https?:\/\/|mailto:)/i.test(String((x as { url?: unknown }).url))) window.open(String((x as { url?: unknown }).url), "_blank", "noopener,noreferrer");
+            return;
+        }
         const frame = frameOf(e.source);
         if (!frame) return;
-        const m = e.data && (e.data as { rasView?: unknown }).rasView;
         if (m && typeof m === "object") bookMessage(m as Parameters<typeof bookMessage>[0], frame).catch((err) => frame.postMessage({ type: "error", message: String((err as Error).message || err) }, "*"));
     });
     document.addEventListener("keydown", (e) => {

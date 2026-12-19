@@ -51,6 +51,8 @@ interface Shown {
 	/** The sheet the page was asked to show first. */
 	sheet?: string;
 	editable: boolean;
+	/** The workbook `file` is compared with (what differs is marked): the differences can be exported. */
+	before?: string;
 	/** The run mode (the project's workbook): the program the page's events go to. */
 	run?: RunSession;
 }
@@ -87,7 +89,7 @@ function projectWorkbook(root: string): string | undefined {
  * The page of `ras book view` for a workbook. `drawings`: the workbook whose shapes, pictures and
  * controls are drawn (a workbook a run saved may not keep all of what they look like).
  */
-function page(root: string | undefined, file: string, before: string | undefined, title: string | undefined, drawings?: string, sheet?: string, editable = false, run = false, controls?: string): Promise<string> {
+function page(root: string | undefined, file: string, before: string | undefined, title: string | undefined, drawings?: string, sheet?: string, editable = false, run = false, controls?: string, rows = false): Promise<string> {
 	const exe = findServerExecutable(setting("path"), root ?? path.dirname(file));
 	if (exe === undefined) {
 		return Promise.reject(new Error(t("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。", "The ras executable was not found. Check the setting ras.path.")));
@@ -113,6 +115,9 @@ function page(root: string | undefined, file: string, before: string | undefined
 	}
 	if (controls !== undefined) {
 		args.push("--controls", controls);
+	}
+	if (rows && before !== undefined) {
+		args.push("--diff-rows");
 	}
 	return ras(exe, args, root ?? path.dirname(file));
 }
@@ -382,6 +387,11 @@ function receive(message: unknown): void {
 		if (panel !== undefined && shown !== undefined && shown.editable && sheetFolder(shown) !== undefined) {
 			void panel.webview.postMessage({ type: "events", on: true, run: shown.run !== undefined, session: shown.run?.id });
 		}
+		return;
+	}
+	if (type === "exportDiff") {
+		const format = (message as { format?: unknown }).format;
+		void exportDiff(typeof format === "string" ? format : "csv");
 		return;
 	}
 	if (type === "fonts") {
@@ -1237,7 +1247,7 @@ export async function showWorkbook(file: string): Promise<void> {
 	try {
 		// A workbook a run saved is shown with what the run changed; the others are edited in place.
 		const editable = before === undefined && !saved;
-		show(await (editable ? editPage(root, file) : page(root, file, before, undefined, before, undefined, editable)), `${t("シートプレビュー", "Sheet Preview")}: ${path.basename(file)}`, true, { root, file, editable });
+		show(await (editable ? editPage(root, file) : page(root, file, before, undefined, before, undefined, editable)), `${t("シートプレビュー", "Sheet Preview")}: ${path.basename(file)}`, true, { root, file, editable, before });
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		void vscode.window.showErrorMessage(t(`RAS: ${path.basename(file)} を表示できませんでした: ${reason}`, `RAS: Could not show ${path.basename(file)}: ${reason}`));
@@ -1255,7 +1265,7 @@ export async function showTestWorkbook(file: string, options: { before?: string;
 	const projectFile = options.project && source !== undefined && fs.existsSync(source) ? source : undefined;
 	const before = options.before !== undefined && fs.existsSync(options.before) ? options.before : projectFile;
 	try {
-		show(await page(root, file, before, options.title, projectFile), `${t("シートプレビュー", "Sheet Preview")}: ${options.title}`, true, { root, file, editable: false });
+		show(await page(root, file, before, options.title, projectFile), `${t("シートプレビュー", "Sheet Preview")}: ${options.title}`, true, { root, file, editable: false, before });
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		void vscode.window.showErrorMessage(t(`RAS: ${path.basename(file)} を表示できませんでした: ${reason}`, `RAS: Could not show ${path.basename(file)}: ${reason}`));
@@ -1346,6 +1356,95 @@ function trackSheetFiles(): vscode.Disposable {
 }
 
 /** The workbooks of the workspace a command without an argument offers: the project's and the saved ones. */
+/**
+ * Shows `after` in the sheet preview with what differs from `before` marked (cells, sheets, rows
+ * and columns inserted and deleted), read-only. The differences can be exported from the page.
+ */
+export async function compareWorkbooks(before: string, after: string): Promise<void> {
+	const root = projectRoot(after) ?? projectRoot(before);
+	try {
+		show(await page(root, after, before, undefined, undefined, undefined, false, false, undefined, true), `${t("ブックの比較", "Compare Workbooks")}: ${path.basename(before)} ↔ ${path.basename(after)}`, true, { root, file: after, editable: false, before });
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		void vscode.window.showErrorMessage(t(`RAS: ブックを比較できませんでした: ${reason}`, `RAS: Could not compare the workbooks: ${reason}`));
+	}
+}
+
+/** A workbook chosen in a dialog (`title` says which). */
+async function chooseWorkbook(title: string, near: string | undefined): Promise<string | undefined> {
+	const picked = await vscode.window.showOpenDialog({
+		title,
+		canSelectMany: false,
+		defaultUri: near === undefined ? undefined : vscode.Uri.file(path.dirname(near)),
+		filters: { [t("ブック", "Workbooks")]: ["xlsx", "xlsm", "xltx", "xltm", "xlam"] },
+	});
+	return picked?.[0]?.fsPath;
+}
+
+/**
+ * `RAS: ブックを比較`: from the Explorer with two workbooks selected (the one selected first is
+ * the one compared with), with one (the other is chosen), or from the Command Palette (both chosen).
+ */
+async function compareCommand(resource?: unknown, selected?: unknown): Promise<void> {
+	const files = (Array.isArray(selected) ? selected : resource instanceof vscode.Uri ? [resource] : []).filter((u): u is vscode.Uri => u instanceof vscode.Uri).map((u) => u.fsPath);
+	if (files.length >= 2) {
+		await compareWorkbooks(files[0], files[1]);
+		return;
+	}
+	let before: string | undefined = files[0];
+	if (before === undefined) {
+		before = await chooseWorkbook(t("比較元のブック（変更前）を選んでください", "Choose the workbook to compare with (before)"), vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+		if (before === undefined) {
+			return;
+		}
+	}
+	const after = await chooseWorkbook(t(`${path.basename(before)} と比較するブック（変更後）を選んでください`, `Choose the workbook to compare with ${path.basename(before)} (after)`), before);
+	if (after !== undefined) {
+		await compareWorkbooks(before, after);
+	}
+}
+
+/** The extension of the file each format of `ras book diff` writes. */
+const DIFF_EXTENSIONS: Record<string, string> = { csv: "csv", markdown: "md", text: "txt", json: "json", html: "html" };
+
+/** The differences of the workbooks the panel compares, written into a file chosen (`ras book diff -o`). */
+async function exportDiff(format: string): Promise<void> {
+	const what = shown;
+	if (what === undefined || what.before === undefined) {
+		void vscode.window.showInformationMessage(t("RAS: このシートプレビューの差分は書き出せません。", "RAS: The differences shown in this sheet preview cannot be exported."));
+		return;
+	}
+	const ext = DIFF_EXTENSIONS[format] ?? "csv";
+	const stem = `${path.parse(what.before).name}-${path.parse(what.file).name}.diff`;
+	const target = await vscode.window.showSaveDialog({
+		title: t("差分を書き出す", "Export the Differences"),
+		defaultUri: vscode.Uri.file(path.join(path.dirname(what.file), `${stem}.${ext}`)),
+		filters: { [format.toUpperCase()]: [ext] },
+	});
+	if (target === undefined) {
+		return;
+	}
+	const exe = findServerExecutable(setting("path"), what.root ?? path.dirname(what.file));
+	if (exe === undefined) {
+		void vscode.window.showErrorMessage(t("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。", "The ras executable was not found. Check the setting ras.path."));
+		return;
+	}
+	// (Exit code 1: the workbooks differ, not a failure.)
+	const args = ["book", "diff", what.before, what.file, "--format", format, "--output", target.fsPath, "--all"];
+	cp.execFile(exe, args, { cwd: what.root ?? path.dirname(what.file), windowsHide: true, env: rasEnv() }, (error, _stdout, stderr) => {
+		if (error && error.code !== 1) {
+			const reason = stderr.trim().replace(/^error:\s*/, "") || error.message;
+			void vscode.window.showErrorMessage(t(`RAS: 差分を書き出せませんでした: ${reason}`, `RAS: Could not export the differences: ${reason}`));
+			return;
+		}
+		void vscode.window.showInformationMessage(t(`RAS: 差分を ${path.basename(target.fsPath)} に書き出しました。`, `RAS: Exported the differences to ${path.basename(target.fsPath)}.`), t("開く", "Open")).then((choice) => {
+			if (choice !== undefined) {
+				void vscode.commands.executeCommand("vscode.open", target);
+			}
+		});
+	});
+}
+
 async function pickWorkbook(): Promise<string | undefined> {
 	const found = await vscode.workspace.findFiles("**/*.{xlsx,xlsm}", "**/{node_modules,.git}/**", 200);
 	const files = found.map((u) => u.fsPath).filter((f) => !path.basename(f).startsWith("~$"));
@@ -1447,6 +1546,7 @@ export function registerSheetView(context: vscode.ExtensionContext): vscode.Disp
 				await showWorkbook(file);
 			}
 		}),
+		vscode.commands.registerCommand("ras.book.compare", (resource?: unknown, selected?: unknown) => compareCommand(resource, selected)),
 		vscode.commands.registerCommand("ras.sheet.show", async (resource?: unknown) => {
 			const uri = resource instanceof vscode.Uri ? resource : vscode.window.activeTextEditor?.document.uri;
 			if (uri !== undefined) {

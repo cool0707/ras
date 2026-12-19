@@ -59,6 +59,8 @@ The output of `debug.print` and the errors of the macros are in “Show Output�
 
 The edits made on the page (undo and redo too), and the workbook as the macros changed it (only the parts that changed, such as its sheets), are recorded from when it is opened. The recording “Save the Edits Recorded” of “File” downloads (`*.edits.jsonl`) is made again with [`ras book replay`](book.md#making-recorded-edits-again-ras-book-replay).
 
+“Compare with Another Workbook…” of “File” shows what differs between the workbook chosen (before) and the one open (as it is now; after), compared as [`ras book diff`](book.md#comparing-ras-book-diff) does. It opens at the rows of the differences, as GitHub shows a diff (a changed row as its old line, −, red, over its new line, +, green); [Grid] in the list on the right shows the grid with the changed cells marked (the headers of inserted rows and columns green, a red line on the headers where rows and columns were deleted). “Swap” compares the other way, and “Export…” downloads the differences as a CSV, Markdown, text, JSON or HTML file. The comparison is read-only; “Close” goes back to editing.
+
 ### Printing
 
 - Check the pages as the page setup makes them in the print preview of “File” (Ctrl+P), and print them from the browser's print dialog with “Print” (they can be saved as a PDF too).
