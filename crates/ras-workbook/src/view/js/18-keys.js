@@ -820,7 +820,7 @@
     });
 
     // Where the workbook is used as in Excel (`data.excel`: RAS on web), the page that holds
-    // this one saves it, opens another and lists the macros, as Excel's keys do (not the
+    // this one saves it, opens another, lists the macros and shows the code (Alt+F11), as Excel's keys do (not the
     // browser: Ctrl+S would save this page), and opens a workbook dropped on the sheet.
     if (data.excel && vscode) {
         // A key as `Application.OnKey` names it (`ctrl+alt+shift+` those held, then `A`, `1`, `F2`, `ENTER`).
@@ -852,7 +852,7 @@
                 }
                 const mod = e.ctrlKey || e.metaKey;
                 const k = e.key.toLowerCase();
-                const key = mod && !e.altKey && k === "s" ? (e.shiftKey ? "saveAs" : "save") : mod && !e.altKey && !e.shiftKey && k === "o" ? "open" : e.altKey && !mod && e.key === "F8" ? "macros" : null;
+                const key = mod && !e.altKey && k === "s" ? (e.shiftKey ? "saveAs" : "save") : mod && !e.altKey && !e.shiftKey && k === "o" ? "open" : e.altKey && !mod && e.key === "F8" ? "macros" : e.altKey && !mod && e.key === "F11" ? "vbe" : null;
                 if (!key) return;
                 e.preventDefault();
                 e.stopPropagation();

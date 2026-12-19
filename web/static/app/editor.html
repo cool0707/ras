@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- RAS on web's code editor (as Excel's VBE): the embedded sources of the workbook open in the
+     page of RAS on web (app/index.html), in a pane of that page or in a tab of its own. It shares
+     the playground's files (the wasm module, the styles, the form designer): one folder up. -->
+<base href="../">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAS エディター</title>
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="vbe.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="webapp.css">
+</head>
+<body class="vbe">
+<header class="bar vbe-bar">
+  <img class="logo" src="icon.png" alt="" width="20" height="20">
+  <span class="vbe-title"><span data-i18n="RAS Editor">RAS エディター</span><span id="vbe-book" class="vbe-book"></span></span>
+  <div class="split" role="group" aria-label="実行" data-i18n-aria-label="Run">
+    <button id="vbe-run" class="primary" title="カーソルのある関数を実行する（F5）" data-i18n-title="Run the function at the cursor (F5)"><i class="codicon codicon-play" aria-hidden="true"></i><span data-i18n="Run">実行</span></button>
+    <button id="vbe-run-more" class="primary" title="実行するマクロを選ぶ・マクロの再起動" aria-label="その他の実行" data-i18n-title="Choose a macro to run, restart the macros" data-i18n-aria-label="More run commands" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
+  </div>
+  <button id="vbe-apply" title="編集したソースでマクロを起動し直す（Ctrl+Shift+F5）" data-i18n-title="Start the macros again with the sources edited (Ctrl+Shift+F5)"><i class="codicon codicon-debug-restart" aria-hidden="true"></i><span data-i18n="Restart Macros">マクロを再起動</span></button>
+  <button id="vbe-save" title="ブックを保存する（Ctrl+S）。編集したソースは VBA に変換して、ブックに埋め込みます" data-i18n-title="Save the workbook (Ctrl+S). The sources edited are compiled to VBA and embedded in the workbook"><i class="codicon codicon-save" aria-hidden="true"></i><span data-i18n="Save">保存</span></button>
+  <span id="vbe-state" class="vbe-state"></span>
+  <span class="spacer"></span>
+  <button id="vbe-layout" class="icon-button" aria-label="表示のしかた" data-i18n-aria-label="Layout"><i class="codicon codicon-link-external" aria-hidden="true"></i></button>
+  <button id="vbe-workbook" class="icon-button" title="ブックに戻る（Alt+F11）" aria-label="ブックに戻る" data-i18n-title="Back to the workbook (Alt+F11)" data-i18n-aria-label="Back to the workbook"><i class="codicon codicon-table" aria-hidden="true"></i></button>
+  <button id="vbe-close" class="icon-button" title="エディターを閉じる" aria-label="エディターを閉じる" data-i18n-title="Close the editor" data-i18n-aria-label="Close the editor"><i class="codicon codicon-close" aria-hidden="true"></i></button>
+</header>
+<div id="vbe-note" class="notice" role="status" hidden><span id="vbe-note-text" class="notice-text"></span><span id="vbe-note-buttons" class="notice-buttons"></span></div>
+<div class="workbench">
+<aside id="explorer" class="explorer" aria-label="プロジェクト" data-i18n-aria-label="Project">
+  <div class="explorer-head">
+    <span class="explorer-title" data-i18n="Project">プロジェクト</span>
+    <button id="explorer-new-module" class="tree-action" title="新しい標準モジュール（src/〜.ras）" aria-label="新しい標準モジュール" data-i18n-title="New standard module (src/….ras)" data-i18n-aria-label="New standard module"><i class="ras-icon" data-icon="new-module" aria-hidden="true"></i></button>
+    <button id="explorer-new-file" class="tree-action" title="新しいファイル（src/〜.ras、objects/Sheet1.ras、types/〜.d.ras）" aria-label="新しいファイル" data-i18n-title="New file (src/….ras, objects/Sheet1.ras, types/….d.ras)" data-i18n-aria-label="New file"><i class="codicon codicon-new-file" aria-hidden="true"></i></button>
+    <button id="explorer-new-form" class="tree-action" title="新しいフォーム（forms/&lt;名前&gt;.form.json とコードビハインド forms/&lt;名前&gt;.ras）" aria-label="新しいフォーム" data-i18n-title="New form (forms/&lt;name&gt;.form.json and its code-behind forms/&lt;name&gt;.ras)" data-i18n-aria-label="New form"><i class="ras-icon" data-icon="new-form" aria-hidden="true"></i></button>
+    <button id="explorer-collapse" class="tree-action" title="フォルダーをすべて折りたたむ" aria-label="フォルダーをすべて折りたたむ" data-i18n-title="Collapse all folders" data-i18n-aria-label="Collapse all folders"><i class="codicon codicon-collapse-all" aria-hidden="true"></i></button>
+  </div>
+  <div id="tree" class="tree" tabindex="-1"></div>
+</aside>
+<main class="panes vbe-panes">
+  <section class="pane editor-pane" aria-label="ソース" data-i18n-aria-label="Source">
+    <div class="editor-head"><nav class="tabs" id="files" aria-label="ファイル" data-i18n-aria-label="Files"></nav></div>
+    <div id="editor" class="editor"></div>
+    <div id="editor-empty" class="editor-empty" hidden><p id="editor-empty-text"></p><p id="editor-empty-buttons"></p></div>
+    <iframe id="designer" class="designer" title="ユーザーフォーム デザイナー" data-i18n-title="User form designer" hidden></iframe>
+  </section>
+  <div id="vbe-splitter" class="splitter horizontal" role="separator" aria-orientation="horizontal" aria-label="ソースと下のパネルの境界" data-i18n-aria-label="Border between the source and the panel below" tabindex="0"></div>
+  <section class="pane vbe-bottom" aria-label="パネル" data-i18n-aria-label="Panel">
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="problems" aria-selected="true" data-i18n="Problems">問題 <span id="problem-count" class="count"></span></button>
+      <button role="tab" data-tab="immediate" data-i18n="Immediate">イミディエイト</button>
+      <button role="tab" data-tab="vba" title="保存したときにブックに書き込む VBA" data-i18n-title="The VBA written into the workbook when it is saved">VBA</button>
+      <span class="spacer"></span>
+      <select id="vba-module" class="tab-action" title="モジュール" data-i18n-title="Module" hidden></select>
+      <button id="immediate-clear" class="tab-action" title="イミディエイトをクリア" data-i18n-title="Clear the Immediate panel" hidden><i class="codicon codicon-clear-all" aria-hidden="true"></i></button>
+    </nav>
+    <div class="tab-body" data-body="problems"><ul id="problems" class="problems"></ul></div>
+    <div class="tab-body" data-body="immediate" hidden><pre id="immediate" class="output-text vbe-immediate"></pre></div>
+    <div class="tab-body" data-body="vba" hidden><div id="vba" class="editor"></div></div>
+  </section>
+</main>
+</div>
+<dialog id="picker" class="dialog picker">
+  <form method="dialog">
+    <h2 id="picker-title"></h2>
+    <div id="picker-list" class="picker-list"></div>
+    <div class="dialog-buttons"><button value="cancel" data-i18n="Cancel">キャンセル</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast" role="alert" hidden></div>
+<script type="module" src="vbe.js"></script>
+</body>
+</html>

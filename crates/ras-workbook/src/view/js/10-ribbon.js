@@ -527,6 +527,7 @@
         split: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 7.5h13M7.5 1.5v13" stroke-dasharray="2 1"/>',
         editLinks: '<rect x="1.5" y="3.5" width="5" height="7"/><rect x="9.5" y="5.5" width="5" height="7"/><path d="M6.5 7h3"/>',
         code: '<path d="M5 4 1.5 8 5 12M11 4l3.5 4L11 12M9.5 2.5l-3 11"/>',
+        macros: '<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M1.5 5.5h13"/><path d="m6 7.5 4 2.5-4 2.5z" fill="currentColor" stroke="none"/>',
         gotoCell: '<path d="M2 8h9M8 4.5 11.5 8 8 11.5"/><path d="M13.5 2v12"/>',
         table: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13" stroke-width="2.2"/><path d="M1.5 9.5h13M6 6v7.5M10.5 6v7.5"/>',
         pivot: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 5.5h13M5.5 1.5v13"/><path d="M8 8.5h4.5l-1.5-1.5M12.5 8.5 11 10M8.5 12.5V8" stroke-width=".9"/>',
@@ -1653,6 +1654,13 @@
         group(viewTab, T("ウィンドウ", "Window"));
         button("freeze", { icon: "freeze", label: T("ウィンドウ枠の\n固定", "Freeze\nPanes"), large: true, cls: "two", edits: true, menu: (anchor) => openFreeze(anchor) });
         button("split", { icon: "split", label: T("分割", "Split"), large: true, title: T("分割: ウィンドウを選択したセルの上と左で分割します（もう一度押すと分割を解除します）", "Split: splits the window above and to the left of the selected cell (press again to remove the split)"), edits: true, act: () => toggleSplit() });
+        // マクロ (RAS on web, as Excel's 表示 > マクロ and 開発 > Visual Basic): the page that holds
+        // this one lists the macros and shows the code editor.
+        if (window.RAS_FILE_MENU && vscode) {
+            group(viewTab, T("マクロ", "Macros"));
+            button("visualBasic", { icon: "code", label: "Visual Basic", large: true, title: T("Visual Basic: マクロのソースを編集します（Alt+F11）", "Visual Basic: edits the sources of the macros (Alt+F11)"), act: () => vscode.postMessage({ type: "shortcut", key: "vbe" }) });
+            button("macros", { icon: "macros", label: T("マクロ", "Macros"), large: true, title: T("マクロ: 実行するマクロを一覧から選びます（Alt+F8）", "Macros: chooses a macro to run from the list (Alt+F8)"), act: () => vscode.postMessage({ type: "shortcut", key: "macros" }) });
+        }
 
         // ---- 図形の書式 (shown while a shape, a picture or a chart is selected)
         const shapeTab = tab("shapeFormat", T("図形の書式", "Shape Format"));

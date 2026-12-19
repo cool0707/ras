@@ -61,6 +61,17 @@ The edits made on the page (undo and redo too), and the workbook as the macros c
 
 “Compare with Another Workbook…” of “File” shows what differs between the workbook chosen (before) and the one open (as it is now; after), compared as [`ras book diff`](book.md#comparing-ras-book-diff) does. It opens at the rows of the differences, as GitHub shows a diff (a changed row as its old line, −, red, over its new line, +, green); [Grid] in the list on the right shows the grid with the changed cells marked (the headers of inserted rows and columns green, a red line on the headers where rows and columns were deleted). “Swap” compares the other way, and “Export…” downloads the differences as a CSV, Markdown, text, JSON or HTML file. The comparison is read-only; “Close” goes back to editing.
 
+### Editing the sources of the macros (Visual Basic)
+
+As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the spot. Open the editor with “Visual Basic” on the title bar, View > Visual Basic of the ribbon, or Alt+F11.
+
+- The editor is shown left of the workbook, or in a tab of its own. Switch with the button at the top right of the editor: it opens that way from then on (drag the border to change its width beside the workbook).
+- It is the playground's editor, with completion, hovers, problems and the form designer. “Immediate” below shows the output of `debug.print` and the errors (click the `src/…:line` of an error to go to the line). “VBA” shows the VBA written into the workbook when it is saved.
+- “Run” (F5) runs the function at the cursor (outside a function, choose one from the list). After an edit, the macros are started again with the sources edited before it runs. “Restart Macros” (Ctrl+Shift+F5) starts them again without running anything (`Workbook_Open` runs again too).
+- “Save” (Ctrl+S) compiles the sources to VBA, writes it into the workbook and embeds the sources again, as `ras pack --web` does. The workbook saved runs the macros as edited in Excel too. It is not saved while the sources have errors.
+- In a workbook without RAS macros (a blank one and the like), “Create Macros” starts writing macros. A `.xlsx` is saved as a `.xlsm`.
+- Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only. Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
+
 ### Printing
 
 - Check the pages as the page setup makes them in the print preview of “File” (Ctrl+P), and print them from the browser's print dialog with “Print” (they can be saved as a PDF too).

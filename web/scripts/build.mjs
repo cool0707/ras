@@ -131,6 +131,9 @@ await build({ ...common, entryPoints: [join(web, "src", "worker.ts")], outfile: 
 // RAS on web (app/index.html): its script next to the playground's, and the same worker under
 // app/, where sw.js gives it the Content-Security-Policy of RAS on web (no network).
 await build({ ...common, entryPoints: [join(web, "src", "app", "main.ts")], outfile: join(dist, "webapp.js"), plugins: [browserModules], nodePaths: [join(web, "node_modules")] });
+// Its code editor (app/editor.html, as Excel's VBE): the playground's editor, with the codicons
+// (vbe.css, codicon.ttf) next to its script.
+await build({ ...common, entryPoints: [join(web, "src", "app", "vbe.ts")], outfile: join(dist, "vbe.js"), plugins: [browserModules], nodePaths: [join(web, "node_modules")], loader: { ".ttf": "file" }, assetNames: "[name]" });
 mkdirSync(join(dist, "app"), { recursive: true });
 copyFileSync(join(dist, "worker.js"), join(dist, "app", "worker.js"));
 // Installed as an app (PWA): its manifest (the workbooks of the system opened with it).
@@ -141,7 +144,7 @@ writeFileSync(join(dist, "app", "versions.json"), `${JSON.stringify({ current: r
 copyFileSync(join(web, "pkg", "ras_wasm_bg.wasm"), join(dist, "ras_wasm_bg.wasm"));
 for (const f of ["style.css", "sw.js", "frame.css", "webapp.css"]) copyFileSync(join(web, "static", f), join(dist, f));
 // The pages refer to the scripts and styles with the build's id (`app.js?v=<id>`).
-for (const f of ["index.html", "designer.html", "runner.html", "app/index.html"]) {
+for (const f of ["index.html", "designer.html", "runner.html", "app/index.html", "app/editor.html"]) {
     const text = readFileSync(join(web, "static", f), "utf8").replace(/(\b(?:src|href)=")([^":?#]+\.(?:js|css))"/g, `$1$2?v=${buildId}"`);
     writeFileSync(join(dist, f), text);
 }
