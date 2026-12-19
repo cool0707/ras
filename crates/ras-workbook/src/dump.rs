@@ -612,7 +612,7 @@ fn default_font_text(book: &Book) -> String {
     format!("{name} {}", number(size))
 }
 
-fn csv_field(s: &str) -> String {
+pub(crate) fn csv_field(s: &str) -> String {
     if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {

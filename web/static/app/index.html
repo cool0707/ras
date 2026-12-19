@@ -59,6 +59,18 @@
     </div>
   </section>
   <div id="book-frames" class="book-frames" hidden><iframe id="book" class="book" title="ブック" data-i18n-title="Workbook" sandbox="allow-scripts allow-modals allow-forms" allow="local-fonts"></iframe></div>
+  <!-- The workbook compared with another (ファイル > ほかのブックと比較…): the workbook shown with what
+     differs from the other marked, read-only, over the workbook edited; its differences exported. -->
+  <section id="compare" class="compare" hidden>
+    <div class="compare-head">
+      <span id="compare-title" class="compare-title"></span>
+      <span class="spacer"></span>
+      <button id="compare-swap" type="button" data-i18n="Swap">入れ替え</button>
+      <button id="compare-export" type="button" data-i18n="Export…">書き出す…</button>
+      <button id="compare-close" type="button" class="primary" data-i18n="Close">閉じる</button>
+    </div>
+    <iframe id="compare-frame" class="compare-book" title="ブックの比較" data-i18n-title="Compare Workbooks" sandbox="allow-scripts allow-modals allow-forms" allow="local-fonts"></iframe>
+  </section>
   <!-- A long task (a workbook read, drawn, saved; the macros compiled): the circle turns while it runs. -->
   <div id="busy" class="busy" hidden><div class="busy-box"><div class="busy-ring" aria-hidden="true"></div><span id="busy-text" class="busy-text"></span></div></div>
   <section id="output-panel" class="output-panel" hidden>
@@ -67,6 +79,7 @@
   </section>
 </main>
 <input id="file" type="file" accept=".xlsm,.xlsx,.xltm" hidden>
+<input id="compare-file" type="file" accept=".xlsm,.xlsx,.xltm,.xltx" hidden>
 <dialog id="dialog" class="dialog">
   <form method="dialog">
     <h2 id="dialog-title"></h2>

@@ -1978,7 +1978,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             };
             book::grep(&file, &book::GrepArgs { pattern, sheets: sheet, look_in: *look_in, match_case: *match_case, whole: *whole, hidden: *hidden, format: *format })
         }
-        Command::Book { action: book::BookCommand::View { file, diff, output, stdout, open, all, title, drawings, sheet, editable, run, controls } } => {
+        Command::Book { action: book::BookCommand::View { file, diff, output, stdout, open, all, title, drawings, sheet, editable, run, controls, diff_rows } } => {
             // The project, when there is one: its workbook, and build/view/ for the page.
             let root = find_root(project).ok();
             let file = match (file, &root) {
@@ -1990,11 +1990,12 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 (None, None) => return Err(tr!("対象ブックを指定してください", "Specify the workbook").into()),
             };
             if *stdout {
-                print!("{}", book::view_page(&file, diff.as_deref(), *all, title.as_deref(), drawings.as_deref(), sheet.as_deref(), *editable, *run, controls.as_deref())?);
+                let page = book::view_page(&file, diff.as_deref(), *all, title.as_deref(), drawings.as_deref(), sheet.as_deref(), *editable, *run, controls.as_deref())?;
+                print!("{}", if *diff_rows { book::rows_first(page) } else { page });
                 return Ok(ExitCode::SUCCESS);
             }
             let dir = root.unwrap_or_else(|| PathBuf::from(".")).join("build").join("view");
-            let page = book::write_view(&file, diff.as_deref(), *all, output.as_deref(), &dir, drawings.as_deref(), sheet.as_deref())?;
+            let page = book::write_view(&file, diff.as_deref(), *all, output.as_deref(), &dir, drawings.as_deref(), sheet.as_deref(), *diff_rows)?;
             println!("{}", trf!("{} を作成しました（ブラウザーで開くと、シートをグリッドで見られます）", "Created {} (open it in a browser to see the sheets as a grid)", page.display()));
             if *open {
                 book::open_in_browser(&page)?;
@@ -2100,7 +2101,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             book::eval_cmd(file, sheet, at)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
+        Command::Book { action: book::BookCommand::Diff { before, after, format, output, max_cells, all, styles } } => book::diff_cmd(before, after, *format, output.as_deref(), *max_cells, *all, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
         Command::Project { action } => project::run(&find_root(project)?, action),
         Command::Lsp { .. } => {

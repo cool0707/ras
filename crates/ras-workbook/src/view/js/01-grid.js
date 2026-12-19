@@ -48,6 +48,32 @@
         return undefined;
     };
     const changes = (data.diff && data.diff.changes) || {};
+    // The rows and columns inserted and deleted since the workbook compared with, by sheet.
+    const lineChanges = (data.diff && data.diff.lines) || {};
+    // The headers of `sheet` to mark: `{ rows, cols }`, each a Map of the line to its mark
+    // (`{ ins, del, title }`: inserted, deleted before it).
+    function headMarks(sheet) {
+        const out = { rows: new Map(), cols: new Map() };
+        for (const x of lineChanges[sheet.name] || []) {
+            const map = x.c ? out.cols : out.rows;
+            if (x.ins) {
+                for (let i = x.at; i < x.at + x.n; i++) map.set(i, { ins: true, title: x.text });
+            } else {
+                const was = (x.removed || []).map(([a, v]) => `${a}: ${v}`);
+                const title = [x.text, ...was.slice(0, 20), ...(was.length > 20 ? [T(`…ほか ${was.length - 20} 個`, `… ${was.length - 20} more`)] : [])].join("\n");
+                const mark = map.get(x.at) || {};
+                map.set(x.at, { ...mark, del: true, title: mark.title ? `${mark.title}\n${title}` : title });
+            }
+        }
+        return out;
+    }
+    // A header marked as `headMarks` says.
+    function markHead(th, mark) {
+        if (!mark) return;
+        if (mark.ins) th.classList.add("ins");
+        if (mark.del) th.classList.add("delb");
+        th.title = mark.title;
+    }
     const KEY = 16384;
     // The height of the column headers, until it is measured (px).
     const HEAD_H = 24;
@@ -258,7 +284,7 @@
             fx.textContent = cell.v || cell.t || "";
         }
         const was = (changes[sheet.name] || []).find((x) => x.a === address(r, c));
-        if (was) fx.appendChild(el("span", "was", T(`変更前: ${was.before}`, `Before: ${was.before}`)));
+        if (was) fx.appendChild(el("span", "was", was.from ? T(`変更前（${was.from}）: ${was.before}`, `Before (${was.from}): ${was.before}`) : T(`変更前: ${was.before}`, `Before: ${was.before}`)));
     }
 
     // The range a dynamic-array formula spilled into that holds the cell: [r1, c1, r2, c2].
@@ -789,6 +815,7 @@
                 }
         }
         const changed = new Map((changes[sheet.name] || []).map((x) => [x.a, x]));
+        const headMarked = headMarks(sheet);
         const filter = sheet.filter ? sheet.filter.split(":").map(parse) : null;
         const notes = new Map((sheet.notes || []).map((n) => [n.r * KEY + n.c, n]));
         // スレッド形式のコメント (校閲 > 新しいコメント): a mark at the corner of the cell.
@@ -1025,7 +1052,7 @@
             const was = changed.get(a);
             if (was) {
                 td.classList.add("chg");
-                td.title = T(`変更前: ${was.before}`, `Before: ${was.before}`);
+                td.title = was.from ? T(`変更前（${was.from}）: ${was.before}`, `Before (${was.from}): ${was.before}`) : T(`変更前: ${was.before}`, `Before: ${was.before}`);
             }
             if (filter && filter[0] && filter[1] && r === filter[0][0] && c >= filter[0][1] && c <= filter[1][1]) {
                 td.classList.add("filter");
@@ -1271,6 +1298,7 @@
             tr.tall = h;
             const th = tr.appendChild(el("th", null, String(r + 1)));
             th.r = r;
+            markHead(th, headMarked.rows.get(r));
             if (r < fr) {
                 th.classList.add("fzr");
                 th.style.top = `${v.tops[r] || 0}px`;
@@ -1520,6 +1548,7 @@
             group.appendChild(el("col")).style.width = `${w}px`;
             const th = head.appendChild(el("th", null, colName(c)));
             th.c = c;
+            markHead(th, headMarked.cols.get(c));
             if (c < fc) {
                 th.classList.add("fzc");
                 th.style.left = `${(v.lefts[c] || 0) + v.head}px`;

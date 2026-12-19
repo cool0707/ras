@@ -51,9 +51,37 @@ Formats (what differs from the default font 游ゴシック 11):
 ```sh
 ras book diff Book.xlsm build/debug/workbooks/Book.xlsm   # differences in cells (values, formulas, number formats) and structure
 ras book diff before.xlsx after.xlsx --styles             # also the differences in formats (font, fill, borders)
+ras book diff before.xlsx after.xlsx -o diff.csv          # write the differences into a file (.csv / .md / .json / .html)
 ```
 
 It also prints the addition, deletion and renaming of sheets, the insertion and deletion of rows and columns (at several places too; inferred), and hyperlinks, shapes and controls, views, outlines, page setups, comments, sheet protection, external links and the protection of the workbook added (`+`), deleted (`-`) and changed (`~`). Shapes are matched by their number in the drawing, so a renamed shape is a change. The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
+
+Rows and columns are matched even when both were inserted or deleted at once. Cells that merely shifted are not differences. A cell that shifted and changed is shown with its address in the first workbook too (`E7 (← D7)`), and the cells of deleted rows and columns are listed under them with their addresses in the first workbook and their contents.
+
+```
+~ Data: Row 4 inserted (inferred)
+~ Data: Row 6 deleted (inferred; Row 5 of the first workbook)
+    A5	4
+    B5	"durian"
+~ Data: Column C inserted (inferred)
+Data:
+  C1	(empty) → "kind"
+  E7 (← D7)	4 → 40
+```
+
+`-o` (`--output`) writes into a file. The format is `--format`, else the file's extension.
+
+| Format | Contents |
+|---|---|
+| `text` (default) | As above |
+| `csv` | A change on each line (`kind,sheet,address,from,before,beforeFormula,after,afterFormula,detail`), with a BOM for Excel to open it |
+| `markdown` | The structure as a list, and the cells of each sheet as a table |
+| `json` | `structure`, `cells`, `names`, `others` (as the differences of `ras run` and the like) |
+| `html` | The grid with the changes marked (as `ras book view AFTER --diff BEFORE`) |
+
+Text and markdown have the first 200 cells (`--max-cells`; `--all` for no limit).
+
+Workbooks are compared in the sheet preview too: in VS Code with "RAS: Compare Workbooks" (select two workbooks in the Explorer and right-click, or right-click one and choose the other), in RAS on web with File, Compare with Another Workbook…. Compared workbooks open at the rows of the differences, as GitHub shows a diff: for each sheet, a changed row as its old line (−, red) over its new line (+, green), inserted rows green and deleted rows red, with the row numbers of both workbooks, and the rows that did not change folded (click “⋯ Rows 9–28 (20 rows)” to open them). Switch to [Grid] above the list on the right for the grid as Excel draws it, with the changed cells marked, the headers of inserted rows and columns green and a red line on the headers where rows and columns were deleted. The list's [Export…] writes the differences into a file of the formats above. The page of `ras book diff -o diff.html` opens at the rows too.
 
 With `--styles`, cells whose format changed are printed too (cells that have only a format and no value are compared as well).
 

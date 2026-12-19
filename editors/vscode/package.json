@@ -345,6 +345,11 @@
         "category": "RAS"
       },
       {
+        "command": "ras.book.compare",
+        "title": "%command.book.compare%",
+        "category": "RAS"
+      },
+      {
         "command": "ras.test.openWorkbook",
         "title": "%command.test.openWorkbook%",
         "category": "RAS",
@@ -569,6 +574,11 @@
           "command": "ras.book.show",
           "when": "resourceExtname == .xlsx || resourceExtname == .xlsm",
           "group": "navigation@9"
+        },
+        {
+          "command": "ras.book.compare",
+          "when": "resourceExtname == .xlsx || resourceExtname == .xlsm",
+          "group": "3_compare@9"
         },
         {
           "command": "ras.sheet.show",

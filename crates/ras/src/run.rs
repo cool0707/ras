@@ -623,6 +623,7 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
                 &root.join("build").join("view"),
                 before.as_deref(),
                 None,
+                false,
             ) {
                 Ok(page) => println!(
                     "{}: {}",

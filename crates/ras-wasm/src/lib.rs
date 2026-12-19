@@ -1336,6 +1336,43 @@ pub fn diff_text(before: &[u8], after: &[u8], max_cells: usize) -> Result<String
     })
 }
 
+/// The differences between two workbooks as `ras book diff --format <format>` writes them into a
+/// file (`csv`, with a BOM for Excel; `markdown`, `text`, `json`): everything, without limits.
+/// `html` is the page of `viewPage` with `before`.
+#[wasm_bindgen(js_name = diffExport)]
+pub fn diff_export(
+    before: &[u8],
+    after: &[u8],
+    before_name: &str,
+    after_name: &str,
+    format: &str,
+) -> Result<String, JsError> {
+    let (mut a, mut b) = (open(before)?, open(after)?);
+    let d = diff::diff_files(
+        diff::Opened {
+            book: &mut a,
+            bytes: before,
+            dir: "",
+        },
+        diff::Opened {
+            book: &mut b,
+            bytes: after,
+            dir: "",
+        },
+        &diff::Options::default(),
+    )
+    .map_err(err)?;
+    Ok(match format {
+        "csv" => format!("\u{feff}{}", diff::csv(&d)),
+        "markdown" => diff::markdown(&d, &format!("{before_name} → {after_name}"), usize::MAX),
+        "json" => format!(
+            "{}\n",
+            serde_json::to_string_pretty(&diff::to_json(&d)).unwrap_or_default()
+        ),
+        _ => diff::text(&d, usize::MAX),
+    })
+}
+
 /// The page of `ras book view` for a workbook: with `before`, what differs from it is marked.
 /// `editable`: the page of `ras book view --editable`, whose edits are posted to the page that
 /// holds it (its parent window), which makes them with [`edit_book`] and draws the page again.
@@ -1644,6 +1681,7 @@ fn view_page_json(
         Some(old) => Some(diff::diff(&mut open(&old)?, &mut b.book).map_err(err)?),
         None => None,
     };
+    let compared = changes.is_some();
     let mut data = match changes {
         None if editable => data_drawn(&mut b.book, name, bytes, view_limits(excel), None)?,
         _ => view::data(
@@ -1661,6 +1699,11 @@ fn view_page_json(
         view::put_functions(&mut data);
         // For the menu and the dialogs of conditional formats.
         data["iconSets"] = view::icon_sets();
+    }
+    // (A workbook compared with another: its differences are exported by the page that holds
+    // it, asked with `{ type: "exportDiff", format }`.)
+    if compared {
+        data["host"] = "parent".into();
     }
     if excel == Some(true) {
         excel_data(&mut data, bytes);
