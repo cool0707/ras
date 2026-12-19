@@ -1844,6 +1844,10 @@ impl<'p> Gen<'p> {
             WaitUntil => format!("$rt.waitUntil({argv})"),
             YieldNow => "$rt.yieldNow()".into(),
             VbaEnd => "$rt.vbaEnd()".into(),
+            VbaTerminate => {
+                let a: Vec<String> = args.iter().map(|x| self.expr(x)).collect();
+                format!("$rt.terminate({})", a.join(", "))
+            }
             PlatformIs64 => "$rt.is64()".into(),
             PlatformIsVba7 => "true".into(),
             FormShowModal => {

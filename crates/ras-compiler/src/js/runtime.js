@@ -235,8 +235,23 @@ class RasEnd extends Error {
         this.name = "RasEnd";
     }
 }
+let ending = false;
 function vbaEnd() {
+    // (Nothing more runs, `Class_Terminate` neither, as in VBA.)
+    ending = true;
     throw new RasEnd();
+}
+/**
+ * `vbaTerminate(old, next)` (the VBA of a workbook run as it is): `Class_Terminate` of the
+ * object `old` that is let go of (once; not while `End` ends the program), and `next`, what
+ * the variable holds now (`Set x = New C`: the new object is made first, as in VBA).
+ */
+function terminate(old, next) {
+    if (!ending && old != null && typeof old === "object" && !old.$terminated && typeof old.Class_Terminate === "function") {
+        Object.defineProperty(old, "$terminated", { value: true, configurable: true });
+        old.Class_Terminate();
+    }
+    return next === undefined ? null : next;
 }
 function isEnd(e) {
     return e instanceof RasEnd;
@@ -250,6 +265,7 @@ function passEnd(e) {
  * forms gone without their events, the project to be initialised again.
  */
 function ended() {
+    ending = false;
     if (formsApi !== null) formsApi.endAll();
     for (const m of modules.values()) if (m.reset) m.reset();
     initialised = false;
@@ -4583,7 +4599,7 @@ module.exports = {
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
-    vbaEnd, isEnd, handled, passEnd, ended, RasEnd, bytesOf, stringOf, redimNested,
+    vbaEnd, terminate, isEnd, handled, passEnd, ended, RasEnd, bytesOf, stringOf, redimNested,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, udfs, setUdfRunner, udfArgValue, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,

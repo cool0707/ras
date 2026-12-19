@@ -343,9 +343,20 @@ impl Emitter<'_> {
                     if let Some(init) = temp {
                         self.line(format!("{init}{tail}"));
                     }
-                    self.with_stack.push(text);
+                    let class = match obj {
+                        Expr::New(c) => Some(c.clone()),
+                        _ => self.var_of(obj).map(|v| v.ty),
+                    };
+                    if let Some(c) = class {
+                        self.with_types.insert(text.clone(), c);
+                    }
+                    self.with_stack.push(text.clone());
                     self.block(body);
                     self.with_stack.pop();
+                    // (`With New C`: the object ends with the block, run as it is.)
+                    if self.run && matches!(obj, Expr::New(_)) {
+                        self.line(format!("vbaTerminate({text});"));
+                    }
                 }
                 Err(reason) => self.todo_block(s, &reason, body),
             },
@@ -757,6 +768,18 @@ impl Emitter<'_> {
         value: &Expr,
         set: bool,
     ) -> Result<String, String> {
+        // Run as it is: the object a local of its own lets go of (`Set x = Nothing`, or another
+        // `New`) ends (`Class_Terminate`), after the new one is made, as in VBA.
+        if let (true, Expr::Ident(n, _), Expr::New(_) | Expr::Nothing) = (set, target, value) {
+            if self.owned.contains(&n.to_lowercase()) {
+                let t = self.lvalue(target)?;
+                let v = match value {
+                    Expr::Nothing => "null".to_string(),
+                    _ => self.expr(value)?.0,
+                };
+                return Ok(format!("{t} = vbaTerminate({t}, {v})"));
+            }
+        }
         if let (Some((fname, result)), Expr::Ident(n, _)) = (self.result.clone(), target) {
             if n.to_lowercase() == fname && !self.locals.contains_key(&fname) {
                 self.result_used = true;

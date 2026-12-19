@@ -164,6 +164,13 @@ pub(super) struct Emitter<'a> {
     /// The `Type`s that are `struct`s (lower-cased) → their array fields (lower-cased → as
     /// declared, with their dimensions): `x.ax(1)` is an element of one.
     pub(super) struct_arrays: HashMap<String, HashMap<String, (String, usize)>>,
+    /// Run as it is: the locals (lower-cased) of the procedure being emitted that hold only
+    /// objects of their own (`New`, `Nothing`) and give them to nothing else — their
+    /// `Class_Terminate` is called when they let go of them (`vbaTerminate`).
+    pub(super) owned: Vec<String>,
+    /// The class of the object of a `With` (`With New C`, `With x` of a class), by the text
+    /// the members reached through it are written with (`w1`, `x`).
+    pub(super) with_types: HashMap<String, String>,
 }
 
 impl<'a> Emitter<'a> {
@@ -243,6 +250,8 @@ impl<'a> Emitter<'a> {
             for_temps: Vec::new(),
             for_n: 0,
             struct_arrays: HashMap::new(),
+            owned: Vec::new(),
+            with_types: HashMap::new(),
         }
     }
 
@@ -1975,6 +1984,81 @@ impl<'a> Emitter<'a> {
         Some(with)
     }
 
+    /// Run as it is: the locals of `p` whose `Class_Terminate` the conversion calls — each
+    /// declared with `Dim` as a class of the project (or `Object`), set only to `New …` or
+    /// `Nothing`, used only through its members (`x.Foo`), `With x`, `Is` and `TypeOf`
+    /// (given to nothing that could keep it).
+    fn owned_locals(&self, p: &Proc) -> Vec<String> {
+        if !self.run {
+            return Vec::new();
+        }
+        let mut candidates: Vec<String> = Vec::new();
+        each_stmt(&p.body, &mut |s| {
+            if let StmtKind::Dim { vars, .. } = &s.kind {
+                for v in vars {
+                    let Some(t) = &v.ty else { continue };
+                    let lower = t.name.to_lowercase();
+                    let builtin = matches!(
+                        lower.as_str(),
+                        "long"
+                            | "integer"
+                            | "byte"
+                            | "single"
+                            | "double"
+                            | "currency"
+                            | "string"
+                            | "boolean"
+                            | "date"
+                            | "variant"
+                            | "longlong"
+                            | "longptr"
+                            | "decimal"
+                            | "collection"
+                    );
+                    if v.dims.is_none()
+                        && !builtin
+                        && !lower.contains('.')
+                        && !self.structs.contains_key(&lower)
+                        && !self.enums.contains_key(&lower)
+                    {
+                        candidates.push(v.name.to_lowercase());
+                    }
+                }
+            }
+        });
+        let lines = self.lines.get(p.line + 1..=p.end).unwrap_or_default();
+        candidates.retain(|name| {
+            lines.iter().all(|line| {
+                let toks = &line.toks;
+                let declaration = toks
+                    .first()
+                    .is_some_and(|t| t.is_kw("Dim") || t.is_kw("Static"));
+                toks.iter().enumerate().all(|(i, t)| {
+                    let Tok::Word(w, _) = t else { return true };
+                    if !w.eq_ignore_ascii_case(name) || declaration {
+                        return true;
+                    }
+                    let before = i.checked_sub(1).and_then(|j| toks.get(j));
+                    let after = toks.get(i + 1);
+                    if after.is_some_and(|t| t.is_op(".") || t.is_kw("Is")) {
+                        return true;
+                    }
+                    if before.is_some_and(|t| t.is_kw("With") || t.is_kw("Is") || t.is_kw("TypeOf"))
+                    {
+                        return true;
+                    }
+                    // `Set x = New C` / `Set x = Nothing`.
+                    before.is_some_and(|t| t.is_kw("Set"))
+                        && after.is_some_and(|t| t.is_op("="))
+                        && toks
+                            .get(i + 2)
+                            .is_some_and(|t| t.is_kw("New") || t.is_kw("Nothing"))
+                })
+            })
+        });
+        candidates
+    }
+
     fn procedure_text(&mut self, p: &Proc) {
         self.locals.clear();
         self.with_stack.clear();
@@ -2124,7 +2208,10 @@ impl<'a> Emitter<'a> {
                 // A class: methods and accessors, each `private` or public; `Class_Initialize`
                 // is the constructor. Elsewhere: functions and accessors of the file.
                 let class = matches!(self.target, Target::Class { .. });
+                // (Run as it is, `Class_Terminate` is called from outside: `vbaTerminate`.)
+                let terminate = class && p.name.eq_ignore_ascii_case("Class_Terminate");
                 let export = match (class, is_private(p.vis.as_deref())) {
+                    (true, true) if terminate && self.run => "",
                     (true, true) => "private ",
                     (true, false) => "",
                     (false, _) if info.exported => "export ",
@@ -2138,7 +2225,7 @@ impl<'a> Emitter<'a> {
                     _ => "function ",
                 };
                 let constructor = class && p.name.eq_ignore_ascii_case("Class_Initialize");
-                if class && p.name.eq_ignore_ascii_case("Class_Terminate") {
+                if terminate && !self.run {
                     self.todo(p.line, p.line, ras_i18n::tr!("Class_Terminate には対応していません（ふつうのメソッドにしました。オブジェクトが破棄されるときには呼ばれません）", "Class_Terminate is not supported (made it an ordinary method; it is not called when the object is destroyed)"));
                 }
                 let ret = if p.kind == "Function" || p.kind == "Get" {
@@ -2229,6 +2316,43 @@ impl<'a> Emitter<'a> {
             return;
         }
         let body = jumps(restructure(&p.body, true), false);
+        // The objects the procedure's own locals hold are let go of when it ends, as VBA's
+        // reference counting lets go of them (`Class_Terminate`), however it ends.
+        self.owned = self.owned_locals(p);
+        let finally = !self.owned.is_empty();
+        if finally {
+            // (Declared before the `try`, for the `finally` to see them.)
+            let mut decls: Vec<VarDecl> = Vec::new();
+            each_stmt(&body, &mut |s| {
+                if let StmtKind::Dim { vars, .. } = &s.kind {
+                    decls.extend(
+                        vars.iter()
+                            .filter(|v| self.owned.contains(&v.name.to_lowercase()))
+                            .cloned(),
+                    );
+                }
+            });
+            let at = Stmt {
+                kind: StmtKind::Nothing,
+                line: p.line,
+                comment: None,
+                blank_before: false,
+            };
+            self.var_decls(&decls, &at);
+            self.statics
+                .extend(decls.iter().map(|v| v.name.to_lowercase()));
+            self.line("try {");
+            self.indent += 1;
+        }
+        let owned: Vec<String> = self
+            .owned
+            .iter()
+            .map(|n| {
+                self.locals
+                    .get(n)
+                    .map_or_else(|| n.clone(), |v| v.name.clone())
+            })
+            .collect();
         if self.run && unstructured(&body) {
             // What the blocks of RAS cannot say runs as a state machine.
             self.machine(&p.body);
@@ -2267,6 +2391,15 @@ impl<'a> Emitter<'a> {
             }
             self.block(&body);
         }
+        if finally {
+            self.indent -= 1;
+            self.line("} finally {");
+            for name in &owned {
+                self.line(format!("    vbaTerminate({name});"));
+            }
+            self.line("}");
+        }
+        self.owned.clear();
         if let (Some((_, result)), Some(t)) = (self.result.clone(), ret_ty) {
             if self.result_used {
                 let init = match t.as_str() {

@@ -269,7 +269,8 @@ try {
     if ($vbaEntries.Count -gt 0) {
         $vw = Join-Path $work "vba"
         New-Item -ItemType Directory -Force $vw | Out-Null
-        $modules = @(Get-ChildItem $vbaDir -Filter *.bas | Sort-Object Name)
+        # (Standard modules, and class modules: `*.cls` with their `VERSION 1.0 CLASS` header.)
+        $modules = @(Get-ChildItem $vbaDir | Where-Object { $_.Extension -in ".bas", ".cls" } | Sort-Object Name)
         $crlf = { param($t) $t -replace "`r?`n", "`r`n" }
         # The workbook with the VBA as written, made by Excel.
         $book = Join-Path $vw "Book.xlsm"

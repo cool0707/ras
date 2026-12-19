@@ -3161,6 +3161,11 @@ impl<'p> Lowerer<'p> {
             }
             YieldNow => return stmt(self, "RAS_YieldNow", vec![]),
             VbaEnd => return stmt(self, "End", vec![]),
+            // (VBA calls `Class_Terminate` itself: what the variable holds now.)
+            VbaTerminate => match args.get(1) {
+                Some(next) => self.expr(next),
+                None => lit("Empty"),
+            },
             PlatformIs64 => call("RAS_Is64", vec![]),
             PlatformIsVba7 => call("RAS_IsVBA7", vec![]),
             RangeToArray => call("RAS_Read2D", vec![self.expr(recv?)]),
