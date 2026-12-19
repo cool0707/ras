@@ -493,6 +493,30 @@ function redimTyped(cur, preserve, bounds, zero) {
     for (let k = 0; k <= hi - lo; k++) out.push(k < old.length ? old[k] : zero());
     return lowered(out, lo);
 }
+/**
+ * `redim` of a typed array of more than one dimension (`string[][]`): lists of lists, each
+ * dimension with its bounds, the elements `zero()` (`preserve` keeps what the old one has
+ * at the same places).
+ */
+function redimNested(cur, preserve, bounds, zero) {
+    const dims = [];
+    for (let d = 0; d < bounds.length; d += 2) {
+        const lo = subscript(bounds[d]);
+        const hi = subscript(bounds[d + 1]);
+        if (hi < lo) raise(9);
+        dims.push([lo, hi]);
+    }
+    const make = (d, old) => {
+        const [lo, hi] = dims[d];
+        const out = [];
+        for (let k = 0; k <= hi - lo; k++) {
+            const prev = Array.isArray(old) && k < old.length ? old[k] : undefined;
+            out.push(d === dims.length - 1 ? (prev !== undefined ? prev : zero()) : make(d + 1, prev));
+        }
+        return lowered(out, lo);
+    };
+    return make(0, preserve && Array.isArray(cur) ? cur : null);
+}
 /** `erase(a)`: the array without its elements and dimensions (`IsArray` stays true; `UBound` is error 9). */
 function erase(cur) {
     if (!(cur instanceof VbArray || Array.isArray(cur))) raise(13);
@@ -511,7 +535,9 @@ function bound(a, dimension, upper) {
     }
     if (!Array.isArray(a)) return raise(13);
     if (d !== 1 && d !== 2) raise(9);
-    const lb = lowerBound(a);
+    // (The rows of a typed array that `redim` made carry the bounds of the second dimension.)
+    const row = d === 2 && a.length > 0 && Array.isArray(a[0]) && a[0].$lo !== undefined ? a[0] : null;
+    const lb = row !== null ? row.$lo : lowerBound(a);
     if (!upper) return lb;
     return lb + (d === 2 ? cols(a) : a.length) - 1;
 }
@@ -789,6 +815,23 @@ function cdate(v) {
     if (isCom(v) || isValued(v)) return cdate(item(v, []));
     return raise(13);
 }
+/** VBA's `b = s` of a `Byte()`: the bytes of the string, UTF-16 little-endian, from 0. */
+function bytesOf(s) {
+    const text = cstr(s);
+    const out = [];
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        out.push(c & 0xff, c >> 8);
+    }
+    return out;
+}
+/** VBA's `s = b` of a `Byte()`: the string of its bytes (UTF-16 little-endian; an odd last byte alone). */
+function stringOf(bytes) {
+    const b = Array.from(bytes || [], (x) => cnum(x) & 0xff);
+    let out = "";
+    for (let i = 0; i < b.length; i += 2) out += String.fromCharCode(b[i] | ((b[i + 1] || 0) << 8));
+    return out;
+}
 /** Implicit conversion to a string (`CStr`). */
 function cstr(v) {
     switch (typeof v) {
@@ -802,7 +845,9 @@ function cstr(v) {
             return "";
         default:
             if (v === null) return "";
-            if (v instanceof RDate || v instanceof CVErr) return v.toString();
+            // (`CStr(CVErr(2042))` of Japanese Excel, as the VBA build gives it.)
+            if (v instanceof CVErr) return `エラー ${v.code}`;
+            if (v instanceof RDate) return v.toString();
             if (v === Null) return raise(94);
             if (isCom(v) || isValued(v)) return cstr(item(v, []));
             return raise(13);
@@ -3351,7 +3396,8 @@ const vbaImpl = {
     },
     Hex: (n) => (cint(n) >>> 0).toString(16).toUpperCase(),
     Oct: (n) => (cint(n) >>> 0).toString(8),
-    Str: (n) => (cnum(n) >= 0 ? " " : "") + numStr(cnum(n)).replace(/^(-?)0\./, "$1."),
+    // (`Str(True)` is "True", as `CStr`.)
+    Str: (n) => (typeof n === "boolean" ? cstr(n) : (cnum(n) >= 0 ? " " : "") + numStr(cnum(n)).replace(/^(-?)0\./, "$1.")),
     Val: val,
     Format: format,
     FormatNumber: (x, digits, lead, parens, group) => formatTri(x, digits, lead, parens, group, false),
@@ -4537,7 +4583,7 @@ module.exports = {
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
-    vbaEnd, isEnd, handled, passEnd, ended, RasEnd,
+    vbaEnd, isEnd, handled, passEnd, ended, RasEnd, bytesOf, stringOf, redimNested,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, udfs, setUdfRunner, udfArgValue, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,

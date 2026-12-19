@@ -841,21 +841,21 @@ fn a_workbook_open_with_resume_stays_vba() {
     assert!(!wb.contains("Sub onSheetActivate("), "{wb}");
 }
 
-/// A `Type` is a `struct`; one with an array of fixed size stays VBA with the code that uses
-/// it, and so does an array of fixed size of the module.
+/// A `Type` is a `struct`, one with an array of fixed size too (its field says its bounds);
+/// an array of fixed size of the module stays VBA with the code that uses it.
 #[test]
 fn types_and_fixed_arrays_of_a_module() {
     let vba = "Private Type Cols\n    id As Long ' the id\n    name As Long\nEnd Type\n\nPrivate Type Hist\n    months(1 To 12) As Double\nEnd Type\n\nPrivate mIds(1 To 8) As String\n\nPrivate Sub Load(ByRef c As Cols)\n    c.id = 1\nEnd Sub\n\nPublic Function First() As Long\n    Dim c As Cols\n    Load c\n    First = c.id\nEnd Function\n\nPrivate Sub Fill(ByRef h As Hist)\n    h.months(1) = 2\nEnd Sub\n\nPublic Sub Note(ByVal i As Long)\n    mIds(i) = \"x\"\nEnd Sub\n";
     let m = ras_compiler::vba2ras::convert_keeping(vba, &Target::Standard, &[], &[]);
     println!("{}", m.text);
     assert!(m.todos.is_empty(), "{:?}", m.todos);
-    assert_eq!(m.raw, ["Fill", "Note"]);
+    assert_eq!(m.raw, ["Note"]);
     for want in [
         "struct Cols {\n    id: int; // the id\n    name: int;\n}",
-        "vba`\nPrivate Type Hist\n",
+        "struct Hist {\n    /** @bounds 1 12 */\n    months: double[];\n}",
         "vba`\nPrivate mIds(1 To 8) As String\n`;",
         "function Load(c: Cols) {",
-        "declare function Fill(byref h: any): void;",
+        "    h.months[1] = 2;",
     ] {
         assert!(m.text.contains(want), "{want}:\n{}", m.text);
     }
@@ -863,6 +863,10 @@ fn types_and_fixed_arrays_of_a_module() {
     assert!(diags.is_empty(), "{diags:?}");
     let vba_out = code(&files, "Mod1");
     assert!(vba_out.contains("Type Cols\n    id As Long"), "{vba_out}");
+    assert!(
+        vba_out.contains("    months(1 To 12) As Double\n"),
+        "{vba_out}"
+    );
     assert!(
         vba_out.contains("Private mIds(1 To 8) As String"),
         "{vba_out}"
@@ -1096,4 +1100,29 @@ fn undeclared_names_are_variables_of_the_procedure() {
         m.stubs
     );
     assert!(m.text.contains("let Total: any;"), "{}", m.text);
+}
+
+/// A `Type` with a fixed-size array field whose bounds are numbers is a `struct` whose field
+/// says its bounds (`@bounds`): the VBA built from it has the same `Type`, and its elements are
+/// read and written as those of an array.
+#[test]
+fn a_type_with_a_fixed_size_array_is_a_struct() {
+    let vba = "Option Explicit\n\nPublic Type Grid\n    cells(1 To 3, 0 To 1) As Long\n    ax(3) As Integer\n    label As String\nEnd Type\n\nPublic Function Total() As Long\n    Dim g As Grid\n    g.ax(3) = 7\n    g.cells(3, 1) = 5\n    Total = g.ax(3) + g.cells(3, 1) + UBound(g.ax)\nEnd Function\n";
+    let m = convert(vba, &Target::Standard, &[]);
+    println!("{}", m.text);
+    assert!(m.todos.is_empty(), "{:?}", m.todos);
+    for want in [
+        "    /** @bounds 1 3 0 1 */\n    cells: int[][];",
+        "    /** @bounds 0 3 */\n    ax: short[];",
+        "g.ax[3] = 7;",
+        "g.cells[3][1] = 5;",
+    ] {
+        assert!(m.text.contains(want), "missing `{want}` in\n{}", m.text);
+    }
+    let (diags, files) = compile(&[("Mod1", &m.text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    let out = code(&files, "Mod1");
+    println!("{out}");
+    assert!(out.contains("    cells(1 To 3, 0 To 1) As Long\n"), "{out}");
+    assert!(out.contains("    ax(0 To 3) As Integer\n"), "{out}");
 }

@@ -748,6 +748,9 @@ pub struct StructDef {
     pub fields: Vec<(String, Type)>,
     /// Per field: declared with `?` (may be omitted in a literal).
     pub optional: Vec<bool>,
+    /// Per field: the bounds of an array of fixed size (`/** @bounds 0 3 */ ax: short[];`),
+    /// VBA's `ax(0 To 3) As Integer` in a `Type`: (lower, upper) of each dimension.
+    pub bounds: Vec<Option<Vec<(i64, i64)>>>,
     pub doc: Option<String>,
     pub name_span: Span,
 }
@@ -1591,6 +1594,7 @@ impl Program {
             name,
             kind,
             optional: fields.iter().map(|f| f.2).collect(),
+            bounds: vec![None; fields.len()],
             fields: fields.into_iter().map(|f| (f.0, f.1)).collect(),
             doc: None,
             name_span: Span::default(),

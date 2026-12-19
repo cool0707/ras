@@ -22,6 +22,21 @@ pub struct SourceInput {
 }
 
 /// Converts a file stem to a VBA module name (`str_util` → `StrUtil`, `report` → `Report`).
+/// The bounds of an array field of fixed size, from `@bounds lower upper [lower upper …]` in its
+/// doc comment (what VBA's `ax(0 To 3)` of a `Type` becomes).
+pub fn field_bounds(doc: Option<&str>) -> Option<Vec<(i64, i64)>> {
+    let doc = doc?;
+    let at = doc.find("@bounds")?;
+    let numbers: Vec<i64> = doc[at + "@bounds".len()..]
+        .split_whitespace()
+        .map_while(|w| w.parse::<i64>().ok())
+        .collect();
+    if numbers.is_empty() || numbers.len() % 2 != 0 {
+        return None;
+    }
+    Some(numbers.chunks(2).map(|c| (c[0], c[1])).collect())
+}
+
 pub fn vba_module_name(key: &str) -> String {
     let stem = key.rsplit('/').next().unwrap_or(key);
     let mut out = String::new();
@@ -1675,6 +1690,11 @@ impl Collector {
                     kind: StructKind::Named,
                     fields: Vec::new(),
                     optional: s.fields.iter().map(|f| f.optional).collect(),
+                    bounds: s
+                        .fields
+                        .iter()
+                        .map(|f| field_bounds(f.doc.as_deref()))
+                        .collect(),
                     doc: s.doc.clone(),
                     name_span: s.name.span,
                 });

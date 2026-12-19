@@ -163,6 +163,7 @@ End Function
 
 * オブジェクトリテラル `{ a: 1, b: x }`（省略記法 `{ x, y }` を含む）は、期待される型が構造体のとき、その構造体の値になる。フィールドの過不足・型の不一致はコンパイル時にエラーにする。`name?: T` と宣言したフィールドだけ省略でき、省略したフィールドは既定値（`0` / `""` / `false` / 空配列）になる。
 * リテラルは代入先のフィールドへ直接書き込む（一時変数とコピーを作らない）。`return { ... }` は戻り値へ、`arr.push({ ... })` は配列の要素へ直接書き込む。右辺が代入先を参照している場合（`p = { x: p.y, y: p.x }`）だけ、一時変数に組み立ててから代入する。
+* **大きさを指定した配列のフィールド:** 配列のフィールドのドキュメント コメントに `@bounds 下限 上限`（次元ごとに 1 組）を書くと、その大きさの配列になる（`/** @bounds 0 3 */ ax: short[];` は VBA の `Type` の `ax(0 To 3) As Integer`、`/** @bounds 1 3 0 1 */ cells: int[][];` は `cells(1 To 3, 0 To 1) As Long`）。構造体の値はその大きさで作られ、コピーでは配列もコピーする。VBA の `Type` の取り込み（§14.7.4）がこの形にする。
 * 構造体は**値型**である。代入はコピーで、`const q = p; q.x = 1;` は `p` を変更しない（TypeScript のオブジェクトとは異なる）。関数には参照で渡す（`ByRef`）。
 
 #### 2.5.2 無名のオブジェクト型
@@ -2488,7 +2489,7 @@ export function demo(): int {
 2. **コンパイルできないプロシージャ:** 1 の後もエラーが残るプロシージャは、そのプロシージャだけを `vba` ブロック（と `declare function`）に置き換えて、取り込み直す。元の VBA に誤りがあるプロシージャ（VBA は使うまでコンパイルしないので、使われていないプロシージャの誤りは残りやすい）も、こうして元のまま残る。ブロックの中の、プロジェクトの名前（列挙型のメンバー・`Trim_` のような名前）は、生成される VBA の名前に書き換える。クラスのメソッドと `Property` は `vba` ブロックにできないので、エラーのまま残る。
 3. 同期の結果に、VBA のまま残したプロシージャの名前を表示する。
 
-変換の段階で VBA のまま残すもの（`vba` ブロック）には、ほかに次がある。`Declare`、条件付きコンパイルの範囲、変換できない文を含むプロシージャ（`Resume` / `Resume Next` のあるエラー処理、ブロックの中へ飛ぶ `GoTo`、`GoSub` など）、モジュールの大きさを指定した配列（`Private a(1 To 8) As String`）、大きさを指定した配列のフィールドを持つ `Type` とシート・`ThisWorkbook`・フォームの `Type`（それらのファイルには `struct` を書けない）。それらを使うプロシージャも VBA のまま残し、`declare function` の引数の型は `any` にする。ほかの `Type` は `struct` にする。
+変換の段階で VBA のまま残すもの（`vba` ブロック）には、ほかに次がある。`Declare`、条件付きコンパイルの範囲、変換できない文を含むプロシージャ（`Resume` / `Resume Next` のあるエラー処理、ブロックの中へ飛ぶ `GoTo`、`GoSub` など）、モジュールの大きさを指定した配列（`Private a(1 To 8) As String`）、大きさが数でない配列のフィールドを持つ `Type`（大きさが数なら `@bounds` のフィールド、§2.5.1）とシート・`ThisWorkbook`・フォームの `Type`（それらのファイルには `struct` を書けない）。それらを使うプロシージャも VBA のまま残し、`declare function` の引数の型は `any` にする。ほかの `Type` は `struct` にする。
 
 取り込みとは別に、シートと `ThisWorkbook` のファイルの関数で、`Worksheet` / `Workbook` の隠れたメンバー（Excel 5 のイベント `OnSheetActivate`・`OnDoubleClick`・`OnEntry`・`OnCalculate` など、`Buttons` などの描画オブジェクトのコレクション）と同じ名前のものは、VBA では末尾に `_` を付けた名前で出力する（そのままでは「このメンバー識別子は既にオブジェクト モジュールの中に存在しています」でコンパイルできない）。
 
@@ -2674,6 +2675,7 @@ VS Code 上でブレークポイント・ステップ実行・変数の確認を
 
 * **Excel 起点の呼び出し:** `@on` のイベントハンドラ（ブック・シート・シートの上のコントロール・`WithEvents` の変数）、`@udf`、リボンコールバック、手書き VBA から RAS 関数を呼ぶ経路は起動できない（RAS から手書き VBA を呼ぶのは `Application.Run` 経由で可能）。Excel が起こしたイベントを RAS のハンドラで受け取ることもできない。Excel のないデバッグ実行（§14.10.8）では、プログラムの操作で起きるブック・シートのイベントをランタイムが起こし、`@on` のハンドラを呼び出す。利用者の操作によるイベントは `ras run --event`（§14.13）とテストの `simulate`（§14.12.4）で起こせ、引数のある関数・`@udf` は `ras run --arg` で呼べ、`@udf` は Excel のないデバッグ実行ではセルの数式からも呼ばれる（§14.10.8）。ユーザーフォームは Excel ではなく VS Code に表示して動かす（§14.10.7）。
 * **数値の `typeof`:** JavaScript の数値は `Long` と `Double` を区別しない。`typeof` は、静的な型に数値型が 1 つだけ含まれるとき（`double`、`string | double` など）はその型名を返し、それ以外では整数を `"Long"`、それ以外を `"Double"` とする。そのため `int | double` のように数値型を複数含むユニオン型を `typeof` で絞り込むと、VBA ビルドと結果が異なることがある。
+* **文字列と `byte[]`:** VBA と同じく代入できる（文字列の UTF-16 のバイト列、0 から）。`cStr` はエラー値を日本語版 Excel と同じく `エラー 2042` にする（テンプレートリテラルは `Error 2042`）。
 * **`typeName`・`varType`・`isObject`:** 引数の静的な型が数値型・`string`・`boolean`・`date` のどれか 1 つなら、VBA と同じくその型の名前と番号を返す（`double` の変数が 1 を持っていても `"Double"`・5、`short` は `"Integer"`・2）。オブジェクトの型の値の `isObject` は真。
 * **数値型の精度:** `long`・`currency`・`decimal` は倍精度浮動小数点数で表現する（`long` は 2^53 を超えると不正確、`decimal` の `0.1m + 0.2m == 0.3m` は成り立たない）。`float` は倍精度のまま計算する。
 * **知らせ（`I0520`）:** 上の違いで結果が VBA と変わりうる箇所を、言語サーバーのヒントと `ras check --target stand-in` で示す: 書式なしで日付を文字列にする箇所（`cStr(d)`、`format(d)`、テンプレートリテラルの `${d}`）、数値の型を複数含むユニオン型の `typeof`、`long` の掛け算・べき乗、`currency` / `decimal` の `==` / `!=`。VBA としては正しいので、警告にはしない。
@@ -3069,8 +3071,8 @@ VS Code 拡張のシートプレビューでプロジェクトのブック（`ra
 * **`&` でつなぐ値:** 実行時に型の分かる値（`Variant`・`Object` のメンバー）は、VBA の `&` と同じ文字列にする（真偽値は `True` / `False`、`Null` は空。`vbaText`）。
 * **`Optional ByRef`:** 変換したプロジェクトの `ras.toml` は `target.vba-run = true`（`ras run --vba` が作るプロジェクトのためのもの。JavaScript でだけ動かす）にし、RAS では書けない省略可能な `byref` 引数（`E0154`）を許す。省略した引数は、そのプロシージャだけの値（既定値か、型の既定の値）になり、書き換えは捨てられる（VBA と同じ）。
 * **変換が作る名前:** VBA の名前は大文字と小文字を区別せず、VBE はプロジェクト全体で 1 つの綴りにする。変換が作る名前（関数の戻り値の変数 `result`、`Workbook_WindowResize` のハンドラ `onWindowResize`、`arrayBase1` など）は、プロジェクトの VBA の綴り（`Result` があればそれ）に合わせ、ほかのモジュールの公開している名前と大文字・小文字だけが違う名前にはしない（`E0430` にしない）。
-* **VBA のとおりにするもの:** `Integer`（と `%`）は `short` にする（`TypeName` が `Integer`、32767 を超えるとオーバーフロー）。`\` は両辺を `CLng` と同じく丸めてから割る（`9.9 \ 2` は 5）。`For` の終わりと増分は、ループの前に 1 回だけ評価する。`Erl` は 0（行番号の無いプロシージャ）、引数の無い `Error` / `Error$` は `Err.Description`、`Error(n)` はエラー n のメッセージ。`Err` を値として使うと `Number`。
-* **Excel との突き合わせ:** `tools/standin-check/vba` の VBA を、Excel で実行した結果と `ras run --vba` の結果で、行の空白まで比べる。既知の違いは数値リテラルの型（VBA は小さい整数が `Integer`、RAS の実行では `Long`）。LibreOffice の VBA 互換テスト（`basic/qa/vba_tests`、関数ごとの `doUnitTest`）も、Excel 2021 と `ras run --vba` で動かして比べる（`tools/standin-check/lo`。2026-12-19: Excel で動く 91 本のうち、82 本が Excel と同じ結果）。
+* **VBA のとおりにするもの:** `Integer`（と `%`）は `short` にする（`TypeName` が `Integer`、32767 を超えるとオーバーフロー）。`\` は両辺を `CLng` と同じく丸めてから割る（`9.9 \ 2` は 5。真偽値どうしの `Mod`・`\` は -1 / 0 で計算して `Integer`）。`Eqv`・`Imp` は真偽値なら `==`・`!a || b`、数値ならビット演算。`For` の終わりと増分は、ループの前に 1 回だけ評価する。`Erl` は 0（行番号の無いプロシージャ）、引数の無い `Error` / `Error$` は `Err.Description`、`Error(n)` はエラー n のメッセージ。`Err` を値として使うと `Number`。
+* **Excel との突き合わせ:** `tools/standin-check/vba` の VBA を、Excel で実行した結果と `ras run --vba` の結果で、行の空白まで比べる。既知の違いは数値リテラルの型（VBA は小さい整数が `Integer`、RAS の実行では `Long`）。LibreOffice の VBA 互換テスト（`basic/qa/vba_tests`、関数ごとの `doUnitTest`）も、Excel 2021 と `ras run --vba` で動かして比べる（`tools/standin-check/lo`。2026-12-19: Excel で動く 91 本のうち、86 本が Excel と同じ結果）。
 * **条件付きコンパイル:** `#If … #ElseIf … #Else … #End If` と `#Const` は、64 ビットの Windows 版 Excel として決める（`VBA7`・`Win64`・`Win32` は真、`Mac`・`Win16` は偽、定義の無い名前は 0）。選ばれなかった行は変換しない。
 
 ### 14.11 ユーザーフォーム（`forms/`）

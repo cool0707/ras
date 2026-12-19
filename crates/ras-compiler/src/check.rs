@@ -211,6 +211,8 @@ pub(crate) fn assignable_in(
         (Null, t) => {
             t.is_object() || matches!(t, Param(p) if constraint(p) == Constraint::ObjectType)
         }
+        // A string and an array of bytes, as VBA assigns them: the bytes of the string (UTF-16).
+        (Str, Array(b)) | (Array(b), Str) if **b == Byte => true,
         (Byte, Short | Int | Long | Float | Double | Currency | Decimal) => true,
         (Short, Int | Long | Float | Double | Currency | Decimal) => true,
         (Int, Long | Float | Double | Currency | Decimal | Ptr) => true,

@@ -762,7 +762,28 @@ impl<'p> Gen<'p> {
             self.w("constructor() {");
             self.indent += 1;
             self.w("super();");
-            for (fname, fty) in &d.fields {
+            for (i, (fname, fty)) in d.fields.iter().enumerate() {
+                // (An array of fixed size: its bounds, as `redim` gives them.)
+                if let (Some(Some(bounds)), Type::Array(elem)) = (d.bounds.get(i), fty) {
+                    let b: Vec<String> = bounds
+                        .iter()
+                        .flat_map(|(lo, hi)| [lo.to_string(), hi.to_string()])
+                        .collect();
+                    let made = if bounds.len() == 1 && !elem.is_array() {
+                        let z = self.zero(elem);
+                        format!("$rt.redimTyped(null, false, [{}], () => {z})", b.join(", "))
+                    } else if let Some(inner) = expr::nested_elem(fty, bounds.len()) {
+                        let z = self.zero(&inner);
+                        format!(
+                            "$rt.redimNested(null, false, [{}], () => {z})",
+                            b.join(", ")
+                        )
+                    } else {
+                        format!("$rt.redim(null, false, [{}])", b.join(", "))
+                    };
+                    self.w(format!("this.{fname} = {made};"));
+                    continue;
+                }
                 let z = self.zero(fty);
                 self.w(format!("this.{fname} = {z};"));
             }

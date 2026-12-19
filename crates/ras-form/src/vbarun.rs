@@ -553,7 +553,8 @@ pub fn convert(source: &Source) -> Converted {
                 }
             }
         }
-        if errors.is_empty() || !(kept || declared) || round == 11 {
+        // (Names declared are not errors any more: the modules are converted again with them.)
+        if (errors.is_empty() && !declared) || !(kept || declared) || round == 11 {
             break;
         }
         // (The corrections are made again: they are the same for what did not change.)

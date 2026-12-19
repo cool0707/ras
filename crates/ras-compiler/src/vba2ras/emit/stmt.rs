@@ -810,6 +810,16 @@ impl Emitter<'_> {
             return false;
         };
         let member = match &**callee {
+            // (Not an array field of a `struct`: `g.cells(3, 1)` of a `Type` with `cells(…)`.)
+            Expr::Member(Some(obj), name)
+                if self.var_of(obj).is_some_and(|v| {
+                    self.struct_arrays
+                        .get(&v.ty.to_lowercase())
+                        .is_some_and(|a| a.contains_key(&name.to_lowercase()))
+                }) =>
+            {
+                return false
+            }
             Expr::Member(_, name) => name,
             Expr::Ident(name, _) if self.var_of(callee).is_none() => name,
             _ => return false,

@@ -113,6 +113,14 @@ impl<'p> Gen<'p> {
     /// Implicit conversion when a value of type `from` is stored into a slot of type `to`.
     /// Only run-time typed values need work: VBA converts a `Variant` on assignment.
     pub(crate) fn coerce(&mut self, v: String, from: &Type, to: &Type) -> String {
+        // A string and an array of bytes (VBA's `b = s` / `s = b`): the bytes of its UTF-16.
+        match (from, to) {
+            (Type::Str, Type::Array(b)) if **b == Type::Byte => return format!("$rt.bytesOf({v})"),
+            (Type::Array(b), Type::Str) if **b == Type::Byte => {
+                return format!("$rt.stringOf({v})")
+            }
+            _ => {}
+        }
         if from == to || !is_dyn(from) {
             return v;
         }
@@ -1611,6 +1619,16 @@ impl<'p> Gen<'p> {
                     intr == RedimPreserve,
                     b.join(", ")
                 )
+            } else if let Some(elem) = nested_elem(&self.ty(&args[0]), (args.len() - 1) / 2) {
+                // A typed array of more dimensions (`string[][]`): lists of lists, as RAS
+                // indexes it (`g[2][1]`), each dimension with its bounds.
+                let zero = self.zero(&elem);
+                let b: Vec<String> = args[1..].iter().map(|x| self.expr(x)).collect();
+                format!(
+                    "$rt.redimNested({cur}, {}, [{}], () => {zero})",
+                    intr == RedimPreserve,
+                    b.join(", ")
+                )
             } else {
                 let b: Vec<String> = args[1..].iter().map(|x| self.expr(x)).collect();
                 format!(
@@ -2014,4 +2032,20 @@ fn generic_key(prog: &Program, targs: &[Type]) -> Option<String> {
             .collect::<Vec<_>>()
             .join(", "),
     )
+}
+
+/// The element of a typed array of `dims` dimensions (`string[][]` of 2: `string`), when the
+/// type has as many and its element is not an array (`any` stays VBA's array of dimensions).
+pub(crate) fn nested_elem(t: &Type, dims: usize) -> Option<Type> {
+    if dims < 2 {
+        return None;
+    }
+    let mut cur = t;
+    for _ in 0..dims {
+        match cur {
+            Type::Array(e) => cur = e,
+            _ => return None,
+        }
+    }
+    (!cur.is_array() && !matches!(cur, Type::Any | Type::CellValue)).then(|| cur.clone())
 }

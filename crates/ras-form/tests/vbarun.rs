@@ -177,3 +177,16 @@ fn undeclared_names_run_without_option_explicit() {
     assert_eq!(c.modules[0].kept, Vec::<String>::new(), "{ras}");
     assert!(ras.contains("let Total: any;"), "{ras}");
 }
+
+/// An undeclared name in a procedure with an error handler (a state machine) is a variable too.
+#[test]
+fn undeclared_names_in_a_handler_procedure() {
+    let c = run(&[module(
+        "Loose",
+        ModuleKind::Standard,
+        "Public Sub Loose()\n    testName = \"x\"\n    On Error GoTo Failed\n    Debug.Print testName\n    Exit Sub\nFailed:\n    Debug.Print Err.Number\nEnd Sub\n",
+    )]);
+    let ras = text(&c, "src/Loose.ras");
+    assert_eq!(c.errors, Vec::<String>::new(), "{ras}");
+    assert!(ras.contains("let testName: any;"), "{ras}");
+}

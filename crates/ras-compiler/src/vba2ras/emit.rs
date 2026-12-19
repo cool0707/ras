@@ -161,6 +161,9 @@ pub(super) struct Emitter<'a> {
     /// the step that are not numbers, each a temporary (name, value).
     pub(super) for_temps: Vec<(String, String)>,
     pub(super) for_n: usize,
+    /// The `Type`s that are `struct`s (lower-cased) → their array fields (lower-cased → as
+    /// declared, with their dimensions): `x.ax(1)` is an element of one.
+    pub(super) struct_arrays: HashMap<String, HashMap<String, (String, usize)>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -239,6 +242,7 @@ impl<'a> Emitter<'a> {
             compare_text: false,
             for_temps: Vec::new(),
             for_n: 0,
+            struct_arrays: HashMap::new(),
         }
     }
 
@@ -814,10 +818,23 @@ impl<'a> Emitter<'a> {
                 // files cannot have a `struct`.
                 Item::Type { name, fields, .. } => {
                     self.taken.insert(name.to_lowercase());
-                    if !fields.iter().any(|(v, _)| fixed_array(v))
+                    // (A fixed-size array whose bounds are numbers is a field with its bounds.)
+                    let base = i64::from(self.option_base);
+                    if !fields
+                        .iter()
+                        .any(|(v, _)| fixed_array(v) && literal_bounds(v, base).is_none())
                         && matches!(self.target, Target::Standard | Target::Class { .. })
                     {
                         self.structs.insert(name.to_lowercase(), name.clone());
+                        let arrays = fields
+                            .iter()
+                            .filter(|(v, _)| v.dims.is_some())
+                            .map(|(v, _)| {
+                                let dims = v.dims.as_ref().map_or(1, |d| d.len().max(1));
+                                (v.name.to_lowercase(), (Self::user_ident(&v.name), dims))
+                            })
+                            .collect();
+                        self.struct_arrays.insert(name.to_lowercase(), arrays);
                     } else {
                         self.raw_types.insert(name.to_lowercase());
                         if self.fallback && !matches!(self.target, Target::Class { .. }) {
@@ -1362,8 +1379,16 @@ impl<'a> Emitter<'a> {
         };
         self.line(format!("{export}struct {name} {{"));
         self.indent += 1;
+        let base = i64::from(self.option_base);
         for (v, comment) in fields {
+            let mut extra = 0;
+            if let Some(bounds) = literal_bounds(v, base) {
+                let b: Vec<String> = bounds.iter().map(|(lo, hi)| format!("{lo} {hi}")).collect();
+                self.line(format!("/** @bounds {} */", b.join(" ")));
+                extra = bounds.len() - 1;
+            }
             let ty = self.ras_type(v.ty.as_ref(), v.suffix, v.dims.is_some());
+            let ty = format!("{ty}{}", "[]".repeat(extra));
             let comment = comment
                 .as_ref()
                 .map(|c| format!(" // {}", c.trim()))
