@@ -70,7 +70,7 @@ As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the
 - “Run” (F5) runs the function at the cursor (outside a function, choose one from the list). After an edit, the macros are started again with the sources edited before it runs. “Restart Macros” (Ctrl+Shift+F5) starts them again without running anything (`Workbook_Open` runs again too).
 - “Save” (Ctrl+S) compiles the sources to VBA, writes it into the workbook and embeds the sources again, as `ras pack --web` does. The workbook saved runs the macros as edited in Excel too. It is not saved while the sources have errors.
 - In a workbook without RAS macros (a blank one and the like), “Create Macros” starts writing macros. A `.xlsx` is saved as a `.xlsm`.
-- Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only. Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
+- Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only (forms in the designer). Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
 
 ### Printing
 

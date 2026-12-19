@@ -294,7 +294,7 @@ function openFile(path: string, at?: { line: number; col: number }) {
     explorer.reveal(path);
     $("editor-empty").hidden = true;
     if (isForm(path) && at) formsAsText.add(path);
-    if (isForm(path) && !formsAsText.has(path) && readOnly === null) {
+    if (isForm(path) && !formsAsText.has(path)) {
         $("editor").hidden = true;
         designer.show(path);
         renderFiles();
@@ -847,6 +847,8 @@ const designerHooks: DesignerHooks = {
         openFile(path, { line, col: text.split("\n")[line]?.length ?? 0 });
     },
     pick,
+    // (The sources converted from VBA: the form is shown in the designer, not edited.)
+    readOnly: () => readOnly !== null,
 };
 
 async function main() {
