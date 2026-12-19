@@ -773,7 +773,7 @@ function renderVba() {
     const ras = convertedPath();
     if (ras !== null) {
         select.hidden = true;
-        const text = fileOf(ras)?.text ?? (conversion?.error ? `// ${conversion.error}` : conversion ? t("// このモジュールは変換されません", "// This module is not converted") : t("// まだ変換していません。VBA を編集するか、ブックの通知バーの［VBA を変換する］で変換します", "// Not converted yet. Edit the VBA, or Convert the VBA on the workbook's notification bar"));
+        const text = fileOf(ras)?.text ?? (conversion?.error ? `// ${conversion.error}` : conversion ? t("// このモジュールは変換されません", "// This module is not converted") : t("// まだ変換していません（ブックを開いたときに変換します）", "// Not converted yet (it is converted as the workbook is opened)"));
         showBottomText(text, true);
         followVba();
         return;
@@ -932,7 +932,7 @@ async function runHere(choose = false) {
     let entry = choose ? null : entryAtCursor();
     if (!entry) {
         const list = compiled?.runTargets ?? [];
-        if (!list.length) return toast(mode === "vba" && !conversion ? t("VBA をまだ変換していません。VBA を編集するか、ブックの通知バーの［VBA を変換する］で変換してください", "The VBA is not converted yet. Edit the VBA, or Convert the VBA on the workbook's notification bar") : t("実行できる関数がありません（引数のない export function がマクロになります）", "There are no functions to run (an export function without arguments is a macro)"));
+        if (!list.length) return toast(mode === "vba" && !conversion ? t("VBA を RAS に変換できていません。［問題］を確かめてください", "The VBA is not converted to RAS. See Problems") : t("実行できる関数がありません（引数のない export function がマクロになります）", "There are no functions to run (an export function without arguments is a macro)"));
         const i = await pick(t("マクロ", "Macros"), list.map((r) => ({ label: r.name, description: r.path })));
         if (i === undefined) return;
         entry = list[i].name;

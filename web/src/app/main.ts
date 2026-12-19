@@ -66,6 +66,8 @@ interface OpenBook {
      * saving compiles and writes into the workbook (`packSources`).
      */
     sourcesEdited: boolean;
+    /** Its VBA was converted to RAS as it was opened (`convertMacros`), or that was tried. */
+    convertTried?: boolean;
     /**
      * Its VBA project as the code editor shows and edits it (a workbook whose macros are VBA):
      * undefined until it is read, null without one (or with RAS sources).
@@ -728,21 +730,23 @@ function showTrustBar() {
         return;
     }
     if (!web.embedded) {
-        if (web.vba)
-            notice(
-                t(
-                    "このブックのマクロは VBA で書かれています（ras pack --web で書き込んだブックではありません）。マクロなしで表示しています。VBA を変換して動かすこともできます（試験的。変換できない処理は動きません）。",
-                    "The macros of this workbook are written in VBA (it was not written with ras pack --web). It is shown without its macros. The VBA can be converted and run (experimental; what cannot be converted does not run).",
-                ),
-                "",
-                [button(t("VBA を変換する", "Convert the VBA"), () => void convertMacros())],
-            );
-        else notice(null);
+        if (!web.vba) return notice(null);
+        // (A workbook whose macros are VBA: converted to RAS as it is opened, without asking. The
+        // bar then tells what it became, and asks whether to enable the macros.)
+        if (!book.convertTried) {
+            book.convertTried = true;
+            void convertMacros();
+            return;
+        }
+        notice(t("このブックのマクロは VBA で書かれていますが、RAS に変換できませんでした。マクロなしで表示しています。", "The macros of this workbook are written in VBA, but they could not be converted to RAS. It is shown without its macros."), "error");
         return;
     }
     const lines = [
         web.converted
-            ? t("セキュリティの警告: このブックの VBA を変換したマクロを動かします。信頼できるブックのときだけ有効にしてください。", "Security warning: the macros converted from the VBA of this workbook will run. Enable them only if you trust the workbook.")
+            ? t(
+                  "セキュリティの警告: このブックのマクロは VBA で書かれているため、RAS に変換して動かします（試験的。変換できない処理は動きません）。信頼できるブックのときだけ有効にしてください。",
+                  "Security warning: the macros of this workbook are written in VBA: they are converted to RAS and run so (experimental; what cannot be converted does not run). Enable them only if you trust the workbook.",
+              )
             : t(`セキュリティの警告: このブックにはマクロが含まれています（RAS ${web.ras} が書き込んだソース）。信頼できるブックのときだけ有効にしてください。`, `Security warning: this workbook has macros (sources written by RAS ${web.ras}). Enable them only if you trust the workbook.`),
     ];
     lines.push(...freshnessLines(web));
@@ -2787,8 +2791,8 @@ function vbeLoad(): Omit<Extract<ToVbe, { type: "load" }>, "type" | "layout" | "
         readOnly = t("このブックのソースには、ここでは書き込めないファイル（フォームの画像など）があるため、読み取り専用で表示しています。", "The sources of this workbook have files that cannot be written here (such as the pictures of forms): they are shown read-only.");
     } else if (!web.embedded && web.vba) {
         empty = t(
-            "このブックのマクロは VBA で書かれています（RAS のソースはありません）。［VBA］で VBA を編集できます（編集すると RAS に変換します）。通知バーの［VBA を変換する］で、変換したものを読み取り専用で表示できます。RAS で新しくマクロを作ることもできます（VBA のモジュールはそのまま残ります）。",
-            "The macros of this workbook are written in VBA (it has no RAS sources). VBA shows the VBA to edit (edited, it is converted to RAS). Convert the VBA on the notification bar shows what it converts to, read-only. Macros can also be made in RAS (the VBA modules stay as they are).",
+            "このブックのマクロは VBA で書かれています（RAS のソースはありません）が、RAS に変換できませんでした。［VBA］で VBA を編集できます（編集すると RAS に変換し直します）。RAS で新しくマクロを作ることもできます（VBA のモジュールはそのまま残ります）。",
+            "The macros of this workbook are written in VBA (it has no RAS sources), but they could not be converted to RAS. VBA shows the VBA to edit (edited, it is converted to RAS again). Macros can also be made in RAS (the VBA modules stay as they are).",
         );
     }
     let sheets: string[] = [];

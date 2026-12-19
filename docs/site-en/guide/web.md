@@ -118,7 +118,7 @@ A workbook carries the version of `ras` that wrote it. The site keeps a page for
 
 It runs the macros of other people's workbooks, so RAS on web:
 
-- runs only what this page compiles from the RAS sources embedded in the workbook. Neither the VBA nor any JavaScript in the workbook is run (with “Convert the VBA” on a workbook without an embedding, the page converts the VBA to RAS and runs what it compiles from that; this is experimental, and what cannot be converted does not run: §14.10.12 of the specification).
+- runs only what this page compiles from the RAS sources embedded in the workbook. Neither the VBA nor any JavaScript in the workbook is run (a workbook with VBA and without an embedding has its VBA converted as it is opened: the page converts the VBA to RAS and runs what it compiles from that; this is experimental, and what cannot be converted does not run: §14.10.12 of the specification).
 - runs the macros in a Web Worker that has no network (the content of the workbook cannot be sent anywhere).
 - keeps JavaScript itself (`constructor` and the like) out of the macros' reach.
 - keeps nothing in the browser but the hashes of the workbooks it does not ask about.
