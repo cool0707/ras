@@ -11,6 +11,8 @@ pub(super) struct Parser<'a> {
     pub(super) pending_next: usize,
     /// Variables declared `WithEvents`.
     pub(super) with_events: Vec<String>,
+    /// The VBA is read to be run as it is: `Debug.Print` keeps its items (`DebugPrint`).
+    pub(super) run: bool,
 }
 
 pub(super) type PResult<T> = Result<T, String>;
@@ -23,6 +25,7 @@ impl<'a> Parser<'a> {
             ti: 0,
             pending_next: 0,
             with_events: Vec::new(),
+            run: false,
         }
     }
 
@@ -728,6 +731,15 @@ impl<'a> Parser<'a> {
             return Ok(StmtKind::Nothing);
         };
         let kw = |k: &str| head.is_kw(k);
+        // `Attribute Foo.VB_Description = "…"` in a procedure: an attribute of it, which the
+        // code pane does not show.
+        if kw("Attribute")
+            && self.peek_at(2).is_some_and(|t| t.is_op("."))
+            && matches!(self.peek_at(3), Some(Tok::Word(w, _)) if w.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("VB_")))
+        {
+            self.next_line();
+            return Ok(StmtKind::Nothing);
+        }
         if kw("Dim") || kw("Private") || kw("Public") || kw("Global") || kw("Static") || kw("Const")
         {
             let mut is_static = false;
@@ -1056,6 +1068,14 @@ impl<'a> Parser<'a> {
             let e = self.postfix()?;
             self.end_of_stmt()?;
             return Ok(StmtKind::Call(e));
+        }
+        if self.run
+            && self.peek().is_some_and(|t| t.is_kw("Debug"))
+            && self.peek_at(1).is_some_and(|t| t.is_op("."))
+            && self.peek_at(2).is_some_and(|t| t.is_kw("Print"))
+        {
+            self.ti += 3;
+            return self.debug_print();
         }
         // An assignment or a call.
         let target = self.postfix()?;
@@ -1466,6 +1486,49 @@ impl<'a> Parser<'a> {
             )
             .into()),
         }
+    }
+
+    /// The items of `Debug.Print`, after `Debug.Print` (when the VBA is run as it is).
+    fn debug_print(&mut self) -> PResult<StmtKind> {
+        let mut items = Vec::new();
+        let mut newline = true;
+        while !self.at_stmt_end() && !self.peek().is_some_and(|t| t.is_kw("Else")) {
+            if self.eat_op(";") {
+                newline = false;
+                continue;
+            }
+            if self.eat_op(",") {
+                items.push(PrintItem::Zone);
+                newline = false;
+                continue;
+            }
+            newline = true;
+            let e = self.expr()?;
+            let item = match &e {
+                Expr::Ident(n, None) if n.eq_ignore_ascii_case("Tab") => PrintItem::Tab(None),
+                Expr::Call(callee, args) => match (&**callee, args.as_slice()) {
+                    (
+                        Expr::Ident(n, None),
+                        [Arg {
+                            name: None,
+                            value: Some(v),
+                        }],
+                    ) if n.eq_ignore_ascii_case("Spc") => PrintItem::Spc(v.clone()),
+                    (
+                        Expr::Ident(n, None),
+                        [Arg {
+                            name: None,
+                            value: Some(v),
+                        }],
+                    ) if n.eq_ignore_ascii_case("Tab") => PrintItem::Tab(Some(v.clone())),
+                    _ => PrintItem::Value(e),
+                },
+                _ => PrintItem::Value(e),
+            };
+            items.push(item);
+        }
+        self.end_of_stmt()?;
+        Ok(StmtKind::DebugPrint { items, newline })
     }
 
     /// Whether the rest of the statement (the items of `Debug.Print`) has a `;` of its own.

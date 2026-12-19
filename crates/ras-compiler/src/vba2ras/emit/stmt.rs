@@ -133,6 +133,10 @@ impl Emitter<'_> {
                 Ok(text) => self.line(format!("{text};{tail}")),
                 Err(reason) => self.todo(s.line, s.line, &reason),
             },
+            StmtKind::DebugPrint { items, newline } => match self.debug_print(items, *newline) {
+                Ok(text) => self.line(format!("{text};{tail}")),
+                Err(reason) => self.todo(s.line, s.line, &reason),
+            },
             StmtKind::Call(e) => match self.call_stmt(e) {
                 Ok(text) => self.line(format!("{text};{tail}")),
                 Err(reason) => self.todo(s.line, s.line, &reason),
@@ -849,6 +853,35 @@ impl Emitter<'_> {
         }
     }
 
+    /// `Debug.Print` of the VBA run as it is: a call of `vbaDebugPrint` of [`PRINT_MODULE`],
+    /// which writes the items as VBA does.
+    pub(super) fn debug_print(
+        &mut self,
+        items: &[PrintItem],
+        newline: bool,
+    ) -> Result<String, String> {
+        let mut values = Vec::new();
+        let mut kinds = String::new();
+        for item in items {
+            let (value, kind) = match item {
+                PrintItem::Value(e) => (self.value_expr(e)?.0, 'v'),
+                PrintItem::Spc(e) => (self.value_expr(e)?.0, 's'),
+                PrintItem::Tab(Some(e)) => (self.value_expr(e)?.0, 't'),
+                PrintItem::Tab(None) | PrintItem::Zone => ("0".to_string(), ','),
+            };
+            values.push(value);
+            kinds.push(kind);
+        }
+        self.imports
+            .entry(PRINT_MODULE.to_string())
+            .or_default()
+            .insert("vbaDebugPrint".to_string());
+        Ok(format!(
+            "vbaDebugPrint([{}], \"{kinds}\", {newline})",
+            values.join(", ")
+        ))
+    }
+
     pub(super) fn call_stmt(&mut self, e: &Expr) -> Result<String, String> {
         match e {
             Expr::Call(..) => Ok(self.expr(e)?.0),
@@ -867,7 +900,12 @@ impl Emitter<'_> {
             }
             Expr::Member(..) => {
                 let (t, _) = self.expr(e)?;
-                Ok(format!("{t}()"))
+                // (A function of another module is already called: `Module1.Check()`.)
+                Ok(if t.ends_with(')') {
+                    t
+                } else {
+                    format!("{t}()")
+                })
             }
             _ => Err(ras_i18n::tr!(
                 "この文には対応していません",

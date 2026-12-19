@@ -63,8 +63,9 @@ impl Checker<'_> {
                 }
             } else if let (ExprKind::Bool(v), true) = (&e.peel().kind, self.is_numeric(other)) {
                 self.repair(e.span, "E0396", if *v { "-1" } else { "0" });
-            } else if *t == Type::Str && self.is_numeric(other) {
-                // A string compared with a number is compared as a number.
+            } else if matches!(t, Type::Str | Type::Date) && self.is_numeric(other) {
+                // A string compared with a number is compared as a number; a date, as the
+                // number of days it is (`d > 0`: a date was set).
                 self.repair(e.span, "E0396", format!("cDbl({})", self.source(e.span)));
             } else if *t == Type::Bool && self.is_numeric(other) {
                 self.repair(

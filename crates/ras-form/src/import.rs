@@ -663,6 +663,7 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
                 document: matches!(c.kind, ImportKind::Document { .. }),
                 names: vba2ras::public_names(&c.code, &target),
                 form: c.kind == ImportKind::Form,
+                spellings: vba2ras::spellings(&c.code),
             }
         })
         .collect();

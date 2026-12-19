@@ -1089,6 +1089,14 @@ impl Checker<'_> {
                             )
                         }
                     };
+                    // VBA's named arguments are named whatever their case (`fileName:=`).
+                    if let Some(p) = params
+                        .iter()
+                        .find(|p| p.name.eq_ignore_ascii_case(&name.text))
+                    {
+                        let spelled = p.name.clone();
+                        self.repair(name.span, "E0412", spelled);
+                    }
                     self.err(name.span, "E0412", msg);
                     ok = false;
                 }

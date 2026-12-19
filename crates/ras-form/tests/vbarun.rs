@@ -51,7 +51,9 @@ fn a_statement_that_cannot_be_converted_raises_an_error_and_the_rest_runs() {
     assert_eq!(c.errors, Vec::<String>::new());
     let ras = text(&c, "src/Main.ras");
     assert!(ras.contains("throw new Error("), "{ras}");
-    assert!(ras.contains("debug.print(n);"), "{ras}");
+    // (`Debug.Print` writes as VBA does.)
+    assert!(ras.contains("vbaDebugPrint([n], \"v\", true);"), "{ras}");
+    assert!(text(&c, "src/RasVbaPrint.ras").contains("export function vbaDebugPrint("));
     assert!(!ras.contains("vba`"), "{ras}");
     let m = &c.modules[0];
     assert_eq!(m.kind, ImportKind::Standard);

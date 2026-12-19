@@ -104,6 +104,10 @@ pub struct Peer {
     /// A form: its public procedures are members of the form (`frmInput.Foo`), and its name
     /// is a type (`New frmInput`).
     pub form: bool,
+    /// The names its VBA writes, as it spells them ([`spellings`]): the VBA editor spells a
+    /// name one way in the whole project, and a name the conversion makes up (`result`) is
+    /// spelled that way too.
+    pub spellings: Vec<String>,
 }
 
 /// A public name of a [`Peer`].
@@ -127,6 +131,75 @@ pub struct PublicName {
 pub fn convert(vba: &str, target: &Target, peers: &[Peer]) -> Converted {
     convert_with(vba, target, peers, None, false)
 }
+
+/// The module (its key in `src/`) that [`convert_running`] imports `vbaDebugPrint` from:
+/// `Debug.Print` as VBA writes it. Its text is [`PRINT_MODULE_TEXT`].
+pub const PRINT_MODULE: &str = "RasVbaPrint";
+
+/// The module [`PRINT_MODULE`]: the numbers with the space of their sign before them and a
+/// space after, dates with a space after, `,` and `Tab` to the next column of 14 characters,
+/// `Spc(n)`, `Tab(n)` (the next line when the line is past it), and a line that a `;` or `,`
+/// at its end leaves to the next `Debug.Print` (as Excel 2021 writes them).
+pub const PRINT_MODULE_TEXT: &str = r#"// `Debug.Print` of the VBA run as it is (`ras run --vba`): what VBA writes.
+// (Names of their own: VBA's names are one namespace, whatever their case.)
+
+let rvpPending: string = "";
+
+function rvpItem(rvpValue: any): string {
+    const rvpType: string = typeName(rvpValue);
+    if (rvpType == "Range") {
+        return rvpItem(rvpValue.value);
+    }
+    if (rvpType == "Byte" || rvpType == "Integer" || rvpType == "Long" || rvpType == "LongLong" || rvpType == "Single" || rvpType == "Double" || rvpType == "Currency" || rvpType == "Decimal") {
+        const rvpText: string = cStr(rvpValue);
+        return left(rvpText, 1) == "-" ? `${rvpText} ` : ` ${rvpText} `;
+    }
+    if (rvpType == "Date") {
+        return `${cStr(rvpValue)} `;
+    }
+    if (rvpType == "Error") {
+        return replace(`${rvpValue}`, "Error", "エラー");
+    }
+    if (rvpType == "Boolean") {
+        return cStr(rvpValue);
+    }
+    if (rvpType == "Null") {
+        return "Null";
+    }
+    if (rvpType == "Empty") {
+        return "";
+    }
+    return `${rvpValue}`;
+}
+
+/** The items (`rvpKinds`: `v` a value, `s` `Spc(n)`, `t` `Tab(n)`, `,` the next column). */
+export function vbaDebugPrint(rvpItems: any[], rvpKinds: string, rvpNewline: boolean) {
+    let rvpLine: string = rvpPending;
+    for (let rvpI = 0; rvpI < rvpItems.length; rvpI++) {
+        const rvpKind: string = mid(rvpKinds, rvpI + 1, 1);
+        if (rvpKind == "v") {
+            rvpLine = rvpLine + rvpItem(rvpItems[rvpI]);
+        } else if (rvpKind == "s") {
+            rvpLine = rvpLine + space(rvpItems[rvpI]);
+        } else if (rvpKind == "t") {
+            const rvpColumn: int = rvpItems[rvpI] < 1 ? 1 : rvpItems[rvpI];
+            if (len(rvpLine) > rvpColumn - 1) {
+                debug.print(rvpLine);
+                rvpLine = "";
+            }
+            rvpLine = rvpLine + space(rvpColumn - 1 - len(rvpLine));
+        } else {
+            rvpLine = rvpLine + space(14 - (len(rvpLine) % 14));
+        }
+    }
+    if (rvpNewline) {
+        debug.print(rvpLine);
+        rvpPending = "";
+    } else {
+        rvpPending = rvpLine;
+    }
+}
+"#;
 
 /// [`convert_keeping`] for running the VBA of a workbook as it is, without anyone correcting
 /// the result (spec §14.10.12): a statement that cannot be converted becomes a statement that
@@ -167,6 +240,7 @@ fn convert_with(
     };
     let lines = logical_lines(vba);
     let mut parser = Parser::new(&lines);
+    parser.run = run;
     let items = parser.module();
     let mut em = Emitter::new(&host, *target, peers, &lines);
     em.fallback = keep.is_some();
@@ -179,6 +253,22 @@ fn convert_with(
     em.with_events = parser.with_events;
     em.module(&items);
     em.finish()
+}
+
+/// The names a module of VBA writes, each once, as it spells them (for a [`Peer`]).
+pub fn spellings(vba: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for line in logical_lines(vba) {
+        for t in line.toks {
+            if let Tok::Word(w, _) = t {
+                if seen.insert(w.clone()) {
+                    out.push(w);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The public names of a module of VBA, as [`convert`] names them in RAS (for a [`Peer`]).

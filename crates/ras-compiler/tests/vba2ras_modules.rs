@@ -159,6 +159,7 @@ fn peers() -> Vec<Peer> {
             document: false,
             names: public_names(MODULE1, &Target::Standard),
             form: false,
+            spellings: Vec::new(),
         },
         Peer {
             vba_name: "Module2".into(),
@@ -166,6 +167,7 @@ fn peers() -> Vec<Peer> {
             document: false,
             names: public_names(MODULE2, &Target::Standard),
             form: false,
+            spellings: Vec::new(),
         },
         Peer {
             vba_name: "Sheet1".into(),
@@ -173,6 +175,7 @@ fn peers() -> Vec<Peer> {
             document: true,
             names: public_names(SHEET1, &SHEET1_TARGET),
             form: false,
+            spellings: Vec::new(),
         },
     ]
 }
@@ -668,6 +671,7 @@ fn a_class_module_converts_to_a_class() {
         document: false,
         names: public_names(CLASS_MODULE, &target),
         form: false,
+        spellings: Vec::new(),
     };
     assert!(class.names[0].class && class.names[0].members.contains(&"Describe()".to_string()));
     let c = convert(CLASS_MODULE, &target, std::slice::from_ref(&class));
@@ -865,13 +869,10 @@ fn types_and_fixed_arrays_of_a_module() {
     );
 }
 
-/// `(attrs And vbDirectory) = vbDirectory`: the `And` is bitwise, and the comparison is of the
-/// numbers (not of a Boolean made -1).
-#[test]
-fn a_bitwise_and_compared_with_a_number() {
-    let vba = "Public Function IsDir(ByVal attrs As Long) As Boolean\n    IsDir = (attrs And vbDirectory) = vbDirectory\nEnd Function\n\nPublic Sub Report(ByVal procName As String, Optional ByVal ws As Worksheet = Nothing)\n    Debug.Print procName\nEnd Sub\n";
+/// `vba` converted for the take-over, with the repairs the take-over makes
+/// (`ras_sync::repair_imported`), until there are none.
+fn repaired(vba: &str) -> String {
     let m = ras_compiler::vba2ras::convert_keeping(vba, &Target::Standard, &[], &[]);
-    // The repairs the take-over makes (`ras_sync::repair_imported`), until there are none.
     let mut text = m.text.clone();
     for _ in 0..8 {
         let source = SourceInput {
@@ -891,6 +892,15 @@ fn a_bitwise_and_compared_with_a_number() {
         }
         text = fixed;
     }
+    text
+}
+
+/// `(attrs And vbDirectory) = vbDirectory`: the `And` is bitwise, and the comparison is of the
+/// numbers (not of a Boolean made -1).
+#[test]
+fn a_bitwise_and_compared_with_a_number() {
+    let vba = "Public Function IsDir(ByVal attrs As Long) As Boolean\n    IsDir = (attrs And vbDirectory) = vbDirectory\nEnd Function\n\nPublic Sub Report(ByVal procName As String, Optional ByVal ws As Worksheet = Nothing)\n    Debug.Print procName\nEnd Sub\n";
+    let text = repaired(vba);
     println!("{text}");
     assert!(
         text.contains("return (attrs & vbDirectory) == vbDirectory;"),
@@ -905,6 +915,54 @@ fn a_bitwise_and_compared_with_a_number() {
         out.contains("Optional ByVal ws As Worksheet = Nothing"),
         "{out}"
     );
+}
+
+/// What VBA lets slip and real workbooks write: a date compared with a number (as the number
+/// of days), a Boolean joined with `&` (`True`), a named argument in another case.
+#[test]
+fn what_vba_lets_slip_is_repaired() {
+    let vba = "Public Function Report(ByVal path As String) As String\n    Dim d As Date, ok As Boolean\n    If d = 0 Then d = Date\n    ok = d > 0\n    Workbooks.Open FileName:=path, ReadOnly:=True\n    Report = \"ok \" & ok\nEnd Function\n";
+    let text = repaired(vba);
+    println!("{text}");
+    for want in [
+        "if (cDbl(d) == 0) {",
+        "ok = cDbl(d) > 0;",
+        "workbooks.open(filename: path, readOnly: true);",
+        "return `ok ${cStr(ok)}`;",
+    ] {
+        assert!(text.contains(want), "missing `{want}` in\n{text}");
+    }
+    let (diags, _) = compile(&[("Mod1", &text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+/// VBA's names are one namespace whatever their case: the handler of `Workbook_WindowResize`
+/// is not named like a module's `OnWindowResize`, and the result of a function is spelled as
+/// the project spells `Result`. A function of another module called as a statement through
+/// its module is called once.
+#[test]
+fn made_up_names_keep_out_of_the_names_of_the_project() {
+    let module = "Public Sub OnWindowResize()\nEnd Sub\n\nPublic Function Check() As Boolean\n    Dim Result As Boolean\n    Check = Result\nEnd Function\n";
+    let peers = vec![Peer {
+        vba_name: "Module1".into(),
+        key: "Module1".into(),
+        document: false,
+        names: public_names(module, &Target::Standard),
+        form: false,
+        spellings: ras_compiler::vba2ras::spellings(module),
+    }];
+    let target = Target::Document {
+        code_name: "ThisWorkbook",
+        workbook: true,
+        controls: &[],
+    };
+    let book = "Private Sub Workbook_WindowResize(ByVal Wn As Window)\n    Module1.OnWindowResize\n    Module1.Check\nEnd Sub\n\nPrivate Function Twice(ByVal x As Long) As Long\n    Twice = x\n    Twice = Twice * 2\nEnd Function\n";
+    let m = convert(book, &target, &peers);
+    println!("{}", m.text);
+    assert!(!m.text.contains("function onWindowResize("), "{}", m.text);
+    assert!(m.text.contains("Module1.Check();"), "{}", m.text);
+    assert!(!m.text.contains("Check()()"), "{}", m.text);
+    assert!(m.text.contains("let Result: int = 0;"), "{}", m.text);
 }
 
 const JUMPS: &str = r#"Option Explicit
@@ -997,12 +1055,21 @@ fn what_blocks_cannot_say_runs_as_a_state_machine() {
         "    let pc: int = 0;\n    let returns: int[] = [];\n    flow: while (true) {\n        switch (pc) {",
         "                returns.push(",
         "                pc = returns.pop();\n                continue flow;",
-        "export function Plain() {\n    debug.print(1);\n}",
+        // `Debug.Print` writes as VBA does (the module that does it is the run's own).
+        "import { vbaDebugPrint } from \"src/RasVbaPrint\";",
+        "                vbaDebugPrint([n, BITS], \"vv\", true);",
+        "export function Plain() {\n    vbaDebugPrint([1], \"v\", true);\n}",
     ] {
         assert!(m.text.contains(want), "missing `{want}` in\n{}", m.text);
     }
     assert!(!m.text.contains("BITS: int = 32"), "{}", m.text);
-    let (diags, _) = compile(&[("Main", &m.text)]);
+    let (diags, _) = compile(&[
+        ("Main", &m.text),
+        (
+            ras_compiler::vba2ras::PRINT_MODULE,
+            ras_compiler::vba2ras::PRINT_MODULE_TEXT,
+        ),
+    ]);
     assert!(diags.is_empty(), "{diags:?}");
     // Read to be corrected by hand, the same statements are TODO comments.
     let plain = convert(vba, &Target::Standard, &[]);

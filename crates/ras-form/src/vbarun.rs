@@ -391,11 +391,24 @@ pub fn convert(source: &Source) -> Converted {
                 document: matches!(u.kind, ImportKind::Document { .. }),
                 names: vba2ras::public_names(&u.code, &target),
                 form: u.kind == ImportKind::Form,
+                spellings: vba2ras::spellings(&u.code),
             }
         })
         .collect();
     for u in &mut units {
         u.convert(&peers);
+    }
+    // `Debug.Print` as VBA writes it, for the modules that print (and for the checks below).
+    let print_path = format!("src/{}.ras", vba2ras::PRINT_MODULE);
+    let print_import = format!("from \"src/{}\";", vba2ras::PRINT_MODULE);
+    if units
+        .iter()
+        .any(|u| u.converted.text.contains(&print_import))
+    {
+        files.push(File {
+            path: print_path,
+            text: vba2ras::PRINT_MODULE_TEXT.to_string(),
+        });
     }
 
     // The types are only known once every converted file is in the project: what the checker
