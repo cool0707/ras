@@ -72,6 +72,16 @@ As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the
 - In a workbook without RAS macros (a blank one and the like), “Create Macros” starts writing macros. A `.xlsx` is saved as a `.xlsm`.
 - Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only (forms in the designer). Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
 
+#### Editing the VBA macros
+
+In a workbook whose macros are VBA (one not written with `ras pack --web`), “VBA” above the project shows the workbook's VBA project as the VBE does, and it is edited there (“RAS” shows the RAS sources it converts to).
+
+- As the VBA is edited, it is converted to RAS again. “RAS” below shows what the module open converts to (with the part of the procedure at the cursor selected).
+- Statements and procedures that cannot be converted are warnings on their lines of the VBA (and in Problems).
+- “Run” (F5) runs the procedure at the cursor, as converted.
+- “Save” (Ctrl+S) writes the VBA edited into the workbook. Excel then runs the VBA edited too.
+- Modules cannot be added, renamed or deleted here (use Excel's VBE).
+
 ### Printing
 
 - Check the pages as the page setup makes them in the print preview of “File” (Ctrl+P), and print them from the browser's print dialog with “Print” (they can be saved as a PDF too).

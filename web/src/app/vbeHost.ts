@@ -5,7 +5,7 @@
 
 import { t, withLang } from "../i18n";
 import { $ } from "../ui";
-import type { FromVbe, ToVbe, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
+import type { FromVbe, ToVbe, VbaConversion, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
 
 /** What the editor asks of the page. */
 export interface VbeHooks {
@@ -13,6 +13,8 @@ export interface VbeHooks {
     load(): Omit<Extract<ToVbe, { type: "load" }>, "type" | "layout" | "view">;
     state(): VbeState;
     edit(book: number, files: VbeFile[]): void;
+    /** The VBA edited (the code of its components, by name). */
+    vba(book: number, modules: Record<string, string>): void;
     run(book: number, entry: string): void;
     macros(): void;
     apply(book: number): void;
@@ -165,6 +167,13 @@ export class VbeHost {
         this.view = null;
     }
 
+    /** The VBA of the workbook `b` converted again (`files`: what it became). */
+    converted(b: { id: number; web: { files?: ({ path: string; text: string } | { path: string; bytes: number[] })[] } }, conversion: VbaConversion & { files?: unknown; messages?: unknown }) {
+        const files = (b.web.files ?? []).filter((f): f is VbeFile => "text" in f).map((f) => ({ path: f.path, text: f.text }));
+        const { error, modules, skipped, errors } = conversion;
+        this.send({ type: "converted", book: b.id, files, conversion: { error, modules, skipped, errors } });
+    }
+
     /** The macros' state told to the editor. */
     state() {
         this.send({ type: "state", state: this.hooks.state() });
@@ -207,6 +216,9 @@ export class VbeHost {
                 return;
             case "edit":
                 this.hooks.edit(m.book, m.files);
+                return;
+            case "vba":
+                this.hooks.vba(m.book, m.modules);
                 return;
             case "run":
                 this.hooks.run(m.book, m.entry);

@@ -12,7 +12,7 @@ import { indentOnInput, StreamLanguage } from "@codemirror/language";
 import { vb } from "@codemirror/legacy-modes/mode/vb";
 import { type Diagnostic as LintDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { searchKeymap } from "@codemirror/search";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap } from "@codemirror/view";
 import "@vscode/codicons/dist/codicon.css";
 import init, { Analysis, compile, format, newFormSpec, set_language as setLanguage } from "../../pkg/ras_wasm.js";
@@ -28,7 +28,7 @@ import { rasIcons } from "../icons";
 import { closeMenu, showMenu, type MenuItem } from "../menu";
 import { $, el, pick } from "../ui";
 import { versioned } from "../versioned";
-import type { FromVbe, ToVbe, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
+import type { FromVbe, ToVbe, VbaConversion, VbaProject, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
 
 interface Diag {
     path: string | null;
@@ -67,12 +67,37 @@ let active = "";
 const states = new Map<string, EditorState>();
 const formsAsText = new Set<string>();
 let compiled: Compiled | null = null;
+/** The workbook's VBA project (a workbook whose macros are VBA), null without one. */
+let vbaProject: VbaProject | null = null;
+/** Its components as files of the editor (`vbaPath`), edited here. */
+let vbaFiles: VbeFile[] = [];
+/** The last conversion of the VBA to RAS (null: not converted yet). */
+let conversion: VbaConversion | null = null;
+/** What the conversion tells, on the lines of the VBA (and of the RAS it became). */
+let conversionDiags: Diag[] = [];
+/** What the project (the tree) shows: the VBA project or the RAS sources. */
+let mode: "vba" | "ras" = "ras";
 let editor: EditorView;
 let vbaView: EditorView;
+/** The language of the panel under the editor: VBA (what RAS compiles to) or RAS (what the VBA converts to). */
+const bottomLanguage = new Compartment();
+let bottomIsRas = false;
 let explorer: Explorer;
 let designer: FormDesigner;
 
 const isForm = (path: string) => /^forms\/[^/]+\.form\.json$/i.test(path);
+/** The root of the VBA project in the tree (paths of the VBA components start with it). */
+const VBA_ROOT = "VBAProject";
+const isVba = (path: string) => path.startsWith(`${VBA_ROOT}/`);
+/** A file of the editor: of the RAS sources, or a component of the VBA project. */
+const fileOf = (path: string) => (isVba(path) ? vbaFiles : files).find((f) => f.path === path);
+/** The component of the VBA project a file of the editor is. */
+const vbaName = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.(bas|cls|frm)$/i, "");
+/** The path of a component of the VBA project in the tree, by its folder as the VBE shows it. */
+function vbaPath(m: { name: string; kind: string }): string {
+    const folder = m.kind === "document" ? "Microsoft Excel Objects" : m.kind === "form" ? t("フォーム", "Forms") : m.kind === "class" ? t("クラス モジュール", "Class Modules") : t("標準モジュール", "Modules");
+    return `${VBA_ROOT}/${folder}/${m.name}.${m.kind === "standard" ? "bas" : m.kind === "form" ? "frm" : "cls"}`;
+}
 const toml = () => files.find((f) => f.path === "ras.toml")?.text ?? "";
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
@@ -99,6 +124,20 @@ function sendFiles(now = false) {
     else sendTimer = window.setTimeout(send, 300);
 }
 
+let vbaTimer = 0;
+/** The VBA sent to the page (soon after an edit, or now), which converts it to RAS again. */
+function sendVba(now = false) {
+    clearTimeout(vbaTimer);
+    vbaTimer = 0;
+    if (!vbaProject || book < 0) return;
+    const send = () => {
+        vbaTimer = 0;
+        post({ type: "vba", book, modules: Object.fromEntries(vbaFiles.map((f) => [vbaName(f.path), f.text])) });
+    };
+    if (now) send();
+    else vbaTimer = window.setTimeout(send, 400);
+}
+
 /** Whether edits were not sent yet: sent before what the page does with them. */
 function flush() {
     if (sendTimer) {
@@ -106,6 +145,7 @@ function flush() {
         sendTimer = 0;
         sendFiles(true);
     }
+    if (vbaTimer) sendVba(true);
 }
 
 function received(m: ToVbe) {
@@ -122,24 +162,52 @@ function received(m: ToVbe) {
         layout = m.layout;
         connected = m.files !== null;
         const view = m.view ?? (same ? { tabs: openTabs, active } : null);
+        // (What is being typed is kept: the file open is opened again below.)
+        if (same && active && editor && !$("editor").hidden) states.set(active, editor.state);
         // (The same workbook loaded again keeps what is being typed, unless the page's sources are others.)
         const incoming = m.files ?? [];
         if (!same || JSON.stringify(incoming) !== JSON.stringify(files)) {
             files = incoming.map((f) => ({ ...f }));
-            states.clear();
+            for (const p of [...states.keys()]) if (!isVba(p)) states.delete(p);
         }
+        const vba = (m.vba?.modules ?? []).map((x) => ({ path: vbaPath(x), text: x.code }));
+        if (!same || JSON.stringify(vba) !== JSON.stringify(vbaFiles)) {
+            vbaFiles = vba;
+            for (const p of [...states.keys()]) if (isVba(p)) states.delete(p);
+        }
+        vbaProject = m.vba;
+        setConversion(m.vba?.conversion ?? null);
+        if (!vbaProject) mode = "ras";
+        else if (!same) mode = savedMode() ?? "vba";
+        renderMode();
         $("immediate").textContent = "";
         if (m.immediate) printed(m.immediate, "stdout");
         setState(m.state);
         renderLayout();
-        openTabs = (view?.tabs ?? []).filter((p) => files.some((f) => f.path === p));
-        const first = view && files.some((f) => f.path === view.active) ? view.active : (openTabs[0] ?? files.find((f) => f.path.startsWith("src/"))?.path ?? files.find((f) => f.path.endsWith(".ras"))?.path ?? "");
+        openTabs = (view?.tabs ?? []).filter((p) => fileOf(p));
+        const first = view && fileOf(view.active) ? view.active : (openTabs[0] ?? (mode === "vba" ? (vbaFiles.find((f) => f.path.endsWith(".bas")) ?? vbaFiles.find((f) => f.text.trim()))?.path : undefined) ?? files.find((f) => f.path.startsWith("src/"))?.path ?? files.find((f) => f.path.endsWith(".ras"))?.path ?? "");
         active = "";
         if (first) openFile(first);
         else showEmpty();
         runCompile();
         document.title = bookName ? `${bookName} - ${t("RAS エディター", "RAS Editor")}` : t("RAS エディター", "RAS Editor");
-        note(readOnly);
+        noteOfMode();
+        return;
+    }
+    if (m.type === "converted") {
+        if (m.book !== book) return;
+        const was = new Map(files.map((f) => [f.path, f.text]));
+        files = m.files.map((f) => ({ ...f }));
+        for (const f of files) if (was.get(f.path) !== f.text) states.delete(f.path);
+        setConversion(m.conversion);
+        // (The RAS file open shows what the VBA became now.)
+        if (active && !isVba(active) && was.get(active) !== fileOf(active)?.text) {
+            const at = active;
+            active = "";
+            if (fileOf(at)) openFile(at);
+            else showEmpty();
+        }
+        runCompile();
         return;
     }
     if (m.type === "state") return setState(m.state);
@@ -188,8 +256,12 @@ function setState(s: VbeState) {
     $<HTMLButtonElement>("vbe-run").disabled = !connected;
     $<HTMLButtonElement>("vbe-run-more").disabled = !connected;
     $<HTMLButtonElement>("vbe-apply").disabled = !connected || !files.length;
+    $<HTMLButtonElement>("vbe-run").title = mode === "vba" ? t("カーソルのあるプロシージャを実行する（F5）。VBA は RAS に変換したもので動きます", "Run the procedure at the cursor (F5). The VBA runs as converted to RAS") : t("カーソルのある関数を実行する（F5）", "Run the function at the cursor (F5)");
     $<HTMLButtonElement>("vbe-save").disabled = !connected;
-    for (const b of ["explorer-new-module", "explorer-new-file", "explorer-new-form"]) $<HTMLButtonElement>(b).disabled = !edit;
+    for (const b of ["explorer-new-module", "explorer-new-file", "explorer-new-form"]) {
+        $<HTMLButtonElement>(b).disabled = !edit;
+        $(b).hidden = mode === "vba";
+    }
 }
 
 function renderLayout() {
@@ -249,6 +321,7 @@ function showBottom(name: string) {
 
 function language(path: string): Extension {
     if (path.endsWith(".toml")) return [];
+    if (isVba(path)) return StreamLanguage.define(vb);
     if (path.endsWith(".json")) return javascript();
     return [rasLanguage(rasCompletions(asks.completions)), rasHints(asks)];
 }
@@ -265,13 +338,15 @@ function editorState(f: VbeFile): EditorState {
             autocompletion(),
             lintGutter(),
             language(f.path),
-            EditorState.readOnly.of(readOnly !== null),
+            EditorState.readOnly.of(isVba(f.path) ? false : readOnly !== null),
             keymap.of([{ key: "Shift-Alt-f", run: () => (formatActive(), true) }, indentWithTab, ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap]),
             EditorView.updateListener.of((u) => {
+                if (u.selectionSet && !u.docChanged && isVba(active)) followVba();
                 if (!u.docChanged) return;
-                const file = files.find((x) => x.path === active);
+                const file = fileOf(active);
                 if (!file) return;
                 file.text = u.state.doc.toString();
+                if (isVba(file.path)) return sendVba();
                 if (isForm(file.path)) designer.changed(file.path);
                 edited();
             }),
@@ -286,7 +361,7 @@ function edited() {
 }
 
 function openFile(path: string, at?: { line: number; col: number }) {
-    const f = files.find((x) => x.path === path);
+    const f = fileOf(path);
     if (!f) return;
     if (active && !$("editor").hidden) states.set(active, editor.state);
     if (!openTabs.includes(path)) openTabs.splice(active && openTabs.includes(active) ? openTabs.indexOf(active) + 1 : openTabs.length, 0, path);
@@ -313,6 +388,8 @@ function openFile(path: string, at?: { line: number; col: number }) {
     }
     editor.focus();
     renderFiles();
+    if (!$<HTMLElement>("vba").closest<HTMLElement>(".tab-body")!.hidden) renderVba();
+    else renameBottom();
 }
 
 /** No file open: why, and what can be done. */
@@ -325,6 +402,8 @@ function showEmpty() {
     buttons.replaceChildren();
     if (!connected) {
         $("editor-empty-text").textContent = waiting || !answered ? t("ブックのページに接続しています…", "Connecting to the page of the workbook…") : t("ブックが開かれていません。", "No workbook is open.");
+    } else if (mode === "vba" && vbaFiles.length) {
+        $("editor-empty-text").textContent = t("開いているモジュールはありません。左の VBA プロジェクトからモジュールを開いてください。", "No modules are open. Open a module from the VBA project on the left.");
     } else if (!files.length) {
         $("editor-empty-text").textContent = emptyText ?? t("このブックには RAS のマクロがありません。", "This workbook has no RAS macros.");
         if (readOnly === null) {
@@ -372,7 +451,7 @@ function closeTab(path: string) {
 }
 
 function renderFiles() {
-    openTabs = openTabs.filter((p) => files.some((f) => f.path === p));
+    openTabs = openTabs.filter((p) => fileOf(p));
     explorer.render();
     const nav = $("files");
     nav.textContent = "";
@@ -380,10 +459,10 @@ function renderFiles() {
     for (const path of openTabs) {
         const b = el("button", `file${errors.has(path) ? " has-error" : ""}`);
         b.setAttribute("aria-selected", String(path === active));
-        b.title = path;
+        b.title = isVba(path) ? `${vbaName(path)} (VBA)` : path;
         const name = path.slice(path.lastIndexOf("/") + 1);
         b.append(name);
-        if (openTabs.some((p) => p !== path && p.slice(p.lastIndexOf("/") + 1) === name) && path.includes("/")) b.append(el("span", "dir", path.slice(0, path.lastIndexOf("/"))));
+        if (openTabs.some((p) => p !== path && p.slice(p.lastIndexOf("/") + 1) === name) && path.includes("/") && !isVba(path)) b.append(el("span", "dir", path.slice(0, path.lastIndexOf("/"))));
         const x = el("span", "x codicon codicon-close");
         x.title = t("閉じる", "Close");
         x.onclick = (e) => {
@@ -421,6 +500,10 @@ function formatActive() {
 
 /** Why a file cannot be made or edited here (the sources are read-only, or the page is gone). */
 function cannotEdit(): boolean {
+    if (mode === "vba") {
+        toast(t("VBA のモジュールの追加・名前の変更・削除はできません（Excel の VBE で行ってください）", "VBA modules cannot be added, renamed or deleted here (use Excel's VBE)"));
+        return true;
+    }
     if (readOnly !== null) {
         toast(readOnly);
         return true;
@@ -595,7 +678,7 @@ function runCompile() {
         compiled = JSON.parse(compile(JSON.stringify(compileInput()))) as Compiled;
         if (compiled.error) compiled.diagnostics = [{ path: "ras.toml", line: 0, col: 0, endLine: 0, endCol: 0, severity: "error", code: "toml", message: compiled.error }];
     }
-    const diags = compiled?.diagnostics ?? [];
+    const diags = allDiags();
     const errors = diags.filter((d) => d.severity === "error").length;
     const warnings = diags.filter((d) => d.severity === "warning").length;
     const count = $("problem-count");
@@ -607,9 +690,14 @@ function runCompile() {
     if (!$<HTMLElement>("vba").closest<HTMLElement>(".tab-body")!.hidden) renderVba();
 }
 
+/** What the compiler tells of the RAS sources, and what the conversion tells of the VBA. */
+function allDiags(): Diag[] {
+    return [...conversionDiags, ...(compiled?.diagnostics ?? [])];
+}
+
 function errorCounts(): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const d of compiled?.diagnostics || []) if (d.severity === "error" && d.path) counts.set(d.path, (counts.get(d.path) || 0) + 1);
+    for (const d of allDiags()) if ((d.severity === "error" || (d.severity === "warning" && isVba(d.path ?? ""))) && d.path) counts.set(d.path, (counts.get(d.path) || 0) + 1);
     return counts;
 }
 
@@ -622,13 +710,13 @@ function position(doc: EditorState["doc"], line: number, col: number): number {
 function applyDiagnostics() {
     if (!editor || $("editor").hidden) return;
     const doc = editor.state.doc;
-    const list: LintDiagnostic[] = (compiled?.diagnostics ?? [])
+    const list: LintDiagnostic[] = allDiags()
         .filter((d) => d.path === active)
         .map((d) => {
             const from = position(doc, d.line, d.col);
             let to = position(doc, d.endLine, d.endCol);
             if (to <= from) to = Math.min(from + 1, doc.length);
-            return { from, to, severity: d.severity === "hint" ? "hint" : d.severity, message: `${d.message} [${d.code}]`, source: "ras" };
+            return { from, to, severity: d.severity === "hint" ? "hint" : d.severity, message: d.code ? `${d.message} [${d.code}]` : d.message, source: "ras" };
         });
     editor.dispatch(setDiagnostics(editor.state, list));
 }
@@ -636,17 +724,17 @@ function applyDiagnostics() {
 function renderProblems() {
     const ul = $("problems");
     ul.textContent = "";
-    const diags = compiled?.diagnostics ?? [];
+    const diags = allDiags();
     if (!diags.length) {
-        ul.append(el("li", "empty", files.length ? t("問題はありません。", "No problems.") : ""));
+        ul.append(el("li", "empty", files.length || vbaFiles.length ? t("問題はありません。", "No problems.") : ""));
         return;
     }
     for (const d of diags) {
         const li = el("li", d.severity);
-        li.append(el("span", "sev", d.severity === "error" ? t("エラー", "Error") : d.severity === "warning" ? t("警告", "Warning") : t("情報", "Info")), el("span", "msg", `${d.message} [${d.code}]`));
-        if (d.path) li.append(el("span", "where", `${d.path}:${d.line + 1}:${d.col + 1}`));
+        li.append(el("span", "sev", d.severity === "error" ? t("エラー", "Error") : d.severity === "warning" ? t("警告", "Warning") : t("情報", "Info")), el("span", "msg", d.code ? `${d.message} [${d.code}]` : d.message));
+        if (d.path) li.append(el("span", "where", isVba(d.path) ? `${vbaName(d.path)} (VBA):${d.line + 1}` : `${d.path}:${d.line + 1}:${d.col + 1}`));
         li.onclick = () => {
-            if (!d.path || !files.some((f) => f.path === d.path)) return;
+            if (!d.path || !fileOf(d.path)) return;
             active = "";
             openFile(d.path, { line: d.line, col: d.col });
         };
@@ -654,9 +742,43 @@ function renderProblems() {
     }
 }
 
-/** The VBA the sources compile to (what saving writes into the workbook). */
+/** The RAS file the VBA component open was converted to (null: the file open is not VBA). */
+function convertedPath(): string | null {
+    if (!isVba(active)) return null;
+    const name = vbaName(active).toLowerCase();
+    return conversion?.modules?.find((m) => m.name.toLowerCase() === name)?.path ?? "";
+}
+
+/** The panel under the editor named for what it shows: the RAS of the VBA open, else the VBA of the RAS. */
+function renameBottom() {
+    const tab = document.querySelector<HTMLButtonElement>('.vbe-bottom [data-tab="vba"]')!;
+    const ras = isVba(active);
+    tab.textContent = ras ? "RAS" : "VBA";
+    tab.title = ras ? t("この VBA を変換した RAS（編集すると変換し直します）", "The RAS this VBA converts to (converted again as it is edited)") : t("保存したときにブックに書き込む VBA", "The VBA written into the workbook when it is saved");
+}
+
+/** The text of the panel under the editor, in the language it is in. */
+function showBottomText(text: string, ras: boolean) {
+    if (bottomIsRas !== ras) {
+        bottomIsRas = ras;
+        vbaView.dispatch({ effects: bottomLanguage.reconfigure(ras ? rasLanguage(rasCompletions(() => [])) : StreamLanguage.define(vb)) });
+    }
+    if (vbaView.state.doc.toString() !== text) vbaView.dispatch({ changes: { from: 0, to: vbaView.state.doc.length, insert: text } });
+}
+
+/** The VBA the sources compile to (what saving writes into the workbook); for the VBA open, the RAS it converts to. */
 function renderVba() {
+    renameBottom();
     const select = $<HTMLSelectElement>("vba-module");
+    const ras = convertedPath();
+    if (ras !== null) {
+        select.hidden = true;
+        const text = fileOf(ras)?.text ?? (conversion?.error ? `// ${conversion.error}` : conversion ? t("// このモジュールは変換されません", "// This module is not converted") : t("// まだ変換していません。VBA を編集するか、ブックの通知バーの［VBA を変換する］で変換します", "// Not converted yet. Edit the VBA, or Convert the VBA on the workbook's notification bar"));
+        showBottomText(text, true);
+        followVba();
+        return;
+    }
+    select.hidden = false;
     const list = compiled?.vba ?? [];
     const was = select.value;
     select.textContent = "";
@@ -666,7 +788,120 @@ function renderVba() {
     const pick = list.find((v) => v.fileName === was) && !stem ? was : (list.find((v) => v.name.toLowerCase() === stem)?.fileName ?? (list.some((v) => v.fileName === was) ? was : list[0]?.fileName ?? ""));
     select.value = pick;
     const text = list.find((v) => v.fileName === pick)?.text ?? (files.length ? t("' エラーがあるため VBA を作れません", "' The VBA cannot be made: there are errors") : "");
-    if (vbaView.state.doc.toString() !== text) vbaView.dispatch({ changes: { from: 0, to: vbaView.state.doc.length, insert: text } });
+    showBottomText(text, false);
+}
+
+/** The procedure of the VBA at line `line` (0-based) of `text`: its name and the line it starts on. */
+function procedureAt(text: string, line: number): { name: string; line: number; args: boolean } | null {
+    const lines = text.split("\n");
+    for (let i = Math.min(line, lines.length - 1); i >= 0; i--) {
+        const l = lines[i];
+        if (i < line && /^\s*End\s+(Sub|Function|Property)\b/i.test(l)) return null;
+        const m = /^\s*(?:(?:Public|Private|Friend|Static)\s+)*(?:Sub|Function|Property\s+(?:Get|Let|Set))\s+([A-Za-z_\p{L}][\w\p{L}]*)\s*\(([^)]*)\)/iu.exec(l);
+        if (m) return { name: m[1], line: i, args: m[2].trim() !== "" };
+    }
+    return null;
+}
+
+/** The RAS under the editor scrolled to what the procedure at the cursor of the VBA became. */
+function followVba() {
+    if (!isVba(active) || $("editor").hidden || $<HTMLElement>("vba").closest<HTMLElement>(".tab-body")!.hidden) return;
+    const doc = editor.state.doc;
+    const p = procedureAt(doc.toString(), doc.lineAt(editor.state.selection.main.head).number - 1);
+    if (!p) return;
+    const ras = vbaView.state.doc;
+    const name = p.name.replace(/[$]/g, "");
+    const re = new RegExp(`\\b(?:function|get|set)\\s+${name}\\b`, "i");
+    for (let i = 1; i <= ras.lines; i++) {
+        const l = ras.line(i);
+        if (!re.test(l.text)) continue;
+        // (Its doc comment above it, if any.)
+        let top = i;
+        while (top > 1 && /^\s*(\/\/|\/\*|\*|@)/.test(ras.line(top - 1).text)) top--;
+        vbaView.dispatch({ selection: { anchor: l.from, head: l.to }, effects: EditorView.scrollIntoView(ras.line(top).from, { y: "start" }) });
+        return;
+    }
+}
+
+// ---------------------------------------------------------------------------- the VBA project
+
+const MODE = "ras-web:vbe-mode";
+
+function savedMode(): "vba" | "ras" | null {
+    try {
+        const m = localStorage.getItem(MODE);
+        return m === "vba" || m === "ras" ? m : null;
+    } catch {
+        return null;
+    }
+}
+
+/** The project shown as the VBA project, or as the RAS sources it converts to. */
+function setMode(to: "vba" | "ras") {
+    if (!vbaProject) to = "ras";
+    if (mode === to) return;
+    mode = to;
+    try {
+        localStorage.setItem(MODE, to);
+    } catch {
+        // Not kept.
+    }
+    renderMode();
+    noteOfMode();
+    setState(state);
+    // (The file open stays open: the tree shows the other side.)
+    if (!active) showEmpty();
+    renderFiles();
+}
+
+function renderMode() {
+    const box = $("explorer-mode");
+    box.hidden = !vbaProject;
+    for (const b of box.querySelectorAll<HTMLButtonElement>("button")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+    $("explorer").classList.toggle("vba-mode", mode === "vba");
+}
+
+/** The bar under the title: why the sources cannot be edited, or what is done to the VBA edited. */
+function noteOfMode() {
+    if (mode === "vba" && connected)
+        note(t("VBA のプロジェクトです。編集すると RAS に変換し直し（下の［RAS］）、それでマクロが動きます。保存すると、編集した VBA をブックに書き込みます。", "The VBA project. Edited, it is converted to RAS again (RAS below), which the macros run. Saved, the VBA edited is written into the workbook."));
+    else note(readOnly);
+}
+
+/** The conversion of the VBA to RAS taken in: what it tells, on the lines it is about. */
+function setConversion(c: VbaConversion | null) {
+    conversion = c;
+    const out: Diag[] = [];
+    const diag = (path: string | null, line: number, severity: Diag["severity"], message: string): Diag => ({ path, line, col: 0, endLine: line, endCol: 1000, severity, code: "", message });
+    if (c?.error) out.push(diag(null, 0, "error", t(`VBA を変換できません: ${c.error}`, `The VBA cannot be converted: ${c.error}`)));
+    for (const m of c?.modules ?? []) {
+        const f = vbaFiles.find((x) => vbaName(x.path).toLowerCase() === m.name.toLowerCase());
+        const lines = f?.text.split("\n") ?? [];
+        const declared = (name: string) => {
+            const i = lines.findIndex((l) => {
+                const p = procedureAt(l, 0);
+                return p?.name.toLowerCase() === name.toLowerCase();
+            });
+            return Math.max(i, 0);
+        };
+        for (const name of m.kept) out.push(diag(f?.path ?? m.path, declared(name), "warning", t(`${name} は RAS に変換できないため、ここでは動きません（呼び出すとエラーになります）`, `${name} cannot be converted to RAS and does not run here (calling it raises an error)`)));
+        for (const p of m.partial) {
+            const from = declared(p.procedure);
+            for (const stub of p.stubs) {
+                const want = stub.source.trim().toLowerCase();
+                const at = lines.findIndex((l, i) => i >= from && l.trim().toLowerCase() === want);
+                const msg = stub.raises ? t(`\`${stub.source.trim()}\` は動きません（ここでエラーになります）: ${stub.reason}`, `\`${stub.source.trim()}\` cannot run (it raises an error there): ${stub.reason}`) : stub.reason;
+                out.push(diag(f?.path ?? m.path, at < 0 ? from : at, "warning", msg));
+            }
+        }
+        for (const n of m.notes) out.push(diag(m.path, Math.max(n.line - 1, 0), "info", n.message));
+    }
+    for (const e of c?.errors ?? []) {
+        const m = /^([^:\s]+\.ras):(\d+):\s*(.*)$/.exec(e);
+        out.push(m ? diag(m[1], Number(m[2]) - 1, "error", m[3]) : diag(null, 0, "error", e));
+    }
+    for (const sk of c?.skipped ?? []) out.push(diag(null, 0, "info", sk));
+    conversionDiags = out;
 }
 
 // ---------------------------------------------------------------------------- running
@@ -675,6 +910,13 @@ function renderVba() {
 function entryAtCursor(): string | null {
     if (!compiled || $("editor").hidden) return null;
     const line = editor.state.doc.lineAt(editor.state.selection.main.head).number - 1;
+    if (isVba(active)) {
+        // (The procedure of the VBA at the cursor, as the RAS it was converted to has it.)
+        const p = procedureAt(editor.state.doc.toString(), line);
+        const path = convertedPath();
+        if (!p || !path) return null;
+        return compiled.runTargets.find((r) => r.path === path && r.name.slice(r.name.lastIndexOf(".") + 1).toLowerCase() === p.name.toLowerCase())?.name ?? null;
+    }
     const here = compiled.runTargets.filter((r) => r.path === active && r.line <= line).sort((a, b) => b.line - a.line);
     return here[0]?.name ?? null;
 }
@@ -690,7 +932,7 @@ async function runHere(choose = false) {
     let entry = choose ? null : entryAtCursor();
     if (!entry) {
         const list = compiled?.runTargets ?? [];
-        if (!list.length) return toast(t("実行できる関数がありません（引数のない export function がマクロになります）", "There are no functions to run (an export function without arguments is a macro)"));
+        if (!list.length) return toast(mode === "vba" && !conversion ? t("VBA をまだ変換していません。VBA を編集するか、ブックの通知バーの［VBA を変換する］で変換してください", "The VBA is not converted yet. Edit the VBA, or Convert the VBA on the workbook's notification bar") : t("実行できる関数がありません（引数のない export function がマクロになります）", "There are no functions to run (an export function without arguments is a macro)"));
         const i = await pick(t("マクロ", "Macros"), list.map((r) => ({ label: r.name, description: r.path })));
         if (i === undefined) return;
         entry = list[i].name;
@@ -861,10 +1103,10 @@ async function main() {
     editor = new EditorView({ parent: $("editor") });
     vbaView = new EditorView({
         parent: $("vba"),
-        state: EditorState.create({ doc: "", extensions: [common, StreamLanguage.define(vb), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
+        state: EditorState.create({ doc: "", extensions: [common, bottomLanguage.of(StreamLanguage.define(vb)), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
     });
     explorer = new Explorer($("tree"), {
-        files: () => files.map((f) => f.path),
+        files: () => (mode === "vba" ? vbaFiles : files).map((f) => f.path),
         active: () => active,
         errors: errorCounts,
         open: (path) => openFile(path),
@@ -878,7 +1120,9 @@ async function main() {
         rename: renameFile,
         remove: removeFile,
         fixed: (path) =>
-            readOnly !== null
+            isVba(path)
+                ? { rename: t("VBA のモジュールの名前は変えられません", "VBA modules cannot be renamed here"), remove: t("VBA のモジュールは削除できません", "VBA modules cannot be deleted here") }
+                : readOnly !== null
                 ? { rename: readOnly, remove: readOnly }
                 : path === "ras.toml"
                   ? { rename: t("ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", "ras.toml is the project settings: it cannot be renamed or deleted"), remove: t("ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", "ras.toml is the project settings: it cannot be renamed or deleted") }
@@ -886,7 +1130,19 @@ async function main() {
                     ? { rename: t("フォームのファイルの名前は変えられません", "A form's files cannot be renamed") }
                     : {},
         message: toast,
+        title: (path) => (isVba(path) ? vbaName(path) : undefined),
+        menu: (path) => {
+            if (!isVba(path)) return [];
+            const name = vbaName(path).toLowerCase();
+            const ras = conversion?.modules?.find((m) => m.name.toLowerCase() === name)?.path;
+            const form = path.endsWith(".frm") ? files.find((f) => f.path.toLowerCase() === `forms/${name}.form.json`)?.path : undefined;
+            return [
+                ...(form ? [{ label: t("オブジェクトの表示（デザイナー）", "View Object (Designer)"), icon: "window", run: () => openFile(form) }] : []),
+                ...(ras && fileOf(ras) ? [{ label: t("変換した RAS を開く", "Open the RAS Converted"), icon: "file-code", run: () => openFile(ras) }] : []),
+            ];
+        },
     });
+    for (const b of $("explorer-mode").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => setMode(b.dataset.mode as "vba" | "ras");
     for (const i of document.querySelectorAll<HTMLElement>(".ras-icon[data-icon]")) i.innerHTML = rasIcons[i.dataset.icon!]?.(`ras-icon-${i.dataset.icon}`) ?? "";
     $("explorer-new-module").onclick = () => !cannotEdit() && explorer.newModule();
     $("explorer-new-file").onclick = () => !cannotEdit() && explorer.newFile();

@@ -593,3 +593,44 @@ body.splitting-rows {
     max-width: 220px;
     font-size: 12px;
 }
+
+/* The code editor's switch of the project shown: the workbook's VBA project or the RAS sources. */
+.explorer-mode {
+    display: inline-flex;
+    flex: none;
+    margin-right: 4px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    overflow: hidden;
+}
+.explorer-mode[hidden] {
+    display: none;
+}
+.explorer-mode button {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 7px;
+    min-height: 0;
+    cursor: pointer;
+}
+.explorer-mode button + button {
+    border-left: 1px solid var(--line);
+}
+.explorer-mode button[aria-pressed="true"] {
+    background: var(--accent, #c2410c);
+    color: #fff;
+}
+.explorer-head .tree-action[hidden] {
+    display: none;
+}
+/* (With the switch, the title gives it its room: the switch says what the project is.) */
+.explorer-head:has(.explorer-mode:not([hidden])) .explorer-title {
+    display: none;
+}
+.explorer-head .explorer-mode:not([hidden]) {
+    margin-right: auto;
+}
