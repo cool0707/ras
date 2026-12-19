@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, convertVba, debugFormula, diffExport, viewPage, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, convertVba, packBook, debugFormula, diffExport, viewPage, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -22,6 +22,8 @@ import type { FromWorker, ToWorker } from "../worker";
 import { otherExcels } from "../excels";
 import { lastFolder, mayEdit, mount, remember as rememberFolder, unmountAll, writeBack } from "./folders";
 import { addRecent, mayRead, recentBooks, removeRecent, whenOpened, type Recent } from "./recent";
+import { VbeHost } from "./vbeHost";
+import type { ToVbe, VbeFile, VbeState } from "./vbeProtocol";
 
 /** What `readWeb` tells of a workbook. */
 interface WebInfo {
@@ -59,6 +61,11 @@ interface OpenBook {
     /** Where it came from, where the browser can write it back (File System Access API). */
     handle: FileSystemFileHandle | null;
     web: WebInfo;
+    /**
+     * Its sources were edited in the code editor (`vbe`): `web.files` are those edited, which
+     * saving compiles and writes into the workbook (`packSources`).
+     */
+    sourcesEdited: boolean;
 }
 
 /** The program running (the macros enabled), as the playground's run mode of the book tab. */
@@ -336,6 +343,7 @@ function button(label: string, onclick: () => void, primary = false): HTMLButton
 }
 
 function print(text: string, stream: "stdout" | "stderr" = "stdout") {
+    vbe?.print(text, stream);
     $("output").append(el("span", stream === "stderr" ? "stderr" : undefined, text));
     const out = $("output");
     out.scrollTop = out.scrollHeight;
@@ -471,6 +479,7 @@ function openFileMenu(frame: Window, x: number, y: number) {
         item(t(`編集の記録を保存（${recording.lines.filter(Boolean).length} 手順）`, `Save the Edits Recorded (${recording.lines.filter(Boolean).length} steps)`), "", () => void saveRecording(), !book || (!recording.lines.length && !recording.pending)),
         sep(),
         item(t("マクロ…", "Macros…"), "Alt+F8", () => void runMacro(), !program),
+        item(t("コード（マクロのソースの編集）", "Code (Edit the Sources of the Macros)"), "Alt+F11", () => vbe.open(), !book),
     ];
     if (macroFiles.size) items.push(item(t(`マクロが作ったファイル（${macroFiles.size}）…`, `Files the macros made (${macroFiles.size})…`), "", () => void downloadFiles()));
     items.push(
@@ -513,6 +522,8 @@ function renderTitle() {
     // then the workbook's own, not that of the page for every workbook.)
     showInUrl(book ? book.name : null);
     document.title = book ? `${name} - RAS on web` : "RAS on web";
+    $("vbe-toggle").hidden = !book;
+    vbe?.state();
 }
 
 /**
@@ -594,7 +605,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     // Packed by an earlier version whose page the site keeps: opened there (as that version compiles it).
     const page = pageFor(web);
     if (page && (await handOver(page, file.name, bytes, handle))) return;
-    book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web };
+    book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web, sourcesEdited: false };
     if (handle) void addRecent(handle);
     dropSpare();
     startRecording(bytes);
@@ -605,6 +616,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     $("book-frames").hidden = false;
     renderTitle();
     renderBook();
+    vbe.reload();
     if (web.embedded && web.sha256 && trustedList().includes(web.sha256)) await enableMacros(false);
     else showTrustBar();
 }
@@ -764,6 +776,7 @@ async function convertMacros() {
     if (lines.length > 8) print(`${lines.join("\n")}\n`);
     of.web = { ...of.web, embedded: true, files: out.files, ras: rasVersion(), converted: shown };
     showTrustBar();
+    vbe.reload();
 }
 
 /** `ras.toml` of the embedded sources with `workbook` set to the workbook's name (where the run finds it). */
@@ -809,6 +822,12 @@ async function enableMacros(remember: boolean) {
     const errors = out.diagnostics.filter((d) => d.severity === "error");
     if (errors.length || !out.js) {
         const shown = errors.slice(0, 5).map((d) => `${d.path ?? ""}${d.path ? `:${d.line + 1}:${d.col + 1}: ` : ""}${d.code} ${d.message}`);
+        // (Sources edited here: their errors are the user's, shown in the editor's 問題 too.)
+        if (of.sourcesEdited) {
+            notice([t("ソースにエラーがあるため、マクロを開始できません。エディターの［問題］を見てください。", "The macros cannot start: the sources have errors. See Problems in the editor."), ...shown].join("\n"), "error");
+            renderTitle();
+            return;
+        }
         notice(
             [
                 t(
@@ -823,6 +842,7 @@ async function enableMacros(remember: boolean) {
     }
     if (remember && web.sha256) trust(web.sha256);
     program = { js: out.js, entries: out.entries };
+    programSources = sourcesKey(of);
     const warnings = freshnessLines(web);
     notice(warnings.length ? warnings.join("\n") : null);
     renderTitle();
@@ -1355,10 +1375,20 @@ async function runMacro() {
     }
     const i = await pick(t("マクロ", "Macros"), entries.map((e) => ({ label: e })));
     if (i === undefined) return;
+    await runEntry(entries[i]);
+}
+
+/** A macro run by its name (`Module.name`), the program started first when it is not running. */
+async function runEntry(entry: string) {
+    if (!program) return;
+    if (!program.entries.includes(entry)) {
+        toast(t(`${entry} は実行できるマクロではありません。`, `${entry} is not a macro that can be run.`));
+        return;
+    }
     if (!session) await startSession();
     const s = session;
     if (!s) return;
-    const r = await busyLater(request(s, { op: "run", entry: entries[i] }));
+    const r = await busyLater(request(s, { op: "run", entry }));
     if (session !== s) return;
     if (r.exited) {
         endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
@@ -2102,6 +2132,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (m.key === "save" || m.key === "saveAs") await saveBook(m.key === "saveAs");
         else if (m.key === "open") await chooseFile();
         else if (m.key === "macros") await runMacro();
+        else if (m.key === "vbe") vbe.toggle();
         return;
     }
     if (m.type === "openFile") {
@@ -2555,19 +2586,45 @@ async function saveBook(as = false, byMacro = false) {
     if (!book) return;
     const of = book;
     const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
+    // Sources edited in the code editor are compiled and written into the workbook with its
+    // VBA (`ras pack --web`): not saved while they have errors. A .xlsx becomes a .xlsm.
+    const pack = of.sourcesEdited && !!of.web.embedded;
+    if (pack) {
+        const errors = sourceErrors(of);
+        if (errors.length) {
+            toast(t(`ソースにエラーがあるため保存できません: ${errors[0]}`, `Cannot save: the sources have errors: ${errors[0]}`));
+            vbe.open();
+            return;
+        }
+    }
+    const macroName = (name: string) => name.replace(/\.xlsx$/i, ".xlsm").replace(/\.xltx$/i, ".xltm");
+    const renamed = pack && macroName(of.name) !== of.name;
     try {
         // (Chosen first: the dialog opens only right after what the user did, and the file of a
         // workbook the program changed takes a while to come from its worker.)
-        let handle = as ? null : book.handle;
+        let handle = as || renamed ? null : book.handle;
         if (!handle && picker && !byMacro) {
             // (A workbook without macros, as a blank one, is saved as .xlsx first.)
             const xlsm = { description: t("Excel マクロ有効ブック", "Excel Macro-Enabled Workbook"), accept: { [XLSM]: [".xlsm"] } };
             const xlsx = { description: t("Excel ブック", "Excel Workbook"), accept: { [XLSX]: [".xlsx"] } };
-            handle = await picker({ suggestedName: book.name, types: /\.xlsx$/i.test(book.name) ? [xlsx, xlsm] : [xlsm] });
+            try {
+                handle = await picker({ suggestedName: pack ? macroName(book.name) : book.name, types: /\.xlsx$/i.test(book.name) && !pack ? [xlsx, xlsm] : [xlsm] });
+            } catch (e) {
+                // (Asked from the editor's tab, where the user clicked: the dialog cannot open on
+                // this page. The workbook is downloaded.)
+                const name = (e as Error).name;
+                if (name !== "SecurityError" && name !== "NotAllowedError") throw e;
+                handle = null;
+            }
         }
         const saved = await busy(async () => {
-            const bytes = await savedBytes();
+            let bytes = await savedBytes();
             if (!bytes || book !== of) return false;
+            if (pack) {
+                const packed = packSources(of, bytes);
+                bytes = packed.bytes;
+                if (!handle) of.name = packed.name;
+            }
             if (handle) {
                 const w = await (handle as unknown as { createWritable(): Promise<{ write(d: BufferSource): Promise<void>; close(): Promise<void> }> }).createWritable();
                 await w.write(bytes as BufferSource);
@@ -2578,6 +2635,7 @@ async function saveBook(as = false, byMacro = false) {
             } else {
                 download(of.name, bytes, /\.xlsx$/i.test(of.name) ? XLSX : XLSM);
             }
+            if (pack) packed(of, bytes);
             return true;
         }, t("保存しています…", "Saving…"));
         if (!saved) return;
@@ -2589,6 +2647,146 @@ async function saveBook(as = false, byMacro = false) {
     setDirty(false);
     toast(t(`${book.name} を保存しました`, `Saved ${book.name}`));
 }
+
+// ---------------------------------------------------------------------------- the code editor
+
+/** The code editor (as Excel's VBE: Alt+F11), beside the workbook or in a tab of its own. */
+let vbe: VbeHost;
+/** The sources the program running (or stopped) was compiled from (`sourcesKey`). */
+let programSources: string | null = null;
+
+/** The text files of the embedded sources (those of `bytes` are not edited here). */
+function textFiles(web: WebInfo): VbeFile[] {
+    return (web.files ?? []).filter((f): f is VbeFile => "text" in f);
+}
+
+/** The sources of `b` as they are now, to tell whether the program was compiled from them. */
+function sourcesKey(b: OpenBook): string {
+    return JSON.stringify(textFiles(b.web));
+}
+
+function vbeState(): VbeState {
+    return { macros: session ? "running" : program ? "stopped" : "off", stale: !!book && !!program && programSources !== sourcesKey(book), dirty };
+}
+
+/** The workbook open, as the editor loads it: its sources, and why they cannot be edited. */
+function vbeLoad(): Omit<Extract<ToVbe, { type: "load" }>, "type" | "layout" | "view"> {
+    const b = book;
+    const immediate = $("output").textContent ?? "";
+    if (!b) return { book: -1, name: "", files: null, readOnly: null, empty: null, sheets: [], sheetControls: undefined, state: vbeState(), immediate };
+    const web = b.web;
+    let readOnly: string | null = null;
+    let empty: string | null = null;
+    if (web.error) {
+        readOnly = t(`このブックに埋め込まれたソースを読めません: ${web.error}`, `The sources embedded in this workbook cannot be read: ${web.error}`);
+        empty = readOnly;
+    } else if (web.converted) {
+        readOnly = t("ブックの VBA を変換したソースです（読み取り専用。変換したものはブックに保存されません）。", "These are the sources converted from the workbook's VBA (read-only; what was converted is not saved in the workbook).");
+    } else if (web.files?.some((f) => "bytes" in f)) {
+        readOnly = t("このブックのソースには、ここでは書き込めないファイル（フォームの画像など）があるため、読み取り専用で表示しています。", "The sources of this workbook have files that cannot be written here (such as the pictures of forms): they are shown read-only.");
+    } else if (!web.embedded && web.vba) {
+        empty = t(
+            "このブックのマクロは VBA で書かれています（RAS のソースはありません）。通知バーの［VBA を変換する］で、変換したものを読み取り専用で表示できます。RAS で新しくマクロを作ることもできます（VBA のモジュールはそのまま残ります）。",
+            "The macros of this workbook are written in VBA (it has no RAS sources). Convert the VBA on the notification bar shows what it converts to, read-only. Macros can also be made in RAS (the VBA modules stay as they are).",
+        );
+    }
+    let sheets: string[] = [];
+    let controls: unknown = undefined;
+    try {
+        sheets = codeNames(b.bytes);
+        controls = JSON.parse(sheetControls(b.bytes)) ?? undefined;
+    } catch {
+        // (Sheets unknown: the compiler takes the code names it is told.)
+    }
+    return { book: b.id, name: b.name, files: web.embedded || web.converted ? textFiles(web).map((f) => ({ path: f.path, text: f.text })) : [], readOnly, empty, sheets, sheetControls: controls, state: vbeState(), immediate };
+}
+
+/** The sources edited in the editor, kept as the workbook's (saved with it: `packSources`). */
+function vbeEdit(id: number, files: VbeFile[]) {
+    const b = book;
+    if (!b || b.id !== id || b.web.error || b.web.converted) return;
+    const before = sourcesKey(b);
+    const list = files.filter((f) => typeof f.path === "string" && typeof f.text === "string").map((f) => ({ path: f.path, text: f.text }));
+    b.web = { ...b.web, embedded: list.length > 0, files: list };
+    if (sourcesKey(b) === before) return;
+    b.sourcesEdited = true;
+    // (The worker made ready compiled the sources before the edit.)
+    dropSpare();
+    setDirty(true);
+}
+
+/** The macros started again with the sources as they are now (`Workbook_Open` is raised again). */
+async function restartMacros(id: number): Promise<boolean> {
+    const b = book;
+    if (!b || b.id !== id) return false;
+    if (!b.web.embedded || !textFiles(b.web).length) {
+        toast(t("このブックにはマクロのソースがありません。", "This workbook has no sources of macros."));
+        return false;
+    }
+    if (session) await endSession(null);
+    else if (ending) await ending;
+    if (book !== b) return false;
+    program = null;
+    programSources = null;
+    await enableMacros(false);
+    return !!program && !!session && book === b;
+}
+
+/** A macro run from the editor (F5): with the sources edited, the macros are started again first. */
+async function vbeRun(id: number, entry: string) {
+    const b = book;
+    if (!b || b.id !== id) return;
+    if ((!program || vbeState().stale) && !(await restartMacros(id))) return;
+    await runEntry(entry);
+}
+
+/** The errors of the sources of `b` (as `path:line: message`), which keep them from being saved. */
+function sourceErrors(b: OpenBook): string[] {
+    const bytes = settle();
+    const out = JSON.parse(compile(JSON.stringify({ ...compileInput(b, bytes), sheetControls: JSON.parse(sheetControls(bytes)) ?? undefined }))) as { diagnostics: { path: string | null; line: number; severity: string; message: string }[]; error: string | null };
+    if (out.error) return [out.error];
+    return out.diagnostics.filter((d) => d.severity === "error").map((d) => `${d.path ?? ""}${d.path ? `:${d.line + 1}: ` : ""}${d.message}`);
+}
+
+/**
+ * The workbook `bytes` with the sources of `of` compiled to VBA and written into it, the sources
+ * embedded (`ras pack --web`, spec §14.9.7): its name `.xlsm` for a `.xlsx`.
+ */
+function packSources(of: OpenBook, bytes: Uint8Array): { bytes: Uint8Array; name: string } {
+    const packed = packBook(JSON.stringify(compileInput(of, bytes)), bytes, of.name, true);
+    try {
+        return { bytes: packed.bytes, name: packed.name };
+    } finally {
+        packed.free();
+    }
+}
+
+/** Saved with its sources written in: what the page tells of them is the file's now. */
+function packed(of: OpenBook, bytes: Uint8Array) {
+    let web: WebInfo;
+    try {
+        web = JSON.parse(readWeb(bytes)) as WebInfo;
+    } catch {
+        return;
+    }
+    if (web.error || !web.embedded) return;
+    // (A workbook trusted stays trusted with the sources its user wrote.)
+    if (of.web.sha256 && web.sha256 && trustedList().includes(of.web.sha256)) trust(web.sha256);
+    of.web = { ...web, files: of.web.files };
+}
+
+const vbeHooks = {
+    load: vbeLoad,
+    state: vbeState,
+    edit: vbeEdit,
+    run: (id: number, entry: string) => void vbeRun(id, entry),
+    macros: () => void runMacro(),
+    apply: (id: number) => void restartMacros(id),
+    save: (as: boolean) => void saveBook(as),
+    focusWorkbook: () => $<HTMLIFrameElement>("book").contentWindow?.focus(),
+    message: toast,
+    shown: (on: boolean) => $("vbe-toggle").setAttribute("aria-pressed", String(on)),
+};
 
 // ---------------------------------------------------------------------------- the page
 
@@ -2706,6 +2904,8 @@ async function main() {
     await init({ module_or_path: wasmModule });
     setLanguage(lang);
     await loadVersions();
+    vbe = new VbeHost(vbeHooks);
+    $("vbe-toggle").onclick = () => vbe.toggle();
     renderTitle();
     $("welcome-open").onclick = () => void chooseFile();
     $("welcome-new").onclick = () => void newBook();
@@ -2752,6 +2952,7 @@ async function main() {
         if (file) void openFile(file);
     };
     window.addEventListener("message", (e) => {
+        if (vbe.handle(e)) return;
         const m = e.data && (e.data as { rasView?: unknown }).rasView;
         // (The page of the workbooks compared: only its export.)
         if (e.source && e.source === $<HTMLIFrameElement>("compare-frame").contentWindow) {
@@ -2775,6 +2976,9 @@ async function main() {
         } else if (e.altKey && e.key === "F8") {
             e.preventDefault();
             void runMacro();
+        } else if (e.altKey && e.key === "F11") {
+            e.preventDefault();
+            if (book) vbe.toggle();
         }
     });
     // A workbook dropped on the page.

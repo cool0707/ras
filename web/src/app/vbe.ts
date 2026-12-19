@@ -1,0 +1,988 @@
+// RAS on web's code editor (app/editor.html), as Excel's VBE: the embedded sources of the
+// workbook open in RAS on web, edited with the playground's editor (the compiler's completion,
+// hovers, parameter information and problems; the form designer), in a pane of RAS on web's
+// page or in a tab of its own (`vbeProtocol.ts`). The page keeps the sources: every edit is
+// sent to it, and it compiles them when the macros are started again and writes them into the
+// workbook when it is saved (`vbeHost.ts`).
+
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { javascript } from "@codemirror/lang-javascript";
+import { indentOnInput, StreamLanguage } from "@codemirror/language";
+import { vb } from "@codemirror/legacy-modes/mode/vb";
+import { type Diagnostic as LintDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
+import { searchKeymap } from "@codemirror/search";
+import { EditorState, type Extension } from "@codemirror/state";
+import { EditorView, highlightActiveLine, keymap } from "@codemirror/view";
+import "@vscode/codicons/dist/codicon.css";
+import init, { Analysis, compile, format, newFormSpec, set_language as setLanguage } from "../../pkg/ras_wasm.js";
+import { newModuleSource } from "../../../editors/vscode/src/moduleNames";
+import { type Ask, type Item, rasCompletions } from "../complete";
+import { codeBehindPath, type DesignerHooks, FormDesigner } from "../designer";
+import { common } from "../editorTheme";
+import { Explorer } from "../explorer";
+import { rasLanguage } from "../formula";
+import { type Asks, type HoverInfo, rasHints, type SignatureInfo } from "../hover";
+import { lang, t, translatePage } from "../i18n";
+import { rasIcons } from "../icons";
+import { closeMenu, showMenu, type MenuItem } from "../menu";
+import { $, el, pick } from "../ui";
+import { versioned } from "../versioned";
+import type { FromVbe, ToVbe, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
+
+interface Diag {
+    path: string | null;
+    line: number;
+    col: number;
+    endLine: number;
+    endCol: number;
+    severity: "error" | "warning" | "info" | "hint";
+    code: string;
+    message: string;
+}
+interface Compiled {
+    diagnostics: Diag[];
+    vba: { name: string; fileName: string; text: string }[];
+    runTargets: { path: string; name: string; line: number }[];
+    error: string | null;
+}
+
+// ---------------------------------------------------------------------------- state
+
+let files: VbeFile[] = [];
+let book = -1;
+let bookName = "";
+/** Why the sources cannot be edited (null: they can). */
+let readOnly: string | null = null;
+/** What to tell when there are no sources (null: the editor's own words). */
+let emptyText: string | null = null;
+let sheets: string[] = [];
+let sheetControls: unknown = undefined;
+let state: VbeState = { macros: "off", stale: false, dirty: false };
+let layout: VbeLayout = "side";
+/** The page answered: the editor has its workbook (false: it waits, or the page is gone). */
+let connected = false;
+let openTabs: string[] = [];
+let active = "";
+const states = new Map<string, EditorState>();
+const formsAsText = new Set<string>();
+let compiled: Compiled | null = null;
+let editor: EditorView;
+let vbaView: EditorView;
+let explorer: Explorer;
+let designer: FormDesigner;
+
+const isForm = (path: string) => /^forms\/[^/]+\.form\.json$/i.test(path);
+const toml = () => files.find((f) => f.path === "ras.toml")?.text ?? "";
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+
+// ---------------------------------------------------------------------------- the page of the workbook
+
+/** The page of RAS on web: the one this editor is a frame of, or the one that opened its tab. */
+function host(): Window | null {
+    if (window.parent !== window) return window.parent;
+    const o = window.opener as Window | null;
+    return o && !o.closed ? o : null;
+}
+
+function post(m: FromVbe) {
+    host()?.postMessage({ rasVbe: m }, location.origin);
+}
+
+let sendTimer = 0;
+/** The sources sent to the page (soon after an edit, or now). */
+function sendFiles(now = false) {
+    clearTimeout(sendTimer);
+    if (readOnly !== null || book < 0) return;
+    const send = () => post({ type: "edit", book, files: files.map((f) => ({ path: f.path, text: f.text })) });
+    if (now) send();
+    else sendTimer = window.setTimeout(send, 300);
+}
+
+/** Whether edits were not sent yet: sent before what the page does with them. */
+function flush() {
+    if (sendTimer) {
+        clearTimeout(sendTimer);
+        sendTimer = 0;
+        sendFiles(true);
+    }
+}
+
+function received(m: ToVbe) {
+    if (m.type === "load") {
+        waiting = false;
+        answered = true;
+        const same = m.book === book;
+        book = m.book;
+        bookName = m.name;
+        readOnly = m.readOnly;
+        emptyText = m.empty;
+        sheets = m.sheets;
+        sheetControls = m.sheetControls ?? undefined;
+        layout = m.layout;
+        connected = m.files !== null;
+        const view = m.view ?? (same ? { tabs: openTabs, active } : null);
+        // (The same workbook loaded again keeps what is being typed, unless the page's sources are others.)
+        const incoming = m.files ?? [];
+        if (!same || JSON.stringify(incoming) !== JSON.stringify(files)) {
+            files = incoming.map((f) => ({ ...f }));
+            states.clear();
+        }
+        $("immediate").textContent = "";
+        if (m.immediate) printed(m.immediate, "stdout");
+        setState(m.state);
+        renderLayout();
+        openTabs = (view?.tabs ?? []).filter((p) => files.some((f) => f.path === p));
+        const first = view && files.some((f) => f.path === view.active) ? view.active : (openTabs[0] ?? files.find((f) => f.path.startsWith("src/"))?.path ?? files.find((f) => f.path.endsWith(".ras"))?.path ?? "");
+        active = "";
+        if (first) openFile(first);
+        else showEmpty();
+        runCompile();
+        document.title = bookName ? `${bookName} - ${t("RAS エディター", "RAS Editor")}` : t("RAS エディター", "RAS Editor");
+        note(readOnly);
+        return;
+    }
+    if (m.type === "state") return setState(m.state);
+    if (m.type === "print") return printed(m.text, m.stream);
+    if (m.type === "reveal") {
+        if (!files.some((f) => f.path === m.path)) return;
+        active = "";
+        openFile(m.path, { line: Math.max(0, m.line - 1), col: 0 });
+        return;
+    }
+    if (m.type === "bye") gone();
+}
+
+/**
+ * The page of the workbook closed or reloaded: nothing can be done here until it is back (a tab
+ * of its own asks the page that opened it again: one reloaded takes it).
+ */
+let waiting = false;
+/** The page answered (`load`) since the editor was opened or the page was back. */
+let answered = false;
+function gone() {
+    waiting = window.parent === window;
+    if (!connected && book < 0) return;
+    connected = false;
+    book = -1;
+    note(t("ブックのページとの接続が切れました（ページが閉じられたか、読み込み直されました）。", "The page of the workbook is gone (it was closed or reloaded)."));
+    setState({ macros: "off", stale: false, dirty: false });
+    for (const b of ["vbe-run", "vbe-run-more", "vbe-apply", "vbe-save"]) $<HTMLButtonElement>(b).disabled = true;
+}
+
+function setState(s: VbeState) {
+    state = s;
+    const label = $("vbe-state");
+    label.textContent =
+        s.macros === "running"
+            ? s.stale
+                ? t("マクロ実行中（編集前のソース）", "Macros running (sources before the edits)")
+                : t("マクロ実行中", "Macros running")
+            : s.macros === "stopped"
+              ? t("マクロ停止中", "Macros stopped")
+              : t("マクロ無効", "Macros disabled");
+    label.className = `vbe-state ${s.macros}${s.stale ? " stale" : ""}`;
+    label.title = s.stale ? t("ソースを編集しました。［マクロを再起動］で、編集したソースで動かします。", "The sources were edited. Restart Macros runs the sources edited.") : "";
+    $<HTMLButtonElement>("vbe-apply").classList.toggle("primary", s.stale && s.macros !== "off");
+    const edit = connected && readOnly === null;
+    $<HTMLButtonElement>("vbe-run").disabled = !connected;
+    $<HTMLButtonElement>("vbe-run-more").disabled = !connected;
+    $<HTMLButtonElement>("vbe-apply").disabled = !connected || !files.length;
+    $<HTMLButtonElement>("vbe-save").disabled = !connected;
+    for (const b of ["explorer-new-module", "explorer-new-file", "explorer-new-form"]) $<HTMLButtonElement>(b).disabled = !edit;
+}
+
+function renderLayout() {
+    const b = $("vbe-layout");
+    const side = layout === "side";
+    b.title = side ? t("別のタブで開く", "Open in a tab of its own") : t("ブックのページの中に表示する", "Show in the page of the workbook");
+    b.setAttribute("aria-label", b.title);
+    b.firstElementChild!.className = `codicon codicon-${side ? "link-external" : "layout-sidebar-left"}`;
+    document.body.classList.toggle("vbe-window", !side);
+}
+
+/** The bar under the title (null: hidden). */
+function note(text: string | null, buttons: HTMLElement[] = []) {
+    $("vbe-note").hidden = !text;
+    $("vbe-note-text").textContent = text ?? "";
+    $("vbe-note-buttons").replaceChildren(...buttons);
+}
+
+// ---------------------------------------------------------------------------- the immediate panel
+
+/** What the macros print (`debug.print`, the errors of their handlers), as the VBE's イミディエイト. */
+function printed(text: string, stream: "stdout" | "stderr") {
+    const out = $("immediate");
+    const span = el("span", stream === "stderr" ? "stderr" : undefined);
+    // (`src/x.ras:12` of the errors: a link to the line.)
+    let last = 0;
+    for (const m of text.matchAll(/((?:src|objects|forms|types)\/[^\s:()（）]+\.ras):(\d+)/g)) {
+        span.append(text.slice(last, m.index));
+        const a = el("a", "vbe-link", m[0]);
+        a.href = "#";
+        const path = m[1];
+        const line = Number(m[2]);
+        a.onclick = (e) => {
+            e.preventDefault();
+            if (!files.some((f) => f.path === path)) return;
+            active = "";
+            openFile(path, { line: Math.max(0, line - 1), col: 0 });
+        };
+        span.append(a);
+        last = (m.index ?? 0) + m[0].length;
+    }
+    span.append(text.slice(last));
+    out.append(span);
+    out.scrollTop = out.scrollHeight;
+    if (stream === "stderr") showBottom("immediate");
+}
+
+function showBottom(name: string) {
+    for (const tab of document.querySelectorAll<HTMLButtonElement>(".vbe-bottom [role=tab]")) tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
+    for (const body of document.querySelectorAll<HTMLElement>(".vbe-bottom .tab-body")) body.hidden = body.dataset.body !== name;
+    $("immediate-clear").hidden = name !== "immediate";
+    $("vba-module").hidden = name !== "vba";
+    if (name === "vba") renderVba();
+}
+
+// ---------------------------------------------------------------------------- the editor
+
+function language(path: string): Extension {
+    if (path.endsWith(".toml")) return [];
+    if (path.endsWith(".json")) return javascript();
+    return [rasLanguage(rasCompletions(asks.completions)), rasHints(asks)];
+}
+
+function editorState(f: VbeFile): EditorState {
+    return EditorState.create({
+        doc: f.text,
+        extensions: [
+            common,
+            undoHistory(),
+            highlightActiveLine(),
+            indentOnInput(),
+            closeBrackets(),
+            autocompletion(),
+            lintGutter(),
+            language(f.path),
+            EditorState.readOnly.of(readOnly !== null),
+            keymap.of([{ key: "Shift-Alt-f", run: () => (formatActive(), true) }, indentWithTab, ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap]),
+            EditorView.updateListener.of((u) => {
+                if (!u.docChanged) return;
+                const file = files.find((x) => x.path === active);
+                if (!file) return;
+                file.text = u.state.doc.toString();
+                if (isForm(file.path)) designer.changed(file.path);
+                edited();
+            }),
+        ],
+    });
+}
+
+/** The sources changed here: checked again, and sent to the page. */
+function edited() {
+    scheduleCompile();
+    sendFiles();
+}
+
+function openFile(path: string, at?: { line: number; col: number }) {
+    const f = files.find((x) => x.path === path);
+    if (!f) return;
+    if (active && !$("editor").hidden) states.set(active, editor.state);
+    if (!openTabs.includes(path)) openTabs.splice(active && openTabs.includes(active) ? openTabs.indexOf(active) + 1 : openTabs.length, 0, path);
+    active = path;
+    explorer.reveal(path);
+    $("editor-empty").hidden = true;
+    if (isForm(path) && at) formsAsText.add(path);
+    if (isForm(path) && !formsAsText.has(path) && readOnly === null) {
+        $("editor").hidden = true;
+        designer.show(path);
+        renderFiles();
+        return;
+    }
+    designer.hide();
+    $("editor").hidden = false;
+    let s = states.get(path);
+    if (!s || s.doc.toString() !== f.text) s = editorState(f);
+    editor.setState(s);
+    applyDiagnostics();
+    if (at) {
+        const doc = editor.state.doc;
+        const line = doc.line(Math.min(Math.max(at.line + 1, 1), doc.lines));
+        editor.dispatch({ selection: { anchor: Math.min(line.from + at.col, line.to) }, scrollIntoView: true });
+    }
+    editor.focus();
+    renderFiles();
+}
+
+/** No file open: why, and what can be done. */
+function showEmpty() {
+    active = "";
+    designer.hide();
+    $("editor").hidden = true;
+    $("editor-empty").hidden = false;
+    const buttons = $("editor-empty-buttons");
+    buttons.replaceChildren();
+    if (!connected) {
+        $("editor-empty-text").textContent = waiting || !answered ? t("ブックのページに接続しています…", "Connecting to the page of the workbook…") : t("ブックが開かれていません。", "No workbook is open.");
+    } else if (!files.length) {
+        $("editor-empty-text").textContent = emptyText ?? t("このブックには RAS のマクロがありません。", "This workbook has no RAS macros.");
+        if (readOnly === null) {
+            const b = el("button", "primary", t("マクロを作る", "Create Macros"));
+            b.title = t("ras.toml と標準モジュール src/module1.ras を作ります。保存すると、VBA に変換してブックに書き込み、ソースを埋め込みます（.xlsx は .xlsm になります）", "Makes ras.toml and the standard module src/module1.ras. Saved, they are compiled to VBA and written into the workbook with the sources embedded (a .xlsx becomes a .xlsm)");
+            b.onclick = newProject;
+            buttons.append(b);
+        }
+    } else {
+        $("editor-empty-text").textContent = t("開いているファイルはありません。左のプロジェクトからファイルを開いてください。", "No files are open. Open a file from the project on the left.");
+    }
+    renderFiles();
+}
+
+/** The first sources of a workbook without macros: ras.toml and a standard module. */
+function newProject() {
+    if (readOnly !== null || !connected) return;
+    const stem = bookName.replace(/\.[^.]*$/, "");
+    let name = stem.replace(/[^A-Za-z0-9_]/g, "");
+    if (!/^[A-Za-z]/.test(name)) name = `Book${name}`;
+    files = [
+        { path: "ras.toml", text: `[project]\nname = "${name.slice(0, 31)}"\n${lang === "ja" ? "" : "\n[target]\ncodepage = 1252\n"}` },
+        {
+            path: "src/module1.ras",
+            text: t("/**\n * マクロ。［実行］（F5）や、ブックの［マクロ］（Alt+F8）から実行できます。\n */\n", "/**\n * A macro. Run it with Run (F5), or from Macros (Alt+F8) of the workbook.\n */\n") + `export function hello() {\n    msgBox(${JSON.stringify(t("こんにちは、RAS!", "Hello, RAS!"))});\n}\n`,
+        },
+    ];
+    states.clear();
+    active = "";
+    openFile("src/module1.ras", { line: 4, col: 0 });
+    setState(state);
+    edited();
+}
+
+function closeTab(path: string) {
+    const i = openTabs.indexOf(path);
+    if (i < 0) return;
+    openTabs.splice(i, 1);
+    if (active !== path) return renderFiles();
+    if (!$("editor").hidden) states.set(path, editor.state);
+    const next = openTabs[Math.min(i, openTabs.length - 1)];
+    active = "";
+    if (next) openFile(next);
+    else showEmpty();
+}
+
+function renderFiles() {
+    openTabs = openTabs.filter((p) => files.some((f) => f.path === p));
+    explorer.render();
+    const nav = $("files");
+    nav.textContent = "";
+    const errors = errorCounts();
+    for (const path of openTabs) {
+        const b = el("button", `file${errors.has(path) ? " has-error" : ""}`);
+        b.setAttribute("aria-selected", String(path === active));
+        b.title = path;
+        const name = path.slice(path.lastIndexOf("/") + 1);
+        b.append(name);
+        if (openTabs.some((p) => p !== path && p.slice(p.lastIndexOf("/") + 1) === name) && path.includes("/")) b.append(el("span", "dir", path.slice(0, path.lastIndexOf("/"))));
+        const x = el("span", "x codicon codicon-close");
+        x.title = t("閉じる", "Close");
+        x.onclick = (e) => {
+            e.stopPropagation();
+            closeTab(path);
+        };
+        b.append(x);
+        b.onclick = () => {
+            if (path === active && isForm(path)) {
+                if (formsAsText.has(path)) formsAsText.delete(path);
+                else formsAsText.add(path);
+                active = "";
+            }
+            openFile(path);
+        };
+        b.onauxclick = (e) => {
+            if (e.button !== 1) return;
+            e.preventDefault();
+            closeTab(path);
+        };
+        nav.append(b);
+        if (path === active) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+}
+
+function formatActive() {
+    const f = files.find((x) => x.path === active);
+    if (!f || !f.path.endsWith(".ras") || readOnly !== null) return;
+    const out = format(f.text);
+    if (out === undefined) return toast(t("構文エラーがあるため整形できません", "Cannot format: the file has syntax errors"));
+    if (out !== f.text) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: out } });
+}
+
+// ---------------------------------------------------------------------------- the project's files
+
+/** Why a file cannot be made or edited here (the sources are read-only, or the page is gone). */
+function cannotEdit(): boolean {
+    if (readOnly !== null) {
+        toast(readOnly);
+        return true;
+    }
+    if (!connected) {
+        toast(t("ブックのページに接続していません", "Not connected to the page of the workbook"));
+        return true;
+    }
+    return false;
+}
+
+function validPath(p: string, except?: VbeFile): string | null {
+    const path = p.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    // (Not test/: the tests are not embedded in the workbook, spec §14.9.7.)
+    if (!/^(src|objects|types)\/[^/].*\.ras$/.test(path)) {
+        toast(t("src/・objects/・types/ の下の .ras ファイルにしてください（例: src/util.ras）。テストはブックに埋め込まれません", "Use a .ras file under src/, objects/ or types/ (e.g. src/util.ras). Tests are not embedded in the workbook"));
+        return null;
+    }
+    if (files.some((f) => f !== except && f.path.toLowerCase() === path.toLowerCase())) {
+        toast(t(`${path} はもうあります`, `${path} already exists`));
+        return null;
+    }
+    return path;
+}
+
+function templateOf(path: string): string {
+    return path.startsWith("objects/")
+          ? '@on("Worksheet.Change")\nfunction onChange(target: Excel.Range) {\n    debug.print(target.address);\n}\n'
+          : path.startsWith("types/")
+            ? ""
+            : "export function example() {\n}\n";
+}
+
+function newModuleName(path: string): { vbaName: string; error: string | null } {
+    const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.ras$/i, "");
+    return JSON.parse(analysis().newModuleName(stem)) as { vbaName: string; error: string | null };
+}
+
+function moduleNameError(path: string): string | undefined {
+    if (files.some((f) => f.path.toLowerCase() === path.toLowerCase())) return t(`${path} はもうあります`, `${path} already exists`);
+    return newModuleName(path).error ?? undefined;
+}
+
+/** A project for the first file of a workbook without one: its ras.toml first. */
+function ensureProject() {
+    if (files.some((f) => f.path === "ras.toml")) return;
+    const stem = bookName.replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9_]/g, "");
+    const name = /^[A-Za-z]/.test(stem) ? stem : `Book${stem}`;
+    files.push({ path: "ras.toml", text: `[project]\nname = "${name.slice(0, 31)}"\n${lang === "ja" ? "" : "\n[target]\ncodepage = 1252\n"}` });
+}
+
+function addForm(name: string): boolean {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(name)) {
+        toast(t(`${name} はフォーム名に使えません（英字で始まり、英数字と _ からなる 31 文字以内の名前にしてください）`, `${name} cannot be a form name (use up to 31 letters, digits and _, starting with a letter)`));
+        return false;
+    }
+    if (files.some((f) => f.path.toLowerCase().startsWith(`forms/${name.toLowerCase()}.`))) {
+        toast(t(`フォーム ${name} はもうあります`, `The form ${name} already exists`));
+        return false;
+    }
+    ensureProject();
+    const spec = `forms/${name}.form.json`;
+    files.push({ path: spec, text: newFormSpec(name) });
+    files.push({
+        path: codeBehindPath(spec),
+        text: t(
+            `// フォーム ${name} のコードビハインド。\`this\` がフォームで、コントロールは \`this.<名前>\` で参照します。\n// イベントは @on("<コントロール名>.<イベント>") を付けた関数で受け取ります（フォーム自身は UserForm）。\n// 表示するには、ほかのモジュールから ${name}.show() を呼びます。\n`,
+            `// The code-behind of the form ${name}. \`this\` is the form; its controls are \`this.<name>\`.\n// Events are received by functions with @on("<control name>.<event>") (the form itself is UserForm).\n// To show the form, call ${name}.show() from another module.\n`,
+        ),
+    });
+    openFile(spec);
+    edited();
+    return true;
+}
+
+function createFile(typed: string, module = false): boolean {
+    if (cannotEdit()) return false;
+    if (module) {
+        const path = /\.ras$/i.test(typed) ? typed : `${typed}.ras`;
+        const error = moduleNameError(path);
+        if (error) {
+            toast(error);
+            return false;
+        }
+        ensureProject();
+        files.push({ path, text: newModuleSource(newModuleName(path).vbaName, lang === "ja") });
+        openFile(path);
+        edited();
+        return true;
+    }
+    if (/^forms\//i.test(typed)) return addForm(typed.slice(6).replace(/(\.form\.json|\.json|\.ras)$/i, ""));
+    const path = validPath(/\.[^/]*$/.test(typed) ? typed : `${typed}.ras`);
+    if (!path) return false;
+    ensureProject();
+    files.push({ path, text: templateOf(path) });
+    openFile(path);
+    edited();
+    return true;
+}
+
+function renameFile(from: string, to: string): boolean {
+    if (cannotEdit()) return false;
+    const f = files.find((x) => x.path === from);
+    if (!f) return false;
+    if (to === from) return true;
+    const path = validPath(to, f);
+    if (!path) return false;
+    states.delete(f.path);
+    const wasActive = active === f.path;
+    openTabs = openTabs.map((p) => (p === f.path ? path : p));
+    f.path = path;
+    if (wasActive) {
+        active = "";
+        openFile(path);
+    }
+    renderFiles();
+    edited();
+    return true;
+}
+
+function removeFile(path: string) {
+    if (cannotEdit()) return;
+    const removed = isForm(path) ? [path, codeBehindPath(path)] : [path];
+    files = files.filter((f) => !removed.includes(f.path));
+    for (const p of removed) {
+        states.delete(p);
+        closeTab(p);
+    }
+    renderFiles();
+    edited();
+}
+
+// ---------------------------------------------------------------------------- the compiler
+
+let compileTimer = 0;
+function scheduleCompile(delay = 250) {
+    clearTimeout(compileTimer);
+    compileTimer = window.setTimeout(runCompile, delay);
+}
+
+function compileInput() {
+    return {
+        files: files.filter((f) => f.path.endsWith(".ras") || isForm(f.path)),
+        toml: toml(),
+        sheets,
+        sheetControls,
+    };
+}
+
+let analysed: { input: string; analysis: Analysis } | null = null;
+function analysis(): Analysis {
+    const input = JSON.stringify({ ...compileInput(), js: false });
+    if (analysed?.input !== input) {
+        analysed?.analysis.free();
+        analysed = null;
+        analysed = { input, analysis: new Analysis(input) };
+    }
+    return analysed.analysis;
+}
+
+const asks: Asks & { completions: Ask } = {
+    completions: (line, col, namedOnly) => JSON.parse(analysis().completions(active, line, col, namedOnly)) as Item[],
+    hover: (line, col) => JSON.parse(analysis().hover(active, line, col)) as HoverInfo | null,
+    signature: (line, col) => JSON.parse(analysis().signatureHelp(active, line, col)) as SignatureInfo | null,
+};
+
+function runCompile() {
+    clearTimeout(compileTimer);
+    if (!files.length) {
+        compiled = null;
+    } else {
+        compiled = JSON.parse(compile(JSON.stringify(compileInput()))) as Compiled;
+        if (compiled.error) compiled.diagnostics = [{ path: "ras.toml", line: 0, col: 0, endLine: 0, endCol: 0, severity: "error", code: "toml", message: compiled.error }];
+    }
+    const diags = compiled?.diagnostics ?? [];
+    const errors = diags.filter((d) => d.severity === "error").length;
+    const warnings = diags.filter((d) => d.severity === "warning").length;
+    const count = $("problem-count");
+    count.textContent = diags.length ? String(diags.length) : "";
+    count.className = `count${errors ? " e" : warnings ? " w" : ""}`;
+    applyDiagnostics();
+    renderProblems();
+    renderFiles();
+    if (!$<HTMLElement>("vba").closest<HTMLElement>(".tab-body")!.hidden) renderVba();
+}
+
+function errorCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const d of compiled?.diagnostics || []) if (d.severity === "error" && d.path) counts.set(d.path, (counts.get(d.path) || 0) + 1);
+    return counts;
+}
+
+function position(doc: EditorState["doc"], line: number, col: number): number {
+    if (line + 1 > doc.lines) return doc.length;
+    const l = doc.line(line + 1);
+    return Math.min(l.from + col, l.to);
+}
+
+function applyDiagnostics() {
+    if (!editor || $("editor").hidden) return;
+    const doc = editor.state.doc;
+    const list: LintDiagnostic[] = (compiled?.diagnostics ?? [])
+        .filter((d) => d.path === active)
+        .map((d) => {
+            const from = position(doc, d.line, d.col);
+            let to = position(doc, d.endLine, d.endCol);
+            if (to <= from) to = Math.min(from + 1, doc.length);
+            return { from, to, severity: d.severity === "hint" ? "hint" : d.severity, message: `${d.message} [${d.code}]`, source: "ras" };
+        });
+    editor.dispatch(setDiagnostics(editor.state, list));
+}
+
+function renderProblems() {
+    const ul = $("problems");
+    ul.textContent = "";
+    const diags = compiled?.diagnostics ?? [];
+    if (!diags.length) {
+        ul.append(el("li", "empty", files.length ? t("問題はありません。", "No problems.") : ""));
+        return;
+    }
+    for (const d of diags) {
+        const li = el("li", d.severity);
+        li.append(el("span", "sev", d.severity === "error" ? t("エラー", "Error") : d.severity === "warning" ? t("警告", "Warning") : t("情報", "Info")), el("span", "msg", `${d.message} [${d.code}]`));
+        if (d.path) li.append(el("span", "where", `${d.path}:${d.line + 1}:${d.col + 1}`));
+        li.onclick = () => {
+            if (!d.path || !files.some((f) => f.path === d.path)) return;
+            active = "";
+            openFile(d.path, { line: d.line, col: d.col });
+        };
+        ul.append(li);
+    }
+}
+
+/** The VBA the sources compile to (what saving writes into the workbook). */
+function renderVba() {
+    const select = $<HTMLSelectElement>("vba-module");
+    const list = compiled?.vba ?? [];
+    const was = select.value;
+    select.textContent = "";
+    for (const v of list) select.append(Object.assign(el("option", undefined, v.fileName), { value: v.fileName }));
+    // (The module of the file open, when it has one of the same name.)
+    const stem = active.slice(active.lastIndexOf("/") + 1).replace(/\.ras$/i, "").toLowerCase();
+    const pick = list.find((v) => v.fileName === was) && !stem ? was : (list.find((v) => v.name.toLowerCase() === stem)?.fileName ?? (list.some((v) => v.fileName === was) ? was : list[0]?.fileName ?? ""));
+    select.value = pick;
+    const text = list.find((v) => v.fileName === pick)?.text ?? (files.length ? t("' エラーがあるため VBA を作れません", "' The VBA cannot be made: there are errors") : "");
+    if (vbaView.state.doc.toString() !== text) vbaView.dispatch({ changes: { from: 0, to: vbaView.state.doc.length, insert: text } });
+}
+
+// ---------------------------------------------------------------------------- running
+
+/** The function the cursor is in (the last entry point that starts above it), as `Module.name`. */
+function entryAtCursor(): string | null {
+    if (!compiled || $("editor").hidden) return null;
+    const line = editor.state.doc.lineAt(editor.state.selection.main.head).number - 1;
+    const here = compiled.runTargets.filter((r) => r.path === active && r.line <= line).sort((a, b) => b.line - a.line);
+    return here[0]?.name ?? null;
+}
+
+/** F5: the function at the cursor run, else one chosen. */
+async function runHere(choose = false) {
+    if (!connected) return;
+    runCompile();
+    if (compiled?.diagnostics.some((d) => d.severity === "error")) {
+        showBottom("problems");
+        return toast(t("エラーがあるため実行できません。［問題］のエラーを直してください", "Cannot run because of errors. Fix the errors in Problems"));
+    }
+    let entry = choose ? null : entryAtCursor();
+    if (!entry) {
+        const list = compiled?.runTargets ?? [];
+        if (!list.length) return toast(t("実行できる関数がありません（引数のない export function がマクロになります）", "There are no functions to run (an export function without arguments is a macro)"));
+        const i = await pick(t("マクロ", "Macros"), list.map((r) => ({ label: r.name, description: r.path })));
+        if (i === undefined) return;
+        entry = list[i].name;
+    }
+    flush();
+    post({ type: "run", book, entry });
+}
+
+function restartMacros() {
+    if (!connected) return;
+    flush();
+    post({ type: "apply", book });
+}
+
+// ---------------------------------------------------------------------------- the page
+
+let toastTimer = 0;
+function toast(text: string) {
+    const box = $("toast");
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => (box.hidden = true), 4000);
+}
+
+/** The border between the editor and the panel under it. */
+function setUpSplitter() {
+    const panes = document.querySelector<HTMLElement>(".vbe-panes")!;
+    const splitter = $("vbe-splitter");
+    const KEY = "ras-web:vbe-bottom";
+    const apply = (px: number, keep: boolean) => {
+        const v = Math.round(Math.min(Math.max(px, 60), Math.max(60, panes.clientHeight - 120)));
+        panes.style.setProperty("--bottom", `${v}px`);
+        if (keep) {
+            try {
+                localStorage.setItem(KEY, String(v));
+            } catch {
+                // Not kept.
+            }
+        }
+    };
+    let saved = NaN;
+    try {
+        saved = parseFloat(localStorage.getItem(KEY) || "");
+    } catch {
+        // The default.
+    }
+    if (Number.isFinite(saved)) apply(saved, false);
+    const current = () => parseFloat(panes.style.getPropertyValue("--bottom")) || 180;
+    splitter.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        splitter.setPointerCapture(e.pointerId);
+        document.body.classList.add("splitting", "splitting-rows");
+        const rect = panes.getBoundingClientRect();
+        const move = (ev: PointerEvent) => apply(rect.bottom - ev.clientY, false);
+        const up = () => {
+            splitter.removeEventListener("pointermove", move);
+            splitter.removeEventListener("pointerup", up);
+            splitter.removeEventListener("pointercancel", up);
+            document.body.classList.remove("splitting", "splitting-rows");
+            apply(current(), true);
+        };
+        splitter.addEventListener("pointermove", move);
+        splitter.addEventListener("pointerup", up);
+        splitter.addEventListener("pointercancel", up);
+    });
+    splitter.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp") apply(current() + 20, true);
+        else if (e.key === "ArrowDown") apply(current() - 20, true);
+        else return;
+        e.preventDefault();
+    });
+}
+
+/** The border between the project (the explorer) and the code: dragged, or moved with the arrow keys. */
+function setUpExplorerSplitter() {
+    const explorerPane = $("explorer");
+    const splitter = $("explorer-splitter");
+    const KEY = "ras-web:vbe-explorer";
+    const DEFAULT = 220;
+    const apply = (px: number, keep: boolean) => {
+        const v = Math.round(Math.min(Math.max(px, 120), Math.max(120, window.innerWidth - 200)));
+        document.body.style.setProperty("--explorer-width", `${v}px`);
+        if (keep) {
+            try {
+                localStorage.setItem(KEY, String(v));
+            } catch {
+                // Not kept.
+            }
+        }
+    };
+    let saved = NaN;
+    try {
+        saved = parseFloat(localStorage.getItem(KEY) || "");
+    } catch {
+        // The default.
+    }
+    if (Number.isFinite(saved)) apply(saved, false);
+    const current = () => explorerPane.getBoundingClientRect().width;
+    splitter.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        splitter.setPointerCapture(e.pointerId);
+        document.body.classList.add("splitting");
+        const left = explorerPane.getBoundingClientRect().left;
+        const move = (ev: PointerEvent) => apply(ev.clientX - left, false);
+        const up = () => {
+            splitter.removeEventListener("pointermove", move);
+            splitter.removeEventListener("pointerup", up);
+            splitter.removeEventListener("pointercancel", up);
+            document.body.classList.remove("splitting");
+            apply(current(), true);
+        };
+        splitter.addEventListener("pointermove", move);
+        splitter.addEventListener("pointerup", up);
+        splitter.addEventListener("pointercancel", up);
+    });
+    splitter.addEventListener("dblclick", () => apply(DEFAULT, true));
+    splitter.addEventListener("keydown", (e) => {
+        const step = e.shiftKey ? 60 : 20;
+        if (e.key === "ArrowLeft") apply(current() - step, true);
+        else if (e.key === "ArrowRight") apply(current() + step, true);
+        else return;
+        e.preventDefault();
+    });
+    window.addEventListener("resize", () => apply(current(), false));
+}
+
+const designerHooks: DesignerHooks = {
+    text: (path) => files.find((f) => f.path === path)?.text,
+    write(path, text) {
+        if (readOnly !== null || !connected) return;
+        const f = files.find((x) => x.path === path);
+        if (f) f.text = text;
+        else files.push({ path, text });
+        states.delete(path);
+        if (active === path && !$("editor").hidden) {
+            active = "";
+            openFile(path);
+        }
+        renderFiles();
+        edited();
+    },
+    openText(path, at) {
+        formsAsText.add(path);
+        active = "";
+        openFile(path, at);
+    },
+    openCode(path, line) {
+        if (active === path) states.delete(path);
+        active = "";
+        const text = designerHooks.text(path) ?? "";
+        openFile(path, { line, col: text.split("\n")[line]?.length ?? 0 });
+    },
+    pick,
+};
+
+async function main() {
+    translatePage();
+    document.title = t("RAS エディター", "RAS Editor");
+    const response = fetch(versioned("ras_wasm_bg.wasm"));
+    const module = await (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(response) : response.then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)));
+    await init({ module_or_path: module });
+    setLanguage(lang);
+    editor = new EditorView({ parent: $("editor") });
+    vbaView = new EditorView({
+        parent: $("vba"),
+        state: EditorState.create({ doc: "", extensions: [common, StreamLanguage.define(vb), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
+    });
+    explorer = new Explorer($("tree"), {
+        files: () => files.map((f) => f.path),
+        active: () => active,
+        errors: errorCounts,
+        open: (path) => openFile(path),
+        create: createFile,
+        moduleName: (folder) => {
+            for (let i = 1; ; i++) {
+                const stem = `module${i}`;
+                if (moduleNameError(`${folder}/${stem}.ras`) === undefined) return stem;
+            }
+        },
+        rename: renameFile,
+        remove: removeFile,
+        fixed: (path) =>
+            readOnly !== null
+                ? { rename: readOnly, remove: readOnly }
+                : path === "ras.toml"
+                  ? { rename: t("ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", "ras.toml is the project settings: it cannot be renamed or deleted"), remove: t("ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", "ras.toml is the project settings: it cannot be renamed or deleted") }
+                  : path.startsWith("forms/")
+                    ? { rename: t("フォームのファイルの名前は変えられません", "A form's files cannot be renamed") }
+                    : {},
+        message: toast,
+    });
+    for (const i of document.querySelectorAll<HTMLElement>(".ras-icon[data-icon]")) i.innerHTML = rasIcons[i.dataset.icon!]?.(`ras-icon-${i.dataset.icon}`) ?? "";
+    $("explorer-new-module").onclick = () => !cannotEdit() && explorer.newModule();
+    $("explorer-new-file").onclick = () => !cannotEdit() && explorer.newFile();
+    $("explorer-new-form").onclick = () => !cannotEdit() && explorer.newFile("forms");
+    $("explorer-collapse").onclick = () => explorer.collapseAll();
+    designer = new FormDesigner($<HTMLIFrameElement>("designer"), designerHooks);
+    setUpSplitter();
+    setUpExplorerSplitter();
+    for (const tab of document.querySelectorAll<HTMLButtonElement>(".vbe-bottom [role=tab]")) tab.onclick = () => showBottom(tab.dataset.tab!);
+    $("immediate-clear").onclick = () => ($("immediate").textContent = "");
+    $("vba-module").onchange = () => {
+        const v = compiled?.vba.find((x) => x.fileName === $<HTMLSelectElement>("vba-module").value);
+        if (v) vbaView.dispatch({ changes: { from: 0, to: vbaView.state.doc.length, insert: v.text } });
+    };
+    $("vbe-run").onclick = () => void runHere();
+    $("vbe-run-more").onclick = () => {
+        const b = $("vbe-run-more");
+        const r = b.getBoundingClientRect();
+        b.setAttribute("aria-expanded", "true");
+        const items: MenuItem[] = [
+            { label: t("カーソルのある関数を実行", "Run the Function at the Cursor"), icon: "play", key: "F5", run: () => void runHere() },
+            { label: t("実行するマクロを選ぶ…", "Choose a Macro to Run…"), icon: "list-selection", run: () => void runHere(true) },
+            { label: t("ブックの［マクロ］…", "The Workbook's Macros…"), icon: "list-flat", key: "Alt+F8", run: () => post({ type: "macros" }) },
+        ];
+        showMenu(r.left, r.bottom + 2, [...items, "-", { label: t("マクロを再起動", "Restart Macros"), icon: "debug-restart", key: `${MOD}Shift+F5`, run: restartMacros }], { closed: () => b.setAttribute("aria-expanded", "false") });
+    };
+    $("vbe-apply").onclick = restartMacros;
+    $("vbe-save").onclick = () => {
+        flush();
+        post({ type: "save", as: false });
+    };
+    $("vbe-layout").onclick = () => {
+        flush();
+        if (active && !$("editor").hidden) states.set(active, editor.state);
+        post({ type: "layout", to: layout === "side" ? "window" : "side", view: { tabs: openTabs, active } satisfies VbeView });
+    };
+    $("vbe-close").onclick = () => {
+        flush();
+        post({ type: "close" });
+    };
+    $("vbe-workbook").onclick = () => post({ type: "workbook" });
+    document.addEventListener(
+        "keydown",
+        (e) => {
+            const mod = e.ctrlKey || e.metaKey;
+            const key = e.key.toLowerCase();
+            if (e.key === "F5" && !e.altKey) {
+                e.preventDefault();
+                if (mod && e.shiftKey) restartMacros();
+                else if (!mod) void runHere();
+            } else if (e.key === "F11" && e.altKey) {
+                e.preventDefault();
+                post({ type: "workbook" });
+            } else if (e.key === "F8" && e.altKey && !mod) {
+                e.preventDefault();
+                post({ type: "macros" });
+            } else if (mod && !e.altKey && key === "s") {
+                e.preventDefault();
+                flush();
+                post({ type: "save", as: e.shiftKey });
+            } else if (e.key === "Escape") {
+                closeMenu();
+            }
+        },
+        true,
+    );
+    window.addEventListener("message", (e) => {
+        if (e.origin !== location.origin) return;
+        const m = e.data && (e.data as { rasVbe?: unknown }).rasVbe;
+        // (What a page posts as it is left comes without its window: only that it is gone.)
+        if (!e.source && m && (m as { type?: unknown }).type === "bye") return gone();
+        if (!e.source || e.source !== host()) return;
+        if (m && typeof m === "object") received(m as ToVbe);
+    });
+    // Edits not sent yet go before the editor is left (closed, reloaded, or its layout switched).
+    window.addEventListener("pagehide", flush);
+    showBottom("problems");
+    showEmpty();
+    setState(state);
+    renderLayout();
+    if (!host()) {
+        gone();
+        note(t("このページは、RAS on web のブックのページ（［表示］>［コード］、Alt+F11）から開きます。", "This page is opened from a workbook's page of RAS on web (View > Code, Alt+F11)."));
+        return;
+    }
+    post({ type: "ready" });
+    // A tab of its own: told when the page of the workbook is gone (it may not say so).
+    if (window.parent === window) {
+        setInterval(() => {
+            if (!host() && connected) gone();
+            else if (waiting && host()) post({ type: "ready" });
+        }, 1500);
+    }
+}
+
+main().catch((e) => {
+    document.body.innerHTML = "";
+    const p = el("pre", undefined, `${t("エディターを起動できませんでした。", "Could not start the editor.")}\n\n${(e && e.stack) || e}`);
+    p.style.padding = "16px";
+    document.body.append(p);
+});
