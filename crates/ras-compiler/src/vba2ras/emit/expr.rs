@@ -610,6 +610,31 @@ impl Emitter<'_> {
     }
 
     pub(super) fn call(&mut self, callee: &Expr, args: &[Arg]) -> Result<String, String> {
+        // `Array(…)` in a module with `Option Base 1` starts at 1 (a function of the file).
+        if let (true, Expr::Ident(name, _), Target::Standard) =
+            (self.option_base, callee, self.target)
+        {
+            let lower = name.to_lowercase();
+            if (lower == "array" || lower == "vba.array")
+                && !self.locals.contains_key(&lower)
+                && !self.procs.contains_key(&lower)
+                && args.iter().all(|a| a.name.is_none() && a.value.is_some())
+            {
+                let mut items = Vec::new();
+                for a in args {
+                    items.push(self.value_expr(a.value.as_ref().unwrap())?.0);
+                }
+                let helper = match &self.base1_array {
+                    Some(h) => h.clone(),
+                    None => {
+                        let h = self.fresh("arrayBase1");
+                        self.base1_array = Some(h.clone());
+                        h
+                    }
+                };
+                return Ok(format!("{helper}({})", items.join(", ")));
+            }
+        }
         // Arrays: `a(i)` → `a[i]`, `a(i, j)` → `a[i][j]`.
         if let Expr::Ident(name, _) = callee {
             let lower = name.to_lowercase();

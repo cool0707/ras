@@ -183,9 +183,15 @@ pub(super) fn restructure(stmts: &[Stmt], top: bool) -> Vec<Stmt> {
                     .map(|p| i + 1 + p)
                     .unwrap_or(stmts.len());
                 let body = restructure(&stmts[i + 1..end], false);
+                // (Ended by another `On Error`, which clears `Err`.)
+                let marker = if end < stmts.len() {
+                    TRY_RESUME_OFF
+                } else {
+                    TRY_RESUME
+                };
                 out.push(Stmt {
                     kind: StmtKind::With {
-                        obj: Expr::Ident(TRY_RESUME.into(), None),
+                        obj: Expr::Ident(marker.into(), None),
                         body,
                     },
                     ..s.clone()
@@ -240,12 +246,33 @@ pub(super) fn restructure(stmts: &[Stmt], top: bool) -> Vec<Stmt> {
                     });
                     break;
                 }
-                // `Resume Done` leaves the handler for `Done:` as a `GoTo` does.
-                each_stmt_mut(&mut handler, &mut |h| {
-                    if let StmtKind::Resume(Resume::Label(l)) = &h.kind {
-                        h.kind = StmtKind::GoTo(l.clone());
+                // `Resume Done` leaves the handler for `Done:` as a `GoTo` does (and clears
+                // `Err`, as every `Resume` does).
+                fn resume_as_jumps(list: &mut Vec<Stmt>) {
+                    let mut i = 0;
+                    while i < list.len() {
+                        child_lists(&mut list[i], &mut |l| resume_as_jumps(l));
+                        if let StmtKind::Resume(Resume::Label(l)) = &list[i].kind {
+                            list[i].kind = StmtKind::GoTo(l.clone());
+                            let at = Stmt {
+                                kind: StmtKind::Call(Expr::Call(
+                                    Box::new(Expr::Member(
+                                        Some(Box::new(Expr::Ident("Err".into(), None))),
+                                        "Clear".into(),
+                                    )),
+                                    Vec::new(),
+                                )),
+                                comment: None,
+                                blank_before: false,
+                                ..list[i].clone()
+                            };
+                            list.insert(i, at);
+                            i += 1;
+                        }
+                        i += 1;
                     }
-                });
+                }
+                resume_as_jumps(&mut handler);
                 if !exits {
                     // Without an error the statements after the label run as well.
                     out.push(Stmt {
@@ -445,5 +472,7 @@ pub(super) const LOOP: &str = "\u{0}loop:";
 
 // Markers for the try statements made by `restructure` (reusing `With` nodes).
 pub(super) const TRY_RESUME: &str = "\u{0}try_resume";
+/// `TRY_RESUME` ended by another `On Error` statement.
+pub(super) const TRY_RESUME_OFF: &str = "\u{0}try_resume_off";
 pub(super) const TRY_CATCH: &str = "\u{0}try_catch";
 pub(super) const CATCH: &str = "\u{0}catch";

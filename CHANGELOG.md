@@ -31,6 +31,7 @@
 - `ras run --vba <ブック>` と RAS on web の［VBA を変換する］: RAS のソースを持たないブックの VBA を変換して、Excel なしで動かす（試験的。変換できない文は、その文だけが実行時エラーになる。§14.10.12）
 - VBA の変換: 前のラベルへ飛ぶ `GoTo` を繰り返しに、繰り返しの最後のラベルへ飛ぶ `GoTo` を `continue` に、`Resume <ラベル>` で後始末に戻るエラー処理を `try` / `catch` にする。`Debug.Print a; b`、日付リテラル、`Stop`、`TypeOf … Is`、`x!Name`、`LSet` / `RSet`、`Option Base 1`、標準モジュールの大きさを指定した配列を変換する。`Exit Sub` の無い `On Error GoTo`（ラベルの後ろがエラーの無いときにも動く形）で、ラベルの後ろの文が `catch` の中にだけ入っていた誤りを直した
 - `ras run --vba` / ［VBA を変換する］: ブロックに書けない流れ（ブロックの中へ飛ぶ `GoTo`、`GoSub` / `Return`、`On … GoTo`、`Resume` / `Resume Next`、任意の位置の `On Error`）を状態機械にして動かす。条件付きコンパイルは 64 ビットの Windows 版 Excel として決める（§14.10.12）
+- `ras run --vba` を Excel と突き合わせる仕組み（`tools/standin-check/vba`、`Check-StandIn.ps1 -Only vba`）と、その期待値と比べるテスト。見つかった違いを直した: `Resume`・ハンドラからの `Exit Sub`・`On Error` で `Err` が消えるようにした、`Option Base 1` の `Array(…)` を 1 始まりにした
 - JavaScript での実行で、`catch` で捕まえたエラーと `catch { resume; }` の中で失敗した文のエラーを `err.number` / `err.description` が返すようにした
 - JavaScript での実行で、型のある配列への `redim`（`ReDim a(1 To n)`）が VBA と同じ添字の範囲と初期値を持つようにした
 - リボン（`ribbon.xml` と `@ribbon` のコールバック、`ribbonUI()`）

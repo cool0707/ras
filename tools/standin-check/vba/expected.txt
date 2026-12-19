@@ -1,0 +1,66 @@
+# What VBA in Excel prints for each entry (Debug.Print, one line each; `error <n>` for an
+# error no handler took). Compared without white space (see README). Recorded again from
+# Excel with `Check-StandIn.ps1 -Only vba -Record`.
+== Flow.Jumps
+n=3
+1245
+<1:4>..<3:6>. i=4
+inside
+hello 8
+hello 2
+L2
+L3
+after On GoSub
+== Flow.Loops
+10,7,4,1, after=-2
+String;Integer;Boolean;Double;
+until 3
+wend 4
+ab
+k1
+k=2
+== Errors.Handlers
+cleanup 6
+2
+error 11
+cleanup 1
+-1
+after the call 0
+skipped 11
+cleared 0
+mismatch 13
+after GoTo 0 0
+handler 11
+after Resume Next
+handler 11
+x=2
+handler -2147221497
+Mine: custom failure
+after Raise
+== Errors.Propagation
+caught 9
+error 5
+== Values.Values
+1 3 7
+1 2
+1 2
+2 5 x
+a-b-c
+[xy    ]
+[     z]
+2024-3-5 13
+1999-12-31
+3 -1 2 4
+two
+Double String Long
+3 ell AB
+13
+== Objects.Objects
+3 2
+ab2
+sheet Sheet1
+not a range
+one=1
+two=2
+== Objects.Cells
+total 4.5 sum 15

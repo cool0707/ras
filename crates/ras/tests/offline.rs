@@ -7733,3 +7733,104 @@ End Sub
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The VBA of `tools/standin-check/vba` (what `Check-StandIn.ps1 -Only vba` runs in Excel)
+/// run by `ras run --vba` prints what `expected.txt` says Excel prints (spec §14.10.12). The
+/// lines are compared without white space: `debug.print` of the run on JavaScript does not
+/// space numbers and columns as VBA does.
+#[test]
+fn run_vba_prints_what_excel_prints() {
+    if !has_node() {
+        return;
+    }
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/standin-check/vba");
+    let mut modules: Vec<(String, String)> = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(&here)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "bas"))
+        .collect();
+    names.sort();
+    for p in names {
+        let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+        let body = text
+            .lines()
+            .filter(|l| !l.starts_with("Attribute VB_Name"))
+            .map(|l| format!("{l}\n"))
+            .collect::<String>();
+        let name = p.file_stem().unwrap().to_string_lossy().to_string();
+        modules.push((name, body));
+    }
+    let refs: Vec<(&str, &str)> = modules
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_str()))
+        .collect();
+    let dir = temp_dir("run-vba-excel");
+    std::fs::write(dir.join("Book.xlsm"), vba_book(&refs, &[])).unwrap();
+    let out_dir = dir.join("converted");
+    let expected = std::fs::read_to_string(here.join("expected.txt")).unwrap();
+    let mut entries: Vec<(String, Vec<String>)> = Vec::new();
+    for line in expected.lines().filter(|l| !l.starts_with('#')) {
+        match line.strip_prefix("== ") {
+            Some(entry) => entries.push((entry.to_string(), Vec::new())),
+            None => entries.last_mut().unwrap().1.push(line.to_string()),
+        }
+    }
+    let known: Vec<(String, usize)> = std::fs::read_to_string(here.join("known.txt"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let mut parts = l.split_whitespace();
+            let entry = parts.next().unwrap().to_string();
+            (entry, parts.next().unwrap().parse().unwrap())
+        })
+        .collect();
+    let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let mut wrong = Vec::new();
+    for (entry, want) in &entries {
+        let (_, out, err) = ras(
+            &dir,
+            &[
+                "run",
+                "--vba",
+                "Book.xlsm",
+                "--vba-dir",
+                out_dir.to_str().unwrap(),
+                "--json",
+                entry,
+            ],
+        );
+        let report: serde_json::Value = match serde_json::from_str(&out) {
+            Ok(r) => r,
+            Err(_) => {
+                wrong.push(format!("{entry}: {out}{err}"));
+                continue;
+            }
+        };
+        let mut got: Vec<String> = report["printed"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .flat_map(|l| l.as_str().unwrap_or_default().split('\n'))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(code) = report["error"]["code"].as_i64() {
+            got.push(format!("error {code}"));
+        }
+        let same = got.len() == want.len()
+            && got.iter().zip(want).enumerate().all(|(i, (a, b))| {
+                squeeze(a) == squeeze(b) || known.contains(&(entry.clone(), i + 1))
+            });
+        if !same {
+            wrong.push(format!(
+                "{entry}\n  want: {want:?}\n  got:  {got:?}\n  {}",
+                report["error"]
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

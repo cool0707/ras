@@ -93,6 +93,8 @@ pub(super) struct Emitter<'a> {
     pub(super) with_n: usize,
     /// `Option Base 1`: an array declared without its lower bound starts at 1.
     pub(super) option_base: bool,
+    /// The function that `Array(…)` calls under `Option Base 1`, once it is used.
+    pub(super) base1_array: Option<String>,
     /// Inside a `catch (e)` converted from an `On Error GoTo` handler.
     pub(super) in_catch: bool,
     /// Names already used at module level (RAS names, lower-cased).
@@ -119,6 +121,8 @@ pub(super) struct Emitter<'a> {
     /// Emitting the states of a state machine (`emit/machine.rs`): declarations were made
     /// before it.
     pub(super) machine: bool,
+    /// In a state machine that handles errors: its variable that tells a handler runs.
+    pub(super) machine_handling: Option<String>,
     pub(super) loop_flags: Vec<Option<String>>,
     /// What RAS cannot express stays VBA (`` vba`…` `` blocks) instead of a TODO comment.
     pub(super) fallback: bool,
@@ -189,6 +193,7 @@ impl<'a> Emitter<'a> {
             result_used: false,
             with_stack: Vec::new(),
             with_n: 0,
+            base1_array: None,
             option_base: lines.iter().any(|l| {
                 matches!(l.toks.as_slice(), [a, b, Tok::Num(n, _)]
                     if a.is_kw("Option") && b.is_kw("Base") && n == "1")
@@ -206,6 +211,7 @@ impl<'a> Emitter<'a> {
             loops: Vec::new(),
             loop_n: 0,
             machine: false,
+            machine_handling: None,
             loop_flags: Vec::new(),
             fallback: false,
             run: false,
@@ -224,6 +230,21 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn finish(mut self) -> Converted {
+        if let Some(name) = self.base1_array.clone() {
+            self.blank();
+            self.line("/** VBA's `Array(…)` under `Option Base 1`: its elements from 1. */");
+            self.line(format!("function {name}(...items: any[]): any {{"));
+            self.line("    if (items.length == 0) {");
+            self.line("        return array();");
+            self.line("    }");
+            self.line("    let a: any = dynamicArray();");
+            self.line("    redim(a, 1, items.length);");
+            self.line("    for (let i = 0; i < items.length; i++) {");
+            self.line("        a[i + 1] = items[i];");
+            self.line("    }");
+            self.line("    return a;");
+            self.line("}");
+        }
         while self.out.last().is_some_and(|l| l.is_empty()) {
             self.out.pop();
         }

@@ -1,0 +1,3 @@
+# Differences that are known (the entry, the line of expected.txt counted from 1 within the
+# entry, why). The comparison shows them as known instead of failing.
+Flow.Loops 2 数値リテラルの型: VBA では小さい整数のリテラルが Integer だが、RAS の実行では Long（TypeName が "Long"）

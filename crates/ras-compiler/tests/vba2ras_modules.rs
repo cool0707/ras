@@ -971,7 +971,8 @@ fn jumps_and_handlers_become_blocks() {
         "        if (i % 2 == 0) {\n            continue;\n        }",
         "    loop1: for (i = 1; i <= upTo; i++) {\n        toSkip: do {",
         "                    break loop1;",
-        "    try {\n        result = a / b;\n    } catch (e) {\n        result = -1;\n    }\n    debug.print(`done${a}${vbTab}${b}`);",
+        // (`Resume Done` clears `Err`.)
+        "    try {\n        result = a / b;\n    } catch (e) {\n        result = -1;\n        err.clear();\n    }\n    debug.print(`done${a}${vbTab}${b}`);",
         "    try {\n        ws.unprotect();\n        debugger;\n    } catch (e) {\n    }\n    if (ws instanceof Excel.Worksheet) {",
         "debug.print(rs[\"Total\"], dateSerial(2024, 1, 2));",
     ] {

@@ -233,6 +233,7 @@ impl Emitter<'_> {
         let handling = self.machine_name("handling");
         let ret = self.machine_name("returns");
         self.machine = true;
+        self.machine_handling = lw.exact.then(|| handling.clone());
         self.lower(body, &mut lw);
         debug_assert!(self.with_stack.is_empty());
 
@@ -420,6 +421,7 @@ impl Emitter<'_> {
         self.indent -= 1;
         self.line("}");
         self.machine = false;
+        self.machine_handling = None;
     }
 
     /// A name for a variable of the machine that the procedure does not use.

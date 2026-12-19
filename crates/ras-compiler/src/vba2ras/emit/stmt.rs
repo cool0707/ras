@@ -44,6 +44,18 @@ impl Emitter<'_> {
             return;
         }
         let tail = self.trailing(s);
+        // Leaving the procedure from a handler clears `Err` (run as it is).
+        if self.run
+            && matches!(&s.kind, StmtKind::Exit(w) if w == "sub" || w == "function" || w == "property")
+        {
+            if self.in_catch {
+                self.line("err.clear();");
+            } else if let Some(handling) = self.machine_handling.clone() {
+                self.line(format!("if ({handling}) {{"));
+                self.line("    err.clear();");
+                self.line("}");
+            }
+        }
         match &s.kind {
             StmtKind::Nothing => {
                 if let Some(c) = &s.comment {
@@ -904,7 +916,11 @@ impl Emitter<'_> {
             return true;
         }
         match marker.as_str() {
-            TRY_RESUME => {
+            TRY_RESUME | TRY_RESUME_OFF => {
+                // (Run as it is: `On Error` clears `Err`, as in VBA.)
+                if self.run {
+                    self.line("err.clear();");
+                }
                 self.line("try {");
                 self.indent += 1;
                 self.block(body);
@@ -912,8 +928,14 @@ impl Emitter<'_> {
                 self.line("} catch {");
                 self.line("    resume;");
                 self.line("}");
+                if self.run && marker == TRY_RESUME_OFF {
+                    self.line("err.clear();");
+                }
             }
             TRY_CATCH => {
+                if self.run {
+                    self.line("err.clear();");
+                }
                 self.line("try {");
                 self.indent += 1;
                 self.block(body);

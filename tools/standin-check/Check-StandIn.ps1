@@ -6,13 +6,16 @@
 .EXAMPLE
   pwsh -File tools\standin-check\Check-StandIn.ps1
   pwsh -File tools\standin-check\Check-StandIn.ps1 -Only clipboard,more -KeepExcel
+  pwsh -File tools\standin-check\Check-StandIn.ps1 -Only vba -Record
 #>
 param(
     [string]$Ras = "",
     [string]$Target = "",
     [string]$Out = "",
     [string[]]$Only = @(),
-    [switch]$KeepExcel
+    [switch]$KeepExcel,
+    # The VBA scenarios (vba/): write what Excel printed into vba\expected.txt.
+    [switch]$Record
 )
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
@@ -56,7 +59,26 @@ $scenarios = @(
     @{ name = "shapes.sizes"; project = "shapes"; entry = "Main.sizes" }
 )
 $Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })   # -File passes `a,b` as one string
-if ($Only.Count -gt 0) { $scenarios = $scenarios | Where-Object { $Only -contains $_.name } }
+if ($Only.Count -gt 0) { $scenarios = @($scenarios | Where-Object { $Only -contains $_.name }) }
+
+# The VBA of a workbook run as it is (`ras run --vba`, spec §14.10.12) against VBA in Excel:
+# the entries of vba\expected.txt (`== Module.Sub`), what Excel printed for each, and the
+# differences known (vba\known.txt).
+$vbaDir = Join-Path $here "vba"
+$vbaExpected = [ordered]@{}
+$current = $null
+foreach ($l in (Get-Content (Join-Path $vbaDir "expected.txt") -Encoding utf8)) {
+    if ($l.StartsWith("#")) { continue }
+    if ($l.StartsWith("== ")) { $current = $l.Substring(3); $vbaExpected[$current] = [System.Collections.Generic.List[string]]::new(); continue }
+    if ($null -ne $current) { $vbaExpected[$current].Add($l) }
+}
+$vbaKnown = @{}
+foreach ($l in (Get-Content (Join-Path $vbaDir "known.txt") -Encoding utf8)) {
+    if ($l.StartsWith("#") -or -not $l.Trim()) { continue }
+    $parts = $l -split "\s+", 3
+    $vbaKnown["$($parts[0]) $($parts[1])"] = $parts[2]
+}
+$vbaEntries = @($vbaExpected.Keys | Where-Object { $Only.Count -eq 0 -or $Only -contains "vba" -or $Only -contains "vba.$_" })
 
 Remove-Item $Out -Recurse -Force -ErrorAction SilentlyContinue
 $work = Join-Path $Out "work"
@@ -242,6 +264,134 @@ try {
         }
         if ($diffs.Count -eq 0 -and -not $bookDiff) { Write-Host "  同じ" -ForegroundColor Green }
         $results += @{ name = $s.name; entry = $s.entry; standin = $a; excel = $b; printed = $diffs; book = $bookDiff }
+    }
+
+    if ($vbaEntries.Count -gt 0) {
+        $vw = Join-Path $work "vba"
+        New-Item -ItemType Directory -Force $vw | Out-Null
+        $modules = @(Get-ChildItem $vbaDir -Filter *.bas | Sort-Object Name)
+        $crlf = { param($t) $t -replace "`r?`n", "`r`n" }
+        # The workbook with the VBA as written, made by Excel.
+        $book = Join-Path $vw "Book.xlsm"
+        $wb = $xl.Workbooks.Add()
+        while ($wb.Worksheets.Count -gt 1) { $wb.Worksheets.Item($wb.Worksheets.Count).Delete() }
+        $wb.Worksheets.Item(1).Name = "Sheet1"
+        foreach ($m in $modules) {
+            $bas = Join-Path $vw $m.Name
+            [IO.File]::WriteAllText($bas, (& $crlf (Get-Content $m.FullName -Raw)), [Text.Encoding]::ASCII)
+            [void]$wb.VBProject.VBComponents.Import($bas)
+        }
+        $wb.SaveAs($book, 52)
+        $wb.Close($false)
+        # The same VBA with `Debug.Print` written to a file (`Print #` prints as `Debug.Print`
+        # does), and a macro that runs an entry and notes the error that no handler took.
+        $capture = Join-Path $vw "Capture.xlsm"
+        $wb = $xl.Workbooks.Open($book)
+        foreach ($m in $modules) {
+            $wb.VBProject.VBComponents.Remove($wb.VBProject.VBComponents.Item($m.BaseName))
+            $bas = Join-Path $vw "print-$($m.Name)"
+            $text = (Get-Content $m.FullName -Raw) -replace "(?i)\bDebug\.Print\b", "Print #RasOut,"
+            [IO.File]::WriteAllText($bas, (& $crlf $text), [Text.Encoding]::ASCII)
+            [void]$wb.VBProject.VBComponents.Import($bas)
+        }
+        $cases = ($vbaEntries | ForEach-Object { "        Case `"$_`": $_" }) -join "`n"
+        $runner = @"
+Attribute VB_Name = "RasCapture"
+Option Explicit
+Public RasOut As Integer
+
+Public Function RasRun(ByVal entry As String, ByVal path As String) As String
+    RasOut = FreeFile
+    Open path For Output As #RasOut
+    On Error GoTo Failed
+    Select Case entry
+$cases
+    End Select
+    Close #RasOut
+    Exit Function
+Failed:
+    Print #RasOut, "error " & Err.Number
+    Close #RasOut
+End Function
+"@
+        $bas = Join-Path $vw "RasCapture.bas"
+        [IO.File]::WriteAllText($bas, (& $crlf $runner), [Text.Encoding]::ASCII)
+        [void]$wb.VBProject.VBComponents.Import($bas)
+        $wb.SaveAs($capture, 52)
+        $wb.Close($false)
+
+        $squeeze = { param($t) ($t -replace "\s", "") }
+        $recorded = [ordered]@{}
+        foreach ($entry in $vbaEntries) {
+            $name = "vba.$entry"
+            Write-Host "== $name" -ForegroundColor Cyan
+            # Excel.
+            $run = Join-Path $vw "Run.xlsm"
+            Copy-Item $capture $run -Force
+            $printed = Join-Path $vw "printed.txt"
+            Remove-Item $printed -ErrorAction SilentlyContinue
+            $wb = $xl.Workbooks.Open($run)
+            $xl.DisplayAlerts = $false
+            [void]$xl.Run("Run.xlsm!RasCapture.RasRun", $entry, $printed)
+            $excelBook = Join-Path $Out "excel\$name.xlsm"
+            try { $wb.SaveCopyAs($excelBook) } catch { Write-Host "  SaveCopyAs: $_" -ForegroundColor Yellow }
+            foreach ($open in @($xl.Workbooks)) { $open.Close($false) }
+            $b = @(if (Test-Path $printed) { [IO.File]::ReadAllLines($printed, [Text.Encoding]::GetEncoding(932)) })
+            while ($b.Count -gt 0 -and $b[-1] -eq "") { $b = @($b[0..($b.Count - 2)]) }
+            $recorded[$entry] = $b
+            # The stand-in: `ras run --vba` on the workbook Excel made.
+            $converted = Join-Path $vw "converted"
+            $json = & $Ras run --vba $book --vba-dir $converted --json $entry 2>$null
+            $report = $null
+            try { $report = ($json -join "`n") | ConvertFrom-Json } catch { }
+            $a = @()
+            $standinBook = $null
+            if ($null -eq $report) {
+                $a = @("<ras run --vba が結果を返しませんでした>")
+            } else {
+                $a = @($report.printed | ForEach-Object { "$_" -split "`n" })
+                if ($report.error) { $a += "error $($report.error.code)" }
+                foreach ($w in @($report.workbooks)) {
+                    if ($w.file) {
+                        $standinBook = Join-Path $Out "standin\$name.xlsm"
+                        Copy-Item (Join-Path $converted $w.file) $standinBook -Force
+                    }
+                }
+            }
+            $want = @($vbaExpected[$entry])
+            $n = [Math]::Max([Math]::Max($a.Count, $b.Count), $want.Count)
+            $diffs = @()
+            for ($i = 0; $i -lt $n; $i++) {
+                $x = if ($i -lt $a.Count) { $a[$i] } else { "<なし>" }
+                $y = if ($i -lt $b.Count) { $b[$i] } else { "<なし>" }
+                $z = if ($i -lt $want.Count) { $want[$i] } else { "<なし>" }
+                $known = $vbaKnown["$entry $($i + 1)"]
+                if ((& $squeeze $x) -cne (& $squeeze $y) -and -not $known) { $diffs += @{ line = $i + 1; standin = $x; excel = $y } }
+                elseif ((& $squeeze $x) -cne (& $squeeze $y)) { Write-Host ("  {0,2}: 既知の違い（{1}）: 代役 {2} / Excel {3}" -f ($i + 1), $known, $x, $y) }
+                if ((& $squeeze $y) -cne (& $squeeze $z) -and -not $Record) { Write-Host ("  {0,2}: expected.txt と違う: Excel {1} / expected {2}（-Record で書き直す）" -f ($i + 1), $y, $z) -ForegroundColor Magenta }
+            }
+            foreach ($d in $diffs) {
+                Write-Host ("  {0,2}: 代役  {1}" -f $d.line, $d.standin) -ForegroundColor Yellow
+                Write-Host ("      Excel {0}" -f $d.excel) -ForegroundColor Yellow
+            }
+            $bookDiff = $null
+            if ($standinBook -and (Test-Path $excelBook)) {
+                $bookDiff = @(& $Ras book diff $standinBook $excelBook 2>&1 | ForEach-Object { "$_" })
+                if ($LASTEXITCODE -ne 0) { $bookDiff | ForEach-Object { Write-Host "  book: $_" -ForegroundColor Yellow } } else { $bookDiff = @() }
+            }
+            if ($diffs.Count -eq 0 -and -not $bookDiff) { Write-Host "  同じ" -ForegroundColor Green }
+            $results += @{ name = $name; entry = $entry; standin = @{ lines = $a }; excel = @{ lines = $b }; printed = $diffs; book = $bookDiff }
+        }
+        if ($Record) {
+            # The comments at the top stay; the entries are written as Excel printed them.
+            $head = @(Get-Content (Join-Path $vbaDir "expected.txt") -Encoding utf8 | Where-Object { $_.StartsWith("#") })
+            $body = foreach ($k in $vbaExpected.Keys) {
+                "== $k"
+                if ($recorded.Contains($k)) { $recorded[$k] } else { $vbaExpected[$k] }
+            }
+            [IO.File]::WriteAllText((Join-Path $vbaDir "expected.txt"), ((@($head) + @($body)) -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+            Write-Host "vba\expected.txt を Excel の出力で書き直しました"
+        }
     }
 } finally {
     if (-not $KeepExcel) {
