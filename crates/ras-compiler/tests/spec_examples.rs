@@ -1333,7 +1333,7 @@ export function demo(): double {
         &cls,
         "Private Sub Class_Initialize()\n    radius = 1#\nEnd Sub\n",
     );
-    assert_contains(&cls, "Public Sub RAS_Init(ByVal r As Double)\n    radius = r\n    Shapes.Circle__count = Shapes.Circle__count + 1&\nEnd Sub\n");
+    assert_contains(&cls, "Public Sub RAS_Init(ByVal r As Double)\n    radius = r\n    Shapes_.Circle__count = Shapes_.Circle__count + 1&\nEnd Sub\n");
     assert_contains(
         &cls,
         "Public Property Get diameter() As Double\n    diameter = radius * 2&\nEnd Property\n",
@@ -1344,14 +1344,14 @@ export function demo(): double {
     );
     let iface = code(&out, "Shape");
     assert_contains(&iface, "Public Function area() As Double\nEnd Function\n");
-    let m = code(&out, "Shapes");
+    let m = code(&out, "Shapes_");
     assert_contains(&m, "Private Enum Color\n    Color_Red = 0\n    Color_Green = 5\n    Color_Blue = 6\nEnd Enum\n");
     assert_contains(&m, "Public Circle__count As Long\n");
     assert_contains(&m, "Public Function New_Circle_(ByVal r As Double) As Circle_\n    Set New_Circle_ = New Circle_\n    New_Circle_.RAS_Init r\nEnd Function\n");
-    assert_contains(&m, "Public Function Circle__made() As Long\n    Circle__made = Shapes.Circle__count\nEnd Function\n");
+    assert_contains(&m, "Public Function Circle__made() As Long\n    Circle__made = Shapes_.Circle__count\nEnd Function\n");
     assert_contains(
         &m,
-        "    demo = total + c.diameter + Shapes.Circle__made() + 6&\n",
+        "    demo = total + c.diameter + Shapes_.Circle__made() + 6&\n",
     );
     // Missing interface members are reported.
     assert_eq!(

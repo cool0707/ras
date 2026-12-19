@@ -782,6 +782,13 @@ impl Checker<'_> {
                     .any(|&f| self.prog.fns[f].name == name.text);
                 if has_ext {
                     self.warn(name.span, "W0302", ras_i18n::trf!("レシーバが `{}` 型のため、拡張メソッド `{}` は使われず遅延バインディングの呼び出しになります", "The receiver has type `{}`, so the extension method `{}` is not used and the call is late-bound", self.show(ot), name.text));
+                } else if !matches!(ot, Type::Object)
+                    && name.text != "toString"
+                    && intrinsics::string_member(&name.text).is_some()
+                {
+                    // `strConv(s, vbNarrow).trim()`: `Trim` of a Variant is no member of anything
+                    // (run-time error 424); the string member needs a `string`.
+                    self.warn(name.span, "W0307", ras_i18n::trf!("`{0}` 型の値の `{1}` は、文字列のメソッドではなく遅延バインディングの呼び出しになります（値が文字列なら実行時エラー 424）。文字列なら `(… as string).{1}` と書いてください", "`{1}` on a value of type `{0}` is a late-bound call, not the string method (run-time error 424 when the value is a string). If it is a string, write `(… as string).{1}`", self.show(ot), name.text));
                 }
                 self.set_res(e.id, Res::Dynamic);
                 Access::Dynamic

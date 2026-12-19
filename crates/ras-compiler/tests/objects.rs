@@ -1325,3 +1325,82 @@ export function link(cell: Excel.Range, tip?: any) {
     assert!(!code.contains("RAS_Assign item("), "{code}");
     assert!(code.contains("item(key) = ras_t1"), "{code}");
 }
+
+/// Found porting a personal macro workbook to an add-in (2026-12-20), each a compile error in
+/// Excel: a module named like an Excel type or a VBA function hides it, Excel's `Constants`
+/// cannot be a declared type, `Declare` in a `vba` block came after the procedures, and a
+/// variable named `line` starts the graphics statement `Line`.
+#[test]
+fn names_and_blocks_vba_does_not_compile() {
+    let borders = r#"
+export function recolor(r: Excel.Range) {
+    const b = r.borders;
+    b.lineStyle = xlContinuous;
+    const sides: int[] = [xlLeft, xlTop];
+    const both = [xlLeft, xlTop];
+    debug.print(sides.length, both.length);
+}
+"#;
+    let format = "export function f(): string { return format(1, \"0\"); }\n";
+    let clip = r#"
+vba`
+#If VBA7 Then
+Private Declare PtrSafe Function GetTickCount Lib "kernel32" () As Long
+#Else
+Private Declare Function GetTickCount Lib "kernel32" () As Long
+#End If
+
+Public Function Ticks() As Long
+    Ticks = GetTickCount()
+End Function
+`;
+declare function Ticks(): int;
+
+export function g(): int {
+    const line: int[] = [];
+    line.push(Ticks());
+    return line[0];
+}
+"#;
+    let main =
+        "export function h() { Borders.recolor(Sheet1.range(\"A1\")); debug.print(Format.f()); }\n";
+    let (diags, files) = compile(
+        &[],
+        &[
+            ("Borders", borders),
+            ("Format", format),
+            ("Clip", clip),
+            ("main", main),
+        ],
+    );
+    assert!(diags.is_empty(), "{diags:#?}");
+    let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    assert!(
+        names.contains(&"Borders_") && names.contains(&"Format_"),
+        "{names:?}"
+    );
+    let code = module(&files, "Borders_");
+    assert!(code.contains("As Borders"), "{code}");
+    assert!(!code.contains("As Constants"), "{code}");
+    assert!(module(&files, "Main").contains("Borders_.recolor"));
+    let code = module(&files, "Clip");
+    let declare = code.find("Private Declare PtrSafe").unwrap();
+    let first_proc = code.find("Public Function").unwrap();
+    assert!(declare < first_proc, "{code}");
+    assert!(code.contains("line_("), "{code}");
+}
+
+/// A string method on an `any` is a late-bound call (spec §3.2.3), which fails in VBA when the
+/// value is a string.
+#[test]
+fn string_methods_on_any_are_reported() {
+    let src = r#"
+export function f(s: string): string {
+    const a = strConv(s, vbNarrow).trim();
+    const b = (strConv(s, vbNarrow) as string).trim();
+    return a + b;
+}
+"#;
+    let (diags, _) = compile(&[], &[("main", src)]);
+    assert_eq!(codes(&diags), ["W0307"], "{diags:#?}");
+}

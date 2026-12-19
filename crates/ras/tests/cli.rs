@@ -1091,7 +1091,8 @@ fn shared_modules_are_built_and_packed() {
     assert!(ok, "{out}");
     let (ok, out) = ras(&dir, &["build"]);
     assert!(ok, "{out}");
-    for module in ["Main", "Str", "Num", "Layout"] {
+    // `Str` is a function of VBA: the module is `Str_`.
+    for module in ["Main", "Str_", "Num", "Layout"] {
         assert!(
             dir.join(format!("build/{module}.bas")).is_file(),
             "{module}"

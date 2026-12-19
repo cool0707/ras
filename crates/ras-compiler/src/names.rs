@@ -3,7 +3,8 @@
 /// VBA keywords and statements that can never be used as identifiers.
 /// `Circle`, `PSet` and `Scale` (graphics methods with their own syntax) and `Local` are a
 /// syntax error as a type or variable name in Excel's VBA, although the language reference does
-/// not list them.
+/// not list them. `Line` is too: a statement that starts with `line(…) = …` is read as the
+/// graphics statement `Line (x, y)-(x2, y2)` (syntax error in Excel 2021).
 const RESERVED: &[&str] = &[
     "addressof",
     "and",
@@ -84,6 +85,7 @@ const RESERVED: &[&str] = &[
     "len",
     "let",
     "like",
+    "line",
     "local",
     "lock",
     "long",
@@ -1082,6 +1084,12 @@ pub fn module_ident(name: &str) -> String {
     }
 }
 
+/// Whether `name` is a function or statement of the VBA library that is not a reserved word
+/// (`Format`, `Left`).
+pub fn is_vba_global(name: &str) -> bool {
+    VBA_GLOBALS.contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// `module_ident` without the rule for `RAS_`: for the names that the runtime and the bundled
 /// libraries give their own procedures (`RAS_CsvParse`).
 pub fn library_ident(name: &str) -> String {
@@ -1128,6 +1136,8 @@ mod tests {
             sorted, RESERVED,
             "RESERVED must stay sorted for binary search"
         );
+        // `line(i) = x` is the graphics statement Line in VBA
+        assert!(is_reserved("Line"));
     }
 
     #[test]
