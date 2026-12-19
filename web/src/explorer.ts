@@ -71,6 +71,11 @@ function tree(paths: string[]): Node[] {
 /** The codicon of a file. */
 function icon(path: string): string {
     if (path === "ras.toml") return "settings-gear";
+    // (The components of a VBA project, as RAS on web's editor shows them.)
+    if (path.endsWith(".frm")) return "window";
+    if (path.endsWith(".bas")) return "symbol-module";
+    if (path.includes("/Microsoft Excel Objects/")) return "table";
+    if (path.endsWith(".cls")) return "symbol-class";
     if (path.endsWith(".form.json")) return "window";
     if (path.endsWith(".test.ras")) return "beaker";
     if (path.endsWith(".d.ras")) return "symbol-interface";

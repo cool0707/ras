@@ -626,6 +626,17 @@ pub fn convert(source: &Source) -> Converted {
 /// [`convert`] of the workbook file `bytes` named `file_name`. An error when the workbook
 /// cannot be read, has no VBA project, or its project is protected.
 pub fn convert_bytes(bytes: &[u8], file_name: &str) -> Result<Converted, String> {
+    convert_bytes_with(bytes, file_name, &[])
+}
+
+/// [`convert_bytes`] with the code of some components replaced first: `edits` are (name of
+/// the component, its code pane without `Attribute` lines), as RAS on web's editor of the VBA
+/// has them before they are written into the workbook (spec §14.10.11).
+pub fn convert_bytes_with(
+    bytes: &[u8],
+    file_name: &str,
+    edits: &[(String, String)],
+) -> Result<Converted, String> {
     let unpacked = ras_ovba::unpack_bytes(bytes.to_vec()).map_err(|e| e.to_string())?;
     let Some(project) = &unpacked.project else {
         return Err(ras_i18n::tr!(
@@ -640,7 +651,10 @@ pub fn convert_bytes(bytes: &[u8], file_name: &str) -> Result<Converted, String>
         .map(|m| BookModule {
             name: m.name.clone(),
             kind: m.kind,
-            code: m.source.clone(),
+            code: match edits.iter().find(|(n, _)| n.eq_ignore_ascii_case(&m.name)) {
+                Some((_, code)) => ras_ovba::replace_document_code(&m.source, code),
+                None => m.source.clone(),
+            },
         })
         .collect();
     let forms = if modules.iter().any(|m| m.kind == ModuleKind::Form) {

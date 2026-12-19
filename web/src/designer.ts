@@ -25,6 +25,8 @@ export interface DesignerHooks {
     openCode(path: string, line: number): void;
     /** Asks for one of the items (its index), or undefined when cancelled. */
     pick(title: string, items: { label: string; description?: string; detail?: string }[]): Promise<number | undefined>;
+    /** The forms are only shown (RAS on web's sources converted from VBA): nothing is edited. */
+    readOnly?(): boolean;
 }
 
 /** The code-behind of a form: `forms/<Name>.ras` for `forms/<Name>.form.json`. */
@@ -110,6 +112,7 @@ export class FormDesigner {
             text: () => hooks.text(formPath()) ?? "",
             version: () => this.version,
             write: async (text) => {
+                if (hooks.readOnly?.()) return false;
                 const form = formPath();
                 const before = hooks.text(form);
                 if (before === undefined) return false;
@@ -162,6 +165,7 @@ export class FormDesigner {
             uuid: () => crypto.randomUUID(),
             // The defaults of what the designer makes (fonts, captions) follow the project's code page.
             contentLanguage: () => contentLanguage(hooks.text("ras.toml")),
+            readOnly: () => hooks.readOnly?.() ?? false,
         });
         return session;
     }

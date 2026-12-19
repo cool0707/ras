@@ -5,13 +5,12 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
-import { bracketMatching, defaultHighlightStyle, foldGutter, HighlightStyle, indentOnInput, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { indentOnInput, StreamLanguage } from "@codemirror/language";
 import { vb } from "@codemirror/legacy-modes/mode/vb";
 import { type Diagnostic as LintDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
+import { EditorView, highlightActiveLine, keymap } from "@codemirror/view";
 import init, { Analysis, Book, compile, debugFormula, diffExport, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
 import type { EventDescriptor } from "../../editors/vscode/src/userForm/events";
 import { bodyIndent, findHandler } from "../../editors/vscode/src/userForm/events";
@@ -25,6 +24,7 @@ import { FormPanels } from "./forms";
 import { type Ask, type Item, rasCompletions } from "./complete";
 import { type Asks, type HoverInfo, rasHints, type SignatureInfo } from "./hover";
 import { rasLanguage } from "./formula";
+import { common } from "./editorTheme";
 import type { Dialog, RunJob, RunResult, ServeReply, ServeSnapshot } from "./runtime/run";
 import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
@@ -309,43 +309,6 @@ function loadSample(id: string) {
 }
 
 // ---------------------------------------------------------------------------- editors
-
-const highlight = HighlightStyle.define([
-    { tag: tags.keyword, color: "var(--hl-keyword, #7c3aed)" },
-    { tag: [tags.string, tags.special(tags.string)], color: "var(--hl-string, #a1460a)" },
-    { tag: tags.number, color: "var(--hl-number, #0b7a75)" },
-    { tag: tags.comment, color: "var(--hl-comment, #6a7a72)", fontStyle: "italic" },
-    { tag: [tags.typeName, tags.className], color: "var(--hl-type, #1f6feb)" },
-    { tag: tags.function(tags.variableName), color: "var(--hl-fn, #b4235a)" },
-    { tag: tags.meta, color: "var(--hl-meta, #9d5d00)" },
-    // Excel formulas (`fx`…``): references and sheets.
-    { tag: tags.special(tags.variableName), color: "var(--hl-ref, #0b6bcb)" },
-    { tag: tags.namespace, color: "var(--hl-type, #1f6feb)" },
-]);
-
-const theme = EditorView.theme({
-    "&": { color: "var(--text)", backgroundColor: "var(--code-bg)" },
-    ".cm-content": { caretColor: "var(--text)" },
-    ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--muted)", borderRight: "1px solid var(--line)" },
-    ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--accent-soft) 45%, transparent)" },
-    ".cm-activeLineGutter": { backgroundColor: "var(--accent-soft)" },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--selection) !important" },
-    ".cm-tooltip": { backgroundColor: "var(--panel)", color: "var(--text)", border: "1px solid var(--line)" },
-});
-
-const common: Extension[] = [
-    lineNumbers(),
-    highlightActiveLineGutter(),
-    foldGutter(),
-    drawSelection(),
-    indentUnit.of("    "),
-    EditorState.tabSize.of(4),
-    bracketMatching(),
-    highlightSelectionMatches(),
-    syntaxHighlighting(highlight),
-    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-    theme,
-];
 
 function language(path: string): Extension {
     if (path.endsWith(".toml")) return [];
