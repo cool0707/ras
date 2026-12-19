@@ -5588,8 +5588,21 @@ module.exports = function createExcel(rt, addon, options) {
             this.$changed();
             book(() => this.$book.unprotectBook(text));
         }
+        /** `FileFormat`: the `XlFileFormat` of the workbook's file, by its extension. */
         get FileFormat() {
-            return /\.xlsm$/i.test(this.$name) ? 52 : 51;
+            const ext = path.extname(this.$name).toLowerCase();
+            return { ".xlsm": 52, ".xltm": 53, ".xltx": 54, ".xlam": 55, ".xlsb": 50 }[ext] || 51;
+        }
+        /**
+         * `IsAddin`: True for an add-in (`.xlam`) unless the program sets it. It can be set, as
+         * in Excel, but the stand-in neither hides the workbook nor saves the setting (the file's
+         * extension says what it is when it is opened again).
+         */
+        get IsAddin() {
+            return this.$isAddin === undefined ? /\.xlam$/i.test(this.$name) : this.$isAddin;
+        }
+        set IsAddin(v) {
+            this.$isAddin = rt.cbool(v);
         }
         Activate() {
             const old = app.$activeBook;
