@@ -344,12 +344,12 @@ thead th.delb::before { top: 0; bottom: 0; left: 0; width: calc(3px * var(--pz, 
 #side .dview button { flex: 1; height: 26px; border: 0; background: var(--surface); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
 #side .dview button + button { border-left: 1px solid var(--input); }
 #side .dview button[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-ink); font-weight: 600; }
-#diffrows { display: none; flex: 1; min-width: 0; overflow: auto; padding: 16px; background: var(--panel); --d-add: #e6ffec; --d-add-word: #abf2bc; --d-add-num: #ccffd8; --d-del: #ffebe9; --d-del-word: #ffc1c0; --d-del-num: #ffd7d5; --d-fold: #ddf4ff; --d-line: #d1d9e0; --d-mute: #59636e; }
+#diffrows { display: none; flex: 1; min-width: 0; overflow: auto; padding: 16px; background: var(--panel); --d-add: #e6ffec; --d-add-word: #abf2bc; --d-add-num: #ccffd8; --d-del: #ffebe9; --d-del-word: #ffc1c0; --d-del-num: #ffd7d5; --d-fold: #ddf4ff; --d-line: #d1d9e0; --d-mute: #59636e; --d-add-ink: #1a7f37; --d-del-ink: #d1242f; }
 body.diffrows #diffrows { display: block; }
 body.diffrows #gridbox { display: none; }
-body.vscode-dark #diffrows, body.vscode-high-contrast:not(.vscode-high-contrast-light) #diffrows { --d-add: rgba(46, 160, 67, .15); --d-add-word: rgba(46, 160, 67, .4); --d-add-num: rgba(63, 185, 80, .3); --d-del: rgba(248, 81, 73, .1); --d-del-word: rgba(248, 81, 73, .4); --d-del-num: rgba(248, 81, 73, .3); --d-fold: rgba(56, 139, 253, .15); --d-line: #3d444d; --d-mute: #9198a1; }
+body.vscode-dark #diffrows, body.vscode-high-contrast:not(.vscode-high-contrast-light) #diffrows { --d-add: rgba(46, 160, 67, .15); --d-add-word: rgba(46, 160, 67, .4); --d-add-num: rgba(63, 185, 80, .3); --d-del: rgba(248, 81, 73, .1); --d-del-word: rgba(248, 81, 73, .4); --d-del-num: rgba(248, 81, 73, .3); --d-fold: rgba(56, 139, 253, .15); --d-line: #3d444d; --d-mute: #9198a1; --d-add-ink: #3fb950; --d-del-ink: #f85149; }
 @media (prefers-color-scheme: dark) {
-    body:not(.vscode-light):not(.vscode-dark):not(.vscode-high-contrast):not(.vscode-high-contrast-light) #diffrows { --d-add: rgba(46, 160, 67, .15); --d-add-word: rgba(46, 160, 67, .4); --d-add-num: rgba(63, 185, 80, .3); --d-del: rgba(248, 81, 73, .1); --d-del-word: rgba(248, 81, 73, .4); --d-del-num: rgba(248, 81, 73, .3); --d-fold: rgba(56, 139, 253, .15); --d-line: #3d444d; --d-mute: #9198a1; }
+    body:not(.vscode-light):not(.vscode-dark):not(.vscode-high-contrast):not(.vscode-high-contrast-light) #diffrows { --d-add: rgba(46, 160, 67, .15); --d-add-word: rgba(46, 160, 67, .4); --d-add-num: rgba(63, 185, 80, .3); --d-del: rgba(248, 81, 73, .1); --d-del-word: rgba(248, 81, 73, .4); --d-del-num: rgba(248, 81, 73, .3); --d-fold: rgba(56, 139, 253, .15); --d-line: #3d444d; --d-mute: #9198a1; --d-add-ink: #3fb950; --d-del-ink: #f85149; }
 }
 #diffrows .dsummary { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 6px; background: var(--surface); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 #diffrows .dsummary .dadd { color: #1a7f37; }
@@ -369,20 +369,21 @@ body.vscode-dark #diffrows, body.vscode-high-contrast:not(.vscode-high-contrast-
 #diffrows .dtag { padding: 0 8px; border-radius: 10px; background: var(--muted); color: var(--d-mute); font-size: 12px; }
 #diffrows .dwrap { overflow-x: auto; }
 #diffrows .dtable { border-collapse: collapse; font: 12px/20px ui-monospace, Consolas, "MS Gothic", monospace; min-width: 100%; }
-#diffrows .dtable th { position: static; padding: 0 8px; height: 22px; background: var(--muted); color: var(--d-mute); font: inherit; font-weight: 600; text-align: left; box-shadow: none; border-bottom: 1px solid var(--d-line); }
-#diffrows .dtable th.dnew { background: var(--d-add-num); color: #1a7f37; }
-#diffrows .dtable th.dgone { background: var(--d-del-num); color: #d1242f; text-decoration: line-through; }
+/* Its headers (the column letters, the row numbers of both workbooks, the signs) as the grid's:
+   gray, with lines; what was inserted or deleted only by the color of their text. */
+#diffrows .dtable th, #diffrows .dtable td.dnum, #diffrows .dtable td.dsign { position: static; background: var(--head); color: var(--head-text); font: 13px/20px "Yu Gothic", Meiryo, sans-serif; text-align: center; box-shadow: none; border: 1px solid var(--line); user-select: none; }
+#diffrows .dtable th { height: 22px; padding: 0 8px; font-weight: normal; }
+#diffrows .dtable th.dnew, #diffrows .dtable tr.dadd td.dnum, #diffrows .dtable tr.dadd td.dsign { color: var(--d-add-ink); font-weight: 600; }
+#diffrows .dtable th.dgone, #diffrows .dtable tr.ddel td.dnum, #diffrows .dtable tr.ddel td.dsign { color: var(--d-del-ink); font-weight: 600; }
 #diffrows .dtable td { padding: 0 8px; max-width: 320px; white-space: pre; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid color-mix(in srgb, var(--d-line) 50%, transparent); vertical-align: top; }
-#diffrows .dtable td.dnum { width: 1%; min-width: 32px; white-space: nowrap; padding: 0 6px; text-align: right; color: var(--d-mute); user-select: none; border-right: 0; }
+#diffrows .dtable td.dnum { width: 1%; min-width: 32px; white-space: nowrap; padding: 0 6px; }
 #diffrows .dtable td.dnum.dgo { cursor: pointer; }
 #diffrows .dtable td.dnum.dgo:hover { color: var(--accent); text-decoration: underline; }
-#diffrows .dtable td.dsign { width: 1%; min-width: 14px; padding: 0 2px; text-align: center; color: var(--d-mute); user-select: none; }
-#diffrows .dtable tr.dadd td { background-color: var(--d-add); }
-#diffrows .dtable tr.dadd td.dnum { background-color: var(--d-add-num); }
-#diffrows .dtable tr.dadd td.dword { background-color: var(--d-add-word); }
-#diffrows .dtable tr.ddel td { background-color: var(--d-del); }
-#diffrows .dtable tr.ddel td.dnum { background-color: var(--d-del-num); }
-#diffrows .dtable tr.ddel td.dword { background-color: var(--d-del-word); }
+#diffrows .dtable td.dsign { width: 1%; min-width: 14px; padding: 0 2px; }
+#diffrows .dtable tr.dadd td:not(.dnum):not(.dsign) { background-color: var(--d-add); }
+#diffrows .dtable tr.dadd td.dword:not(.dnum) { background-color: var(--d-add-word); }
+#diffrows .dtable tr.ddel td:not(.dnum):not(.dsign) { background-color: var(--d-del); }
+#diffrows .dtable tr.ddel td.dword:not(.dnum) { background-color: var(--d-del-word); }
 #diffrows .dtable td.dput { background-color: var(--d-add-word); }
 #diffrows .dtable td.dcut { background-color: var(--d-del-word); text-decoration: line-through; }
 #diffrows .dtable td.dvoid { background-image: repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--d-line) 60%, transparent) 4px 5px); }

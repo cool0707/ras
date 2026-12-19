@@ -127,8 +127,9 @@
     function diffTable(sheet, m) {
         const table = el("table", "dtable");
         const head = table.appendChild(el("thead")).appendChild(el("tr"));
-        head.appendChild(el("th", "dnum", ""));
-        head.appendChild(el("th", "dnum", ""));
+        // The row numbers: in the workbook compared with (前), in the one shown (後).
+        head.appendChild(el("th", "dnum", T("前", "Old"))).title = T("比較元（変更前）のブックの行番号", "The row numbers of the first workbook (before)");
+        head.appendChild(el("th", "dnum", T("後", "New"))).title = T("表示しているブック（変更後）の行番号", "The row numbers of the workbook shown (after)");
         head.appendChild(el("th", "dsign", ""));
         for (const col of m.cols) {
             const th = head.appendChild(el("th", col.n === null ? "dgone" : col.o === null ? "dnew" : null, col.n === null ? colName(col.o) : colName(col.n)));
