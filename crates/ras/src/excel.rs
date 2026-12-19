@@ -135,8 +135,9 @@ pub fn ras_location(build: &Path, module: &str, line: u32) -> Option<RasLocation
 }
 
 /// The name `Application.Run` knows `entry` (`Module.func` or `func`) by: a RAS name that VBA
-/// reserves is written with `_` after it (`write` → `write_`). Looked up in the generated
-/// modules of `build/`; `entry` itself when it is not found there.
+/// reserves is written with `_` after it (`write` → `write_`, the module `Borders` →
+/// `Borders_`). Looked up in the generated modules of `build/`; `entry` itself when it is not
+/// found there.
 pub fn vba_entry(build: &Path, codepage: u16, entry: &str) -> String {
     let (module, func) = match entry.rsplit_once('.') {
         Some((m, f)) => (Some(m), f),
@@ -151,8 +152,12 @@ pub fn vba_entry(build: &Path, codepage: u16, entry: &str) -> String {
         .filter(|p| p.extension().is_some_and(|e| e == "bas"))
         .filter(|p| {
             module.is_none_or(|m| {
-                p.file_stem()
-                    .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(m))
+                p.file_stem().is_some_and(|s| {
+                    let s = s.to_string_lossy();
+                    s.eq_ignore_ascii_case(m)
+                        || s.strip_suffix('_')
+                            .is_some_and(|s| s.eq_ignore_ascii_case(m))
+                })
             })
         })
         .collect();

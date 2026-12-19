@@ -3787,7 +3787,10 @@ function entries() {
 function findEntry(entry) {
     const lower = String(entry).toLowerCase();
     const all = entries();
-    const hit = all.find((e) => e.toLowerCase() === lower) || all.filter((e) => e.split(".")[1].toLowerCase() === lower);
+    // `Str.f` for the module `Str_` (a module named like a VBA name gets a `_`).
+    const unsuffixed = (e) => e.replace(/_\./, ".").toLowerCase();
+    const hit = all.find((e) => e.toLowerCase() === lower) || all.find((e) => unsuffixed(e) === lower)
+        || all.filter((e) => e.split(".")[1].toLowerCase() === lower);
     const name = Array.isArray(hit) ? (hit.length === 1 ? hit[0] : null) : hit;
     if (!name) throw new RasError(L(`実行する関数 \`${entry}\` が見つかりません（候補: ${all.join(", ") || "なし"}）`, `Function to run \`${entry}\` not found (candidates: ${all.join(", ") || "none"})`), 35, "RAS");
     const [m, f] = name.split(".");

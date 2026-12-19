@@ -158,6 +158,8 @@ pub fn collect(inputs: Vec<SourceInput>, config: Config, context: Context) -> Pr
     c.add_forms();
     c.add_sheet_code_names();
     c.add_module_names();
+    // After the names are in scope: the code refers to `Borders`, the VBA to `Borders_`.
+    c.rename_modules_hiding_host_names();
     for m in 0..c.prog.modules.len() {
         c.resolve_imports(m);
     }
@@ -401,6 +403,39 @@ impl Collector {
             line_starts,
             form: form.map(|f| f.1),
         });
+    }
+
+    /// A standard module named like a type of Excel, Office or VBA (`Borders.ras`, `Shapes.ras`)
+    /// or a function of VBA (`Format.ras`) hides it in the whole project: `Dim b As Borders` and
+    /// `Format$(…)` in the runtime then do not compile. Such a module gets a `_` (`Borders_`), as
+    /// a reserved word does.
+    fn rename_modules_hiding_host_names(&mut self) {
+        let mut hidden: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for def in &self.prog.classes {
+            if def.kind == ClassKind::Host
+                && matches!(
+                    def.namespace.as_deref(),
+                    None | Some("Excel" | "VBA" | "Office")
+                )
+            {
+                hidden.insert(def.name.to_lowercase());
+            }
+        }
+        for def in &self.prog.enums {
+            if def.host && !def.late_bound {
+                hidden.insert(def.name.to_lowercase());
+            }
+        }
+        for m in 0..self.prog.modules.len() {
+            let md = &self.prog.modules[m];
+            if md.kind != ModuleKind::User || md.form.is_some() || md.is_test() {
+                continue;
+            }
+            let lower = md.vba_name.to_lowercase();
+            if hidden.contains(&lower) || crate::names::is_vba_global(&lower) {
+                self.prog.modules[m].vba_name.push('_');
+            }
+        }
     }
 
     fn check_module_names(&mut self) {

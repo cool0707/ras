@@ -521,29 +521,15 @@ impl<'p> Lowerer<'p> {
         });
         self.out[mi].private_module = !has_public && md.raw_vba.is_empty();
         // VBA written as it is (spec §14.7.4): declarations go with the declarations of the
-        // module, procedures after its procedures.
+        // module, procedures after its procedures. A block that has both is split before its
+        // first procedure (a `Declare` after a procedure is a compile error).
         for raw in &md.raw_vba {
-            let has_procedure = raw.lines().any(|l| {
-                let words: Vec<String> = l
-                    .split_whitespace()
-                    .take(4)
-                    .map(str::to_ascii_lowercase)
-                    .collect();
-                let skip = words
-                    .iter()
-                    .take_while(|w| ["public", "private", "friend", "static"].contains(&w.as_str()))
-                    .count();
-                matches!(
-                    words.get(skip).map(String::as_str),
-                    Some("sub" | "function" | "property")
-                )
-            });
-            if has_procedure {
-                self.out[mi].raw_procs.push(raw.clone());
-            } else {
-                self.out[mi]
-                    .decls
-                    .push(raw.trim_matches(['\r', '\n']).to_string());
+            let (decls, procs) = split_raw_vba(raw);
+            if !decls.is_empty() {
+                self.out[mi].decls.push(decls);
+            }
+            if !procs.is_empty() {
+                self.out[mi].raw_procs.push(procs);
             }
         }
         for &e in &md.enums {
@@ -960,7 +946,9 @@ impl<'p> Lowerer<'p> {
             Type::Class(c, args) => self.class_name(*c, args),
             Type::Enum(e) => {
                 let d = &self.prog.enums[*e];
-                if d.host && !d.late_bound {
+                // Excel's `Constants` (xlLeft, xlTop, …) is not a type VBA can declare
+                // ("this automation type is not supported").
+                if d.host && !d.late_bound && !d.name.eq_ignore_ascii_case("Constants") {
                     d.name.clone()
                 } else {
                     // Private enums of other modules are not visible as a type; `Long` is equivalent.
@@ -3396,5 +3384,72 @@ fn event_proc(
         leading_comments: vec![],
         attributes: vec![],
         source: None,
+    }
+}
+
+/// Splits a `vba` block (spec §14.7.4) into its declarations and its procedures: before the
+/// line that starts the first procedure, or before the `#If` that encloses it, together with the
+/// comment lines right above it.
+pub(crate) fn split_raw_vba(raw: &str) -> (String, String) {
+    let lines: Vec<&str> = raw.trim_matches(['\r', '\n']).lines().collect();
+    let starts_procedure = |l: &str| {
+        let words: Vec<String> = l
+            .split_whitespace()
+            .take(4)
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let skip = words
+            .iter()
+            .take_while(|w| ["public", "private", "friend", "static"].contains(&w.as_str()))
+            .count();
+        matches!(
+            words.get(skip).map(String::as_str),
+            Some("sub" | "function" | "property")
+        )
+    };
+    let mut open_ifs: Vec<usize> = Vec::new();
+    let mut split = lines.len();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_start().to_ascii_lowercase();
+        if t.starts_with("#if ") {
+            open_ifs.push(i);
+        } else if t.starts_with("#end if") {
+            open_ifs.pop();
+        } else if starts_procedure(l) {
+            split = open_ifs.first().copied().unwrap_or(i);
+            break;
+        }
+    }
+    while split > 0 && split < lines.len() && lines[split - 1].trim_start().starts_with('\'') {
+        split -= 1;
+    }
+    let part = |ls: &[&str]| ls.join("\n").trim_matches(['\r', '\n']).to_string();
+    (part(&lines[..split]), part(&lines[split..]))
+}
+
+#[cfg(test)]
+mod raw_vba_tests {
+    use super::split_raw_vba;
+
+    #[test]
+    fn declarations_before_the_first_procedure_are_split_off() {
+        let raw = "\n#If VBA7 Then\nPrivate Declare PtrSafe Function F Lib \"k\" () As Long\n#Else\nPrivate Declare Function F Lib \"k\" () As Long\n#End If\n\n' reads it\nPublic Function G() As Long\n#If VBA7 Then\n    Dim h As LongPtr\n#End If\nEnd Function\n";
+        let (decls, procs) = split_raw_vba(raw);
+        assert!(
+            decls.starts_with("#If VBA7 Then") && decls.ends_with("#End If"),
+            "{decls}"
+        );
+        assert!(
+            procs.starts_with("' reads it\nPublic Function G()"),
+            "{procs}"
+        );
+        // only declarations / only procedures
+        assert_eq!(split_raw_vba("Private x As Long\n").1, "");
+        assert_eq!(split_raw_vba("Sub S()\nEnd Sub").0, "");
+        // a procedure inside #If stays with its #If
+        let (decls, procs) =
+            split_raw_vba("Private y As Long\n#If VBA7 Then\nSub S()\nEnd Sub\n#End If");
+        assert_eq!(decls, "Private y As Long");
+        assert!(procs.starts_with("#If VBA7 Then\nSub S()"), "{procs}");
     }
 }
