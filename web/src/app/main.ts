@@ -744,8 +744,8 @@ function showTrustBar() {
     const lines = [
         web.converted
             ? t(
-                  "セキュリティの警告: このブックのマクロは VBA で書かれているため、RAS に変換して動かします（試験的。変換できない処理は動きません）。信頼できるブックのときだけ有効にしてください。",
-                  "Security warning: the macros of this workbook are written in VBA: they are converted to RAS and run so (experimental; what cannot be converted does not run). Enable them only if you trust the workbook.",
+                  "セキュリティの警告: このブックのマクロは VBA で書かれているため、RAS に変換して動かします（試験的）。信頼できるブックのときだけ有効にしてください。",
+                  "Security warning: the macros of this workbook are written in VBA: they are converted to RAS and run so (experimental). Enable them only if you trust the workbook.",
               )
             : t(`セキュリティの警告: このブックにはマクロが含まれています（RAS ${web.ras} が書き込んだソース）。信頼できるブックのときだけ有効にしてください。`, `Security warning: this workbook has macros (sources written by RAS ${web.ras}). Enable them only if you trust the workbook.`),
     ];
