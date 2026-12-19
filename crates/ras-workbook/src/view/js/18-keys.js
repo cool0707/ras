@@ -1151,17 +1151,60 @@
     makeTabs();
     const side = $("side");
     if (data.diff && (total || data.diff.structure.length)) {
-        side.appendChild(el("h2", null, T("変更されたセル", "Changed cells")));
-        for (const line of data.diff.structure) side.appendChild(el("div", "structure", line));
+        const head = side.appendChild(el("div", "diffhead"));
+        head.appendChild(el("h2", null, T("変更されたセル", "Changed cells")));
+        // Written into a file by the page that holds this one (the editor, RAS on web), which
+        // knows both workbooks: as CSV, Markdown, text, JSON, or this page as HTML.
+        if (vscode) {
+            const b = head.appendChild(el("button", null, T("書き出す…", "Export…")));
+            b.type = "button";
+            b.title = T("差分をファイルに書き出す", "Write the differences into a file");
+            b.addEventListener("click", () => {
+                const r = b.getBoundingClientRect();
+                const exp = (format) => () => vscode.postMessage({ type: "exportDiff", format });
+                showMenu(r.left, r.bottom + 2, [
+                    [T("CSV（Excel で開ける表）", "CSV (a table for Excel)"), exp("csv")],
+                    [T("Markdown（シートごとの表）", "Markdown (a table for each sheet)"), exp("markdown")],
+                    [T("テキスト", "Text"), exp("text")],
+                    ["JSON", exp("json")],
+                    null,
+                    [T("HTML（このグリッドのページ）", "HTML (this grid as a page)"), exp("html")],
+                ]);
+            });
+        }
+        const lines = data.diff.lines || {};
+        // (The rows and columns inserted and deleted are listed with their sheet's cells.)
+        const ofSheets = new Set(Object.values(lines).flatMap((list) => list.map((x) => x.text)));
+        for (const line of data.diff.structure) if (!ofSheets.has(line)) side.appendChild(el("div", "structure", line));
         for (const sheet of data.sheets) {
             const list = changes[sheet.name] || [];
-            if (!list.length) continue;
+            const moved = lines[sheet.name] || [];
+            if (!list.length && !moved.length) continue;
             side.appendChild(el("div", "sheet", sheet.name));
+            // The rows and columns inserted and deleted: a click shows where; the cells deleted
+            // with them, as they were.
+            for (const x of moved) {
+                const row = el("div", "change");
+                row.textContent = x.text.replace(/^~ [^:]*: /, "");
+                row.title = x.text;
+                const at = x.c ? `${colName(x.at)}1` : `A${x.at + 1}`;
+                row.addEventListener("click", () => go(sheet.name, at));
+                side.appendChild(row);
+                if (x.removed && x.removed.length) {
+                    const box = side.appendChild(el("details", "removed"));
+                    box.appendChild(el("summary", null, T(`削除されたセル ${x.removed.length} 個`, `${x.removed.length} cells deleted`)));
+                    for (const [a, v] of x.removed) {
+                        const d = box.appendChild(el("div", null, `${a}: ${v}`));
+                        d.title = `${a}: ${v}`;
+                    }
+                }
+            }
             for (const x of list.slice(0, 500)) {
                 const row = el("div", "change");
                 row.appendChild(el("b", null, x.a));
+                if (x.from) row.appendChild(el("span", "from", `← ${x.from}`));
                 row.appendChild(document.createTextNode(`${x.before} → ${x.after}`));
-                row.title = `${x.a}: ${x.before} → ${x.after}`;
+                row.title = x.from ? `${x.a} (← ${x.from}): ${x.before} → ${x.after}` : `${x.a}: ${x.before} → ${x.after}`;
                 row.addEventListener("click", () => go(sheet.name, x.a));
                 side.appendChild(row);
             }

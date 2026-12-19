@@ -311,6 +311,39 @@
     background: var(--chrome);
 }
 
+/* The workbook compared with another, over the workbook edited. */
+.compare {
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    background: var(--chrome);
+}
+.compare[hidden] {
+    display: none;
+}
+.compare-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--line);
+}
+.compare-title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.compare-book {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+    background: var(--chrome);
+}
+
 /* The ribbon's ファイル menu, under its tab. */
 .file-menu {
     position: fixed;

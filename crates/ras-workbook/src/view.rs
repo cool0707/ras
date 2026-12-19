@@ -136,6 +136,7 @@ const JS: &str = concat!(
     include_str!("view/js/16-data.js"),
     include_str!("view/js/17-print.js"),
     include_str!("view/js/18-keys.js"),
+    include_str!("view/js/18-diffrows.js"),
     include_str!("view/js/19-customui.js"),
     include_str!("view/js/20-refresh.js"),
 );
@@ -556,12 +557,57 @@ fn data_parted(
             };
             let list = by_sheet.entry(c.sheet.clone()).or_insert_with(|| json!([]));
             if let Some(list) = list.as_array_mut() {
-                list.push(
-                    json!({ "a": c.at.a1(), "before": side(&c.before), "after": side(&c.after) }),
-                );
+                // (`bt` / `at`: the values as shown, for the rows of the differences; `bf`: the
+                // formula before.)
+                let plain = |s: &Option<diff::Side>| s.as_ref().map(diff::Side::plain).unwrap_or_default();
+                let mut x = json!({ "a": c.at.a1(), "before": side(&c.before), "after": side(&c.after), "bt": plain(&c.before), "at": plain(&c.after) });
+                if let Some(f) = c.before.as_ref().and_then(|s| s.formula.as_ref()) {
+                    x["bf"] = json!(f);
+                }
+                // (Moved by rows or columns inserted or deleted: where it was.)
+                if let Some(f) = c.from {
+                    x["from"] = json!(f.a1());
+                }
+                list.push(x);
             }
         }
-        json!({ "before": before, "structure": diff::structure_lines(d), "changes": by_sheet })
+        // The rows and columns inserted and deleted, by sheet, for the headers of the grid:
+        // `{ c: columns, ins, at, n, text, removed: [[address, before]] }` (`at` 0-based, in the
+        // workbook shown).
+        let mut lines = serde_json::Map::new();
+        let texts = diff::structure_lines(d);
+        for (s, text) in d.structure.iter().zip(&texts) {
+            if let diff::Structure::Lines {
+                sheet,
+                columns,
+                inserted,
+                at,
+                count,
+                from,
+                removed,
+            } = s
+            {
+                let list = lines.entry(sheet.clone()).or_insert_with(|| json!([]));
+                if let Some(list) = list.as_array_mut() {
+                    let removed: Vec<Json> = removed
+                        .iter()
+                        .take(500)
+                        .map(|(a, s)| json!([a.a1(), diff::Side::shown(s), s.plain()]))
+                        .collect();
+                    list.push(json!({ "c": columns, "ins": inserted, "at": at, "n": count, "from": from, "text": text, "removed": removed }));
+                }
+            }
+        }
+        // The sheets added: their rows are all new.
+        let added: Vec<&String> = d
+            .structure
+            .iter()
+            .filter_map(|s| match s {
+                diff::Structure::SheetAdded(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        json!({ "before": before, "structure": texts, "changes": by_sheet, "lines": lines, "added": added })
     });
     // The names defined, for the name box and "ジャンプ" (F5): those of a sheet with its name,
     // with their comments ("名前の管理").
