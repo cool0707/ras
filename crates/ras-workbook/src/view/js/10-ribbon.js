@@ -1654,11 +1654,11 @@
         group(viewTab, T("ウィンドウ", "Window"));
         button("freeze", { icon: "freeze", label: T("ウィンドウ枠の\n固定", "Freeze\nPanes"), large: true, cls: "two", edits: true, menu: (anchor) => openFreeze(anchor) });
         button("split", { icon: "split", label: T("分割", "Split"), large: true, title: T("分割: ウィンドウを選択したセルの上と左で分割します（もう一度押すと分割を解除します）", "Split: splits the window above and to the left of the selected cell (press again to remove the split)"), edits: true, act: () => toggleSplit() });
-        // マクロ (RAS on web, as Excel's 表示 > マクロ and 開発 > Visual Basic): the page that holds
+        // マクロ (RAS on web, as Excel's 表示 > マクロ; コード stands for 開発 > Visual Basic): the page that holds
         // this one lists the macros and shows the code editor.
         if (window.RAS_FILE_MENU && vscode) {
             group(viewTab, T("マクロ", "Macros"));
-            button("visualBasic", { icon: "code", label: "Visual Basic", large: true, title: T("Visual Basic: マクロのソースを編集します（Alt+F11）", "Visual Basic: edits the sources of the macros (Alt+F11)"), act: () => vscode.postMessage({ type: "shortcut", key: "vbe" }) });
+            button("code", { icon: "code", label: T("コード", "Code"), large: true, title: T("コード: マクロのソースを編集します（Alt+F11）", "Code: edits the sources of the macros (Alt+F11)"), act: () => vscode.postMessage({ type: "shortcut", key: "vbe" }) });
             button("macros", { icon: "macros", label: T("マクロ", "Macros"), large: true, title: T("マクロ: 実行するマクロを一覧から選びます（Alt+F8）", "Macros: chooses a macro to run from the list (Alt+F8)"), act: () => vscode.postMessage({ type: "shortcut", key: "macros" }) });
         }
 

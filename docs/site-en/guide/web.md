@@ -61,9 +61,9 @@ The edits made on the page (undo and redo too), and the workbook as the macros c
 
 “Compare with Another Workbook…” of “File” shows what differs between the workbook chosen (before) and the one open (as it is now; after), compared as [`ras book diff`](book.md#comparing-ras-book-diff) does. It opens at the rows of the differences, as GitHub shows a diff (a changed row as its old line, −, red, over its new line, +, green); [Grid] in the list on the right shows the grid with the changed cells marked (the headers of inserted rows and columns green, a red line on the headers where rows and columns were deleted). “Swap” compares the other way, and “Export…” downloads the differences as a CSV, Markdown, text, JSON or HTML file. The comparison is read-only; “Close” goes back to editing.
 
-### Editing the sources of the macros (Visual Basic)
+### Editing the sources of the macros (Code)
 
-As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the spot. Open the editor with “Visual Basic” on the title bar, View > Visual Basic of the ribbon, or Alt+F11.
+As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the spot. Open the editor with “Code” on the title bar, View > Code of the ribbon, or Alt+F11.
 
 - The editor is shown left of the workbook, or in a tab of its own. Switch with the button at the top right of the editor: it opens that way from then on (drag the border to change its width beside the workbook).
 - It is the playground's editor, with completion, hovers, problems and the form designer. “Immediate” below shows the output of `debug.print` and the errors (click the `src/…:line` of an error to go to the line). “VBA” shows the VBA written into the workbook when it is saved.

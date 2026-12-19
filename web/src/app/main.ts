@@ -479,7 +479,7 @@ function openFileMenu(frame: Window, x: number, y: number) {
         item(t(`編集の記録を保存（${recording.lines.filter(Boolean).length} 手順）`, `Save the Edits Recorded (${recording.lines.filter(Boolean).length} steps)`), "", () => void saveRecording(), !book || (!recording.lines.length && !recording.pending)),
         sep(),
         item(t("マクロ…", "Macros…"), "Alt+F8", () => void runMacro(), !program),
-        item(t("Visual Basic（コードの編集）", "Visual Basic (Edit the Code)"), "Alt+F11", () => vbe.open(), !book),
+        item(t("コード（マクロのソースの編集）", "Code (Edit the Sources of the Macros)"), "Alt+F11", () => vbe.open(), !book),
     ];
     if (macroFiles.size) items.push(item(t(`マクロが作ったファイル（${macroFiles.size}）…`, `Files the macros made (${macroFiles.size})…`), "", () => void downloadFiles()));
     items.push(

@@ -913,7 +913,7 @@ async function main() {
     renderLayout();
     if (!host()) {
         gone();
-        note(t("このページは、RAS on web のブックのページ（［表示］>［Visual Basic］、Alt+F11）から開きます。", "This page is opened from a workbook's page of RAS on web (View > Visual Basic, Alt+F11)."));
+        note(t("このページは、RAS on web のブックのページ（［表示］>［コード］、Alt+F11）から開きます。", "This page is opened from a workbook's page of RAS on web (View > Code, Alt+F11)."));
         return;
     }
     post({ type: "ready" });
