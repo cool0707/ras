@@ -13,13 +13,13 @@ pub(super) enum Expr {
     Ident(String, Option<char>),
     /// `obj.name`; `None` is the object of the enclosing `With`.
     Member(Option<Box<Expr>>, String),
-    Bang,
     Call(Box<Expr>, Vec<Arg>),
     Unary(&'static str, Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     Paren(Box<Expr>),
     New(String),
-    TypeOf,
+    /// `TypeOf x Is T`
+    TypeOf(Box<Expr>, TypeName),
     /// `[A1:B3]` / `[SUM(A1:A3)]`: the shorthand of `Evaluate` (`` fx`A1:B3` ``, spec §2.7).
     Formula(String),
 }
@@ -103,6 +103,23 @@ pub(super) enum StmtKind {
     },
     Exit(String),
     GoTo(String),
+    /// `break to<Label>;`: what `jumps` makes of a `GoTo` to a label further down.
+    Break(String),
+    /// `continue again<Label>;` (what `jumps` makes of a `GoTo` to a label further up), or
+    /// `continue;` of the loop around (a `GoTo` to the label that ends its body).
+    Continue(Option<String>),
+    GoSub(String),
+    Return,
+    /// `Resume`, `Resume Next`, `Resume label`.
+    Resume(Resume),
+    /// `On n GoTo a, b` / `On n GoSub a, b`.
+    OnGoTo {
+        subject: Expr,
+        labels: Vec<String>,
+        gosub: bool,
+    },
+    /// `Stop`: a pause under the debugger.
+    Stop,
     /// `ReDim [Preserve] a(1 To n), b(m)`: each array and its bounds.
     ReDim {
         preserve: bool,
@@ -112,6 +129,8 @@ pub(super) enum StmtKind {
     OnErrorResumeNext,
     OnErrorGoTo0,
     OnErrorGoTo(String),
+    /// `On Error GoTo -1`: the handler running is over.
+    OnErrorReset,
     Label(String),
     /// A statement of the files opened by number (`Open`, `Print #` …): the RAS function and
     /// its arguments; with `result`, `result = func(args)` (`Line Input #`).
@@ -124,6 +143,13 @@ pub(super) enum StmtKind {
     Todo(String),
     /// Only a comment.
     Nothing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Resume {
+    Same,
+    Next,
+    Label(String),
 }
 
 #[derive(Clone, Debug)]

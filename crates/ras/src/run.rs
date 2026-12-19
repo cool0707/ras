@@ -273,6 +273,12 @@ pub struct RunArgs {
     /// 変更されたセルの差分を出力しない
     #[arg(long)]
     pub no_diff: bool,
+    /// プロジェクトの代わりに、ブック（.xlsm など）の VBA を RAS に変換して実行する（試験的。変換できない文は、そこでエラーになる）
+    #[arg(long, value_name = "BOOK")]
+    pub vba: Option<std::path::PathBuf>,
+    /// --vba で変換したプロジェクトを書き出すフォルダー（省略時は一時フォルダー）
+    #[arg(long, value_name = "DIR", requires = "vba")]
+    pub vba_dir: Option<std::path::PathBuf>,
 }
 
 /// A sheet and a range (`Sheet1!A1:B2`, `'My sheet'!A1`) of an `--event`.

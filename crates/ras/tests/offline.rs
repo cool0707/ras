@@ -7455,3 +7455,382 @@ fn book_replay_plays_a_recording_again_and_checks_it() {
     assert_ne!(code, 0);
     assert!(err.contains("3 行目"), "{err}");
 }
+
+/// A workbook with hand-written standard modules, and hand-written code in the modules of
+/// its sheet and of the workbook.
+fn vba_book(modules: &[(&str, &str)], documents: &[(&str, &str)]) -> Vec<u8> {
+    let book = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Sheet1"]);
+    let req = ras_ovba::PackRequest {
+        book: "Book.xlsm".into(),
+        output: Some("Book.xlsm".into()),
+        modules: modules
+            .iter()
+            .map(|(name, code)| ras_ovba::VbaModule {
+                name: name.to_string(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: format!(
+                    "Attribute VB_Name = \"{name}\"\r\n{}",
+                    code.replace('\n', "\r\n")
+                ),
+            })
+            .collect(),
+        document_code: documents
+            .iter()
+            .map(|(name, code)| ras_ovba::DocumentCode {
+                code_name: name.to_string(),
+                code: code.replace('\n', "\r\n"),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    ras_ovba::pack_bytes(&req, book).unwrap().0
+}
+
+#[test]
+fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
+    if !has_node() {
+        return;
+    }
+    let dir = temp_dir("run-vba");
+    let book = vba_book(
+        &[
+        (
+            "Report",
+            "Option Explicit\n\nPublic Sub Main()\n    Dim ws As Worksheet, i As Long, total As Double\n    Dim dict As Object, data As Variant, key As Variant\n    Set ws = ThisWorkbook.Worksheets(\"Sheet1\")\n    For i = 1 To 4\n        ws.Cells(i, 1).Value = \"K\" & (i Mod 2)\n        ws.Cells(i, 2) = i * 1.5\n    Next i\n    Set dict = CreateObject(\"Scripting.Dictionary\")\n    data = ws.Range(\"A1:B4\").Value\n    For i = LBound(data, 1) To UBound(data, 1)\n        dict(data(i, 1)) = dict(data(i, 1)) + data(i, 2)\n        total = total + data(i, 2)\n    Next i\n    For Each key In dict.Keys\n        Debug.Print key & \"=\" & dict(key)\n    Next key\n    Debug.Print \"total \" & Twice(total)\nEnd Sub\n\nPublic Sub Quits()\n    Debug.Print \"before\"\n    End\n    Debug.Print \"after\"\nEnd Sub\n",
+        ),
+        (
+            "Util",
+            "Public Function Twice(ByVal x As Double) As Double\n    Twice = x * 2\nEnd Function\n",
+        ),
+        ],
+        &[
+            (
+                "Sheet1",
+                "Private Sub Worksheet_Change(ByVal Target As Range)\n    If Target.Address = \"$D$1\" Then Range(\"E1\").Value = Twice(Target.Value)\nEnd Sub\n",
+            ),
+            (
+                "ThisWorkbook",
+                "Private Sub Workbook_Open()\n    Debug.Print \"opened \" & Me.Name\nEnd Sub\n",
+            ),
+        ],
+    );
+    std::fs::write(dir.join("Legacy.xlsm"), &book).unwrap();
+    let out_dir = dir.join("converted");
+    let out_arg = out_dir.to_str().unwrap();
+
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--vba",
+            "Legacy.xlsm",
+            "--vba-dir",
+            out_arg,
+            "Report.Main",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("K1=6\nK0=9\ntotal 30\n"), "{out}");
+    assert!(out.contains("  B4\t（空） → 6"), "{out}");
+    assert!(
+        err.contains("プロシージャ 5 個（うち一部が動かないもの 1 個、動かないもの 0 個）"),
+        "{err}"
+    );
+    assert!(err.contains("Report.Quits: `End` は動きません"), "{err}");
+    // The workbook itself is not written, and the project is where it was asked for.
+    assert_eq!(std::fs::read(dir.join("Legacy.xlsm")).unwrap(), book);
+    assert!(out_dir.join("src/Report.ras").is_file());
+    assert!(!dir.join("ras.toml").exists());
+
+    // The event procedures of the sheet and of the workbook are its handlers.
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--vba",
+            "Legacy.xlsm",
+            "--vba-dir",
+            out_arg,
+            "--event",
+            "open",
+            "--event",
+            "enter:Sheet1!D1=21",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("opened Legacy.xlsm\n"), "{out}");
+    assert!(out.contains("  E1\t（空） → 42"), "{out}");
+
+    // What could not be converted raises an error where it stands; what precedes it has run.
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--vba",
+            "Legacy.xlsm",
+            "--vba-dir",
+            out_arg,
+            "Report.Quits",
+        ],
+    );
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(out.contains("before\n"), "{out}");
+    assert!(!out.contains("after\n"), "{out}");
+    assert!(
+        format!("{out}{err}").contains("変換できないため実行できません"),
+        "{out}{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `ras run --vba` runs what the blocks of RAS cannot say (spec §14.10.12): a `GoTo` in any
+/// direction and into a block, `GoSub` / `Return`, `On … GoTo`, `On Error` with `Resume`.
+#[test]
+fn run_vba_runs_jumps_and_error_handlers() {
+    if !has_node() {
+        return;
+    }
+    let dir = temp_dir("run-vba-jumps");
+    let module = r#"Option Explicit
+Option Base 1
+
+#If Mac Then
+Private Const PLATFORM As String = "mac"
+#Else
+Private Const PLATFORM As String = "win"
+#End If
+
+Private Totals(3) As Long
+
+Public Sub Jumps()
+    Dim i As Long, n As Long, s As String
+Again:
+    n = n + 1
+    If n < 3 Then GoTo Again
+    Debug.Print "n="; n
+    For i = 1 To 5
+        If i Mod 2 = 0 Then GoTo NextI
+        s = s & i
+NextI:
+    Next i
+    Debug.Print s
+    For i = 1 To 5
+        If i = 2 Then GoTo Skip
+        If i = 4 Then Exit For
+        s = s & "-" & i
+Skip:
+        s = s & "."
+    Next i
+    Debug.Print s
+    GoTo Inside
+    If n > 100 Then
+        Debug.Print "never"
+Inside:
+        Debug.Print "inside"
+    End If
+    GoSub Hello
+    GoSub Hello
+    On n GoTo L1, L2, L3
+    Debug.Print "no"
+L1: Debug.Print "L1"
+L2: Debug.Print "L2"
+L3: Debug.Print "L3"
+    Totals(3) = 7
+    Debug.Print PLATFORM; LBound(Totals); Totals(3)
+    Debug.Print Year(#3/5/2024#)
+    Exit Sub
+Hello:
+    Debug.Print "hello"
+    Return
+End Sub
+
+Public Function SafeDiv(ByVal a As Double, ByVal b As Double) As Double
+    On Error GoTo Failed
+    SafeDiv = a / b
+Done:
+    Debug.Print "cleanup"
+    Exit Function
+Failed:
+    Debug.Print "error "; Err.Number
+    SafeDiv = -1
+    Resume Done
+End Function
+
+Public Sub Errors()
+    Dim x As Double, k As Long, tries As Long
+    Debug.Print SafeDiv(6, 3)
+    Debug.Print SafeDiv(1, 0)
+    On Error Resume Next
+    x = 1 / k
+    If Err.Number <> 0 Then Debug.Print "skipped "; Err.Number
+    On Error GoTo 0
+    On Error GoTo Failed
+    x = 1 / k
+    Debug.Print "after Resume Next"
+    k = 2
+    x = 8 / (k - 2 + tries)
+    Debug.Print "x="; x
+    x = 1 / (k - 2)
+    Debug.Print "not reached"
+    Exit Sub
+Failed:
+    Debug.Print "handler "; Err.Number
+    If k = 0 Then
+        Resume Next
+    ElseIf tries = 0 Then
+        tries = 4
+        Resume
+    Else
+        Resume Fin
+    End If
+Fin:
+    Debug.Print "fin"
+    On Error GoTo 0
+    x = 1 / (k - 2)
+End Sub
+"#;
+    let book = vba_book(&[("Legacy", module)], &[]);
+    std::fs::write(dir.join("Legacy.xlsm"), &book).unwrap();
+    let out_dir = dir.join("converted");
+    let out_arg = out_dir.to_str().unwrap();
+    let run = |entry: &str| {
+        ras(
+            &dir,
+            &["run", "--vba", "Legacy.xlsm", "--vba-dir", out_arg, entry],
+        )
+    };
+
+    let (code, out, err) = run("Legacy.Jumps");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("プロシージャ 3 個（うち一部が動かないもの 0 個、動かないもの 0 個）"),
+        "{err}"
+    );
+    assert!(
+        out.contains("n=3\n135\n135-1..-3.\ninside\nhello\nhello\nL3\nwin17\n2024\n"),
+        "{out}"
+    );
+    assert!(!out.contains("never") && !out.contains("no\n"), "{out}");
+
+    // The error that no handler takes ends the run with its number, after the rest ran.
+    let (code, out, err) = run("Legacy.Errors");
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(
+        out.contains(
+            "cleanup\n2\nerror 11\ncleanup\n-1\nskipped 11\nhandler 11\nafter Resume Next\nhandler 11\nx=2\nhandler 11\nfin\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("not reached"), "{out}");
+    assert!(format!("{out}{err}").contains("11"), "{out}{err}");
+
+    // A procedure without such statements stays blocks; one with them is a state machine.
+    let text = std::fs::read_to_string(out_dir.join("src/Legacy.ras")).unwrap();
+    assert!(text.contains("switch (pc) {"), "{text}");
+    assert!(
+        text.contains("    try {\n        result = a / b;\n    } catch (e) {"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The VBA of `tools/standin-check/vba` (what `Check-StandIn.ps1 -Only vba` runs in Excel)
+/// run by `ras run --vba` prints what `expected.txt` says Excel prints (spec §14.10.12). The
+/// lines are compared without white space: `debug.print` of the run on JavaScript does not
+/// space numbers and columns as VBA does.
+#[test]
+fn run_vba_prints_what_excel_prints() {
+    if !has_node() {
+        return;
+    }
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/standin-check/vba");
+    let mut modules: Vec<(String, String)> = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(&here)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "bas"))
+        .collect();
+    names.sort();
+    for p in names {
+        let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+        let body = text
+            .lines()
+            .filter(|l| !l.starts_with("Attribute VB_Name"))
+            .map(|l| format!("{l}\n"))
+            .collect::<String>();
+        let name = p.file_stem().unwrap().to_string_lossy().to_string();
+        modules.push((name, body));
+    }
+    let refs: Vec<(&str, &str)> = modules
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_str()))
+        .collect();
+    let dir = temp_dir("run-vba-excel");
+    std::fs::write(dir.join("Book.xlsm"), vba_book(&refs, &[])).unwrap();
+    let out_dir = dir.join("converted");
+    let expected = std::fs::read_to_string(here.join("expected.txt")).unwrap();
+    let mut entries: Vec<(String, Vec<String>)> = Vec::new();
+    for line in expected.lines().filter(|l| !l.starts_with('#')) {
+        match line.strip_prefix("== ") {
+            Some(entry) => entries.push((entry.to_string(), Vec::new())),
+            None => entries.last_mut().unwrap().1.push(line.to_string()),
+        }
+    }
+    let known: Vec<(String, usize)> = std::fs::read_to_string(here.join("known.txt"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let mut parts = l.split_whitespace();
+            let entry = parts.next().unwrap().to_string();
+            (entry, parts.next().unwrap().parse().unwrap())
+        })
+        .collect();
+    let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let mut wrong = Vec::new();
+    for (entry, want) in &entries {
+        let (_, out, err) = ras(
+            &dir,
+            &[
+                "run",
+                "--vba",
+                "Book.xlsm",
+                "--vba-dir",
+                out_dir.to_str().unwrap(),
+                "--json",
+                entry,
+            ],
+        );
+        let report: serde_json::Value = match serde_json::from_str(&out) {
+            Ok(r) => r,
+            Err(_) => {
+                wrong.push(format!("{entry}: {out}{err}"));
+                continue;
+            }
+        };
+        let mut got: Vec<String> = report["printed"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .flat_map(|l| l.as_str().unwrap_or_default().split('\n'))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(code) = report["error"]["code"].as_i64() {
+            got.push(format!("error {code}"));
+        }
+        let same = got.len() == want.len()
+            && got.iter().zip(want).enumerate().all(|(i, (a, b))| {
+                squeeze(a) == squeeze(b) || known.contains(&(entry.clone(), i + 1))
+            });
+        if !same {
+            wrong.push(format!(
+                "{entry}\n  want: {want:?}\n  got:  {got:?}\n  {}",
+                report["error"]
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

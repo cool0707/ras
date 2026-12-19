@@ -543,11 +543,11 @@ fn file_statements_convert_to_the_file_functions() {
     let m = convert(FILE_IO, &Target::Standard, &[]);
     println!("{}\n{:?}", m.text, m.todos);
     // `Print #3, "a", "b"` (tab positions) is left as a TODO; after `(` and `,` a `#…#` with
-    // a date in it is still a date literal (left as a TODO as before), not a file number.
-    assert_eq!(m.todos.len(), 2, "{:?}", m.todos);
+    // a date in it is still a date literal, not a file number.
+    assert_eq!(m.todos.len(), 1, "{:?}", m.todos);
     assert!(m.todos[0].1.contains("Print #"), "{:?}", m.todos);
-    assert!(m.todos[1].1.contains("日付リテラル"), "{:?}", m.todos);
     for want in [
+        "debug.print(dateDiff(\"d\", dateSerial(2020, 1, 2), dateSerial(2020, 1, 3)));",
         "f = freeFile();",
         "fileOpen(f, path, forOutput);",
         "printLine(f, \"name\", 1);",
@@ -735,14 +735,17 @@ High2:
 End Function
 
 Public Sub Back()
+    GoSub Again
+    Debug.Print Level.lvHigh, lvLow
+    Exit Sub
 Again:
     If Elapsed(0) < 0 Then GoTo Again
-    Debug.Print Level.lvHigh, lvLow
+    Return
 End Sub
 "#;
 
 /// The take-over keeps as VBA what RAS cannot express (spec §14.7.4): a `Declare`, the
-/// procedure that calls it, a procedure with a backward `GoTo`.
+/// procedure that calls it, a procedure with `GoSub`.
 #[test]
 fn what_ras_cannot_express_stays_vba() {
     let m = ras_compiler::vba2ras::convert_keeping(API_MODULE, &Target::Standard, &[], &[]);
@@ -807,7 +810,7 @@ fn a_class_with_events_converts() {
 /// (`OnSheetActivate`) gets another VBA name.
 #[test]
 fn a_workbook_open_with_resume_stays_vba() {
-    let vba = "Private Sub Workbook_Open()\n    On Error GoTo Failed\n    Debug.Print 1\nDone:\n    Exit Sub\nFailed:\n    Resume Done\nEnd Sub\n\nPrivate Sub Workbook_SheetActivate(ByVal Sh As Object)\n    Debug.Print Sh.Name\nEnd Sub\n";
+    let vba = "Private Sub Workbook_Open()\n    On Error GoTo Failed\n    Debug.Print 1\nDone:\n    Exit Sub\nFailed:\n    Resume\nEnd Sub\n\nPrivate Sub Workbook_SheetActivate(ByVal Sh As Object)\n    Debug.Print Sh.Name\nEnd Sub\n";
     let target = Target::Document {
         code_name: "ThisWorkbook",
         workbook: true,
@@ -902,4 +905,106 @@ fn a_bitwise_and_compared_with_a_number() {
         out.contains("Optional ByVal ws As Worksheet = Nothing"),
         "{out}"
     );
+}
+
+const JUMPS: &str = r#"Option Explicit
+
+Public Function Retry(ByVal limit As Long) As Long
+    Dim n As Long
+Again:
+    n = n + 1
+    If n < limit Then GoTo Again
+    Retry = n
+End Function
+
+Public Function Odd(ByVal upTo As Long) As String
+    Dim i As Long, j As Long, s As String
+    For i = 1 To upTo
+        If i Mod 2 = 0 Then GoTo NextI
+        s = s & i
+NextI:
+    Next i
+    For i = 1 To upTo
+        If i = 2 Then GoTo Skip
+        Do
+            j = j + 1
+            If j > 3 Then Exit For
+        Loop While j Mod 2 = 1
+        s = s & "-"
+Skip:
+        s = s & "."
+    Next i
+    Odd = s
+End Function
+
+Public Function SafeDiv(ByVal a As Double, ByVal b As Double) As Double
+    On Error GoTo Failed
+    SafeDiv = a / b
+Done:
+    Debug.Print "done"; a, b
+    Exit Function
+Failed:
+    SafeDiv = -1
+    Resume Done
+End Function
+
+Public Sub Cleanup(ByVal ws As Object, ByVal rs As Object)
+    On Error GoTo Finish
+    ws.Unprotect
+    Stop
+Finish:
+    If TypeOf ws Is Worksheet Then Debug.Print rs!Total, #1/2/2024#
+End Sub
+"#;
+
+/// `GoTo` to a label further up is a loop, to the label that ends the body of a loop a
+/// `continue`, to one further down a block (spec §14.7.3); `On Error GoTo` with `Resume
+/// <label>`, and without `Exit Sub`, are try statements; `Exit For` across another loop takes
+/// the label of its loop.
+#[test]
+fn jumps_and_handlers_become_blocks() {
+    let m = convert(JUMPS, &Target::Standard, &[]);
+    println!("{}", m.text);
+    assert!(m.todos.is_empty(), "{:?}", m.todos);
+    for want in [
+        "    againAgain: while (true) {\n        n = n + 1;\n        if (n < limit) {\n            continue againAgain;\n        }\n        break;\n    }",
+        "        if (i % 2 == 0) {\n            continue;\n        }",
+        "    loop1: for (i = 1; i <= upTo; i++) {\n        toSkip: do {",
+        "                    break loop1;",
+        // (`Resume Done` clears `Err`.)
+        "    try {\n        result = a / b;\n    } catch (e) {\n        result = -1;\n        err.clear();\n    }\n    debug.print(`done${a}${vbTab}${b}`);",
+        "    try {\n        ws.unprotect();\n        debugger;\n    } catch (e) {\n    }\n    if (ws instanceof Excel.Worksheet) {",
+        "debug.print(rs[\"Total\"], dateSerial(2024, 1, 2));",
+    ] {
+        assert!(m.text.contains(want), "missing `{want}` in\n{}", m.text);
+    }
+    let (diags, files) = compile(&[("Jumps", &m.text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    let vba = code(&files, "Jumps");
+    assert!(vba.contains("Public Function Retry("), "{vba}");
+}
+
+/// Run as it is (spec §14.10.12): what the blocks cannot say is a state machine, and
+/// conditional compilation is decided as Excel for Windows decides it.
+#[test]
+fn what_blocks_cannot_say_runs_as_a_state_machine() {
+    let vba = "Option Explicit\n\n#If Win64 Then\nPrivate Const BITS As Long = 64\n#Else\nPrivate Const BITS As Long = 32\n#End If\n\nPublic Sub Main()\n    Dim n As Long\n    GoTo Inside\n    Do While n < 3\n        n = n + 1\nInside:\n        GoSub Show\n    Loop\n    Exit Sub\nShow:\n    Debug.Print n; BITS\n    Return\nEnd Sub\n\nPublic Sub Plain()\n    Debug.Print 1\nEnd Sub\n";
+    let m = ras_compiler::vba2ras::convert_running(vba, &Target::Standard, &[], &[]);
+    println!("{}", m.text);
+    assert!(m.stubs.is_empty() && m.todos.is_empty(), "{:?}", m.todos);
+    for want in [
+        "const BITS: int = 64;",
+        "    let pc: int = 0;\n    let returns: int[] = [];\n    flow: while (true) {\n        switch (pc) {",
+        "                returns.push(",
+        "                pc = returns.pop();\n                continue flow;",
+        "export function Plain() {\n    debug.print(1);\n}",
+    ] {
+        assert!(m.text.contains(want), "missing `{want}` in\n{}", m.text);
+    }
+    assert!(!m.text.contains("BITS: int = 32"), "{}", m.text);
+    let (diags, _) = compile(&[("Main", &m.text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    // Read to be corrected by hand, the same statements are TODO comments.
+    let plain = convert(vba, &Target::Standard, &[]);
+    assert!(!plain.todos.is_empty() && !plain.text.contains("switch (pc)"));
 }

@@ -43,6 +43,7 @@ pub mod sizing;
 mod snapshot;
 pub mod spec;
 mod validate;
+pub mod vbarun;
 pub mod vbdiff;
 pub mod workspace;
 

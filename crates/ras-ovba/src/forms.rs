@@ -40,6 +40,11 @@ pub fn read_user_forms(bin: &[u8]) -> Result<Vec<UserForm>, OvbaError> {
 /// [`OvbaError::Protected`].
 pub fn unpack_user_forms(book: &Path) -> Result<Vec<UserForm>, OvbaError> {
     let bytes = std::fs::read(book).map_err(crate::pack::map_open_error)?;
+    unpack_user_forms_bytes(bytes)
+}
+
+/// [`unpack_user_forms`] of the bytes of a workbook.
+pub fn unpack_user_forms_bytes(bytes: Vec<u8>) -> Result<Vec<UserForm>, OvbaError> {
     let mut package = Package::open(bytes)?;
     let layout = opc::analyze(&mut package)?;
     let Some(part) = &layout.vba_part else {
