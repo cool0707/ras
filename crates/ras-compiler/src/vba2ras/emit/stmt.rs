@@ -183,6 +183,9 @@ impl Emitter<'_> {
                 let r = self
                     .for_head(var, from, to, step.as_ref(), declared)
                     .map(|(init, cond, next)| format!("for ({init}; {cond}; {next})"));
+                for (name, value) in std::mem::take(&mut self.for_temps) {
+                    self.line(format!("const {name}: any = {value};"));
+                }
                 match r {
                     Ok(head) => {
                         let label = self.enter_loop(body, true);
@@ -495,6 +498,44 @@ impl Emitter<'_> {
         let v = self.lvalue(var)?;
         let (f, _) = self.expr(from)?;
         let (t, _) = self.expr(to)?;
+        // Run as it is: VBA evaluates the end and the step once, before the loop (the body may
+        // change what they are made of).
+        let literal = |e: &Expr| {
+            matches!(e, Expr::Num(..))
+                || matches!(e, Expr::Unary("-", x) if matches!(**x, Expr::Num(..)))
+        };
+        let t = if self.run && !literal(to) {
+            self.for_n += 1;
+            let name = format!("forTo{}", self.for_n);
+            self.for_temps.push((name.clone(), t));
+            name
+        } else {
+            t
+        };
+        let step_temp = match step {
+            Some(st) if self.run && !literal(st) => {
+                let (sv, _) = self.expr(st)?;
+                let name = format!("forStep{}", self.for_n.max(1));
+                self.for_n += 1;
+                self.for_temps.push((name.clone(), sv));
+                Some(name)
+            }
+            _ => None,
+        };
+        if let Some(sv) = step_temp {
+            return Ok((
+                init(&v, &f, declared),
+                format!("({sv} >= 0 && {v} <= {t}) || ({sv} < 0 && {v} >= {t})"),
+                format!("{v} += {sv}"),
+            ));
+        }
+        fn init(v: &str, f: &str, declared: bool) -> String {
+            if declared {
+                format!("{v} = {f}")
+            } else {
+                format!("let {v} = {f}")
+            }
+        }
         let init = if declared {
             format!("{v} = {f}")
         } else {

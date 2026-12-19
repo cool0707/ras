@@ -191,7 +191,21 @@ export function vbaText(rvpValue: any): string {
     if (isNull(rvpValue)) {
         return "";
     }
+    // (`Err`: its default member, `Number`.)
+    if (typeName(rvpValue) == "ErrObject") {
+        return cStr(rvpValue.number);
+    }
     return `${rvpValue}`;
+}
+
+/** `Error(n)`: the message of the error `n`, as VBA has it. */
+export function vbaError(rvpNumber: any): string {
+    try {
+        err.raise(cLng(rvpNumber));
+    } catch (rvpError) {
+        return rvpError.description;
+    }
+    return "";
 }
 
 /** `Like` under `Option Compare Text`: without case, width and kana. */

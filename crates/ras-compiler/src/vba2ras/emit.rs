@@ -157,6 +157,10 @@ pub(super) struct Emitter<'a> {
     pub(super) implicit: HashSet<String>,
     /// `Option Compare Text`, run as it is: strings are compared as text (`vbaTextCompare`).
     pub(super) compare_text: bool,
+    /// What the `For` just read evaluates once before its loop (run as it is): the end and
+    /// the step that are not numbers, each a temporary (name, value).
+    pub(super) for_temps: Vec<(String, String)>,
+    pub(super) for_n: usize,
 }
 
 impl<'a> Emitter<'a> {
@@ -233,6 +237,8 @@ impl<'a> Emitter<'a> {
             spans: Vec::new(),
             implicit: HashSet::new(),
             compare_text: false,
+            for_temps: Vec::new(),
+            for_n: 0,
         }
     }
 
@@ -514,7 +520,7 @@ impl<'a> Emitter<'a> {
             Some(t) => self.type_of(&t.name),
             None => match suffix {
                 Some('$') => "string".into(),
-                Some('%') if self.exact_integer => "short".into(),
+                Some('%') if self.exact_integer || self.run => "short".into(),
                 Some('%') => "int".into(),
                 Some('&') => "int".into(),
                 Some('!') => "float".into(),
@@ -574,7 +580,8 @@ impl<'a> Emitter<'a> {
             // VBA's 16-bit Integer overflows at 32767; `int` keeps the code working (the
             // parameters of event procedures and of their handlers keep `short`, their
             // declaration must match).
-            "integer" if self.exact_integer => "short".into(),
+            // (Run as it is: VBA's `Integer` as it is, its overflow and `TypeName` with it.)
+            "integer" if self.exact_integer || self.run => "short".into(),
             "integer" => "int".into(),
             "byte" => "byte".into(),
             "single" => "float".into(),
@@ -2114,7 +2121,9 @@ impl<'a> Emitter<'a> {
                     let t = self.dimensioned(t, &p.name);
                     // (VBA does not tell `Result` from `result`: a variable of that name
                     // declared in the body counts.)
-                    let mut declared = self.locals.contains_key("result");
+                    // (Nor a variable of the module: the function would not see it any more.)
+                    let mut declared = self.locals.contains_key("result")
+                        || self.module_vars.contains_key("result");
                     each_stmt(&p.body, &mut |s| {
                         if let StmtKind::Dim { vars, .. } | StmtKind::Const(vars) = &s.kind {
                             declared |= vars.iter().any(|v| v.name.eq_ignore_ascii_case("result"));

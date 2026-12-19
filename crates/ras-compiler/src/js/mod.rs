@@ -1300,6 +1300,8 @@ impl<'p> Gen<'p> {
                     let v = self.coerce_store(d, &p.ty);
                     out.push(format!("{name} = {v}"));
                 }
+                // (An `any` left out stays missing: VBA's `IsMissing` of a `Variant`.)
+                None if p.optional && matches!(p.ty, Type::Any | Type::CellValue) => out.push(name),
                 None if p.optional => {
                     let z = self.zero(&p.ty);
                     out.push(format!("{name} = {z}"));

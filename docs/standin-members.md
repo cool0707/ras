@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Graphic`・`Excel.HeaderFooter`・`Excel.Page`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-1046 / 1665 個のメンバーを互換レイヤーで使えます。
+1050 / 1668 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -2112,7 +2112,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## VBA
 
-128 / 135 個
+132 / 138 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -2146,6 +2146,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `cStr` | `CStr` | ✓ |
 | `curDir` | `CurDir` | ✓ |
 | `cVar` | `CVar` | ✓ |
+| `cvDate` | `CVDate` | ✓ |
 | `cvErr` | `CVErr` | ✓ |
 | `date` | `Date` | ✓ |
 | `dateAdd` | `DateAdd` | ✓ |
@@ -2210,8 +2211,10 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `now` | `Now` | ✓ |
 | `objPtr` | `ObjPtr` | ✗ |
 | `oct` | `Oct` | ✓ |
-| `qbColor` | `QBColor` | ✗ |
+| `partition` | `Partition` | ✓ |
+| `qbColor` | `QBColor` | ✓ |
 | `randomize` | `Randomize` | ✓ |
+| `rate` | `Rate` | ✓ |
 | `replace` | `Replace` | ✓ |
 | `rgb` | `RGB` | ✓ |
 | `right` | `Right` | ✓ |

@@ -1132,6 +1132,35 @@ impl<'p> Gen<'p> {
                 }
             }
         }
+        // A value that is not a variable, a member or an element (a literal, a call, an
+        // operation; an `any` parameter takes them): a cell of its own, as VBA passes a
+        // temporary (what the function assigns to it is dropped).
+        let inner = a.peel();
+        let res = self.info().res.get(&inner.id).cloned();
+        let place = match &inner.kind {
+            // (A constant is not a variable either: `vbInteger`, `const n = 1`.)
+            ExprKind::Name(_) => match res {
+                Some(Res::Local(l)) => self.local(l).is_some_and(|d| d.kind != LocalKind::Const),
+                Some(Res::Global(v)) => !self.prog.vars[v].is_const,
+                Some(Res::Property { .. }) => true,
+                _ => false,
+            },
+            ExprKind::Member { .. } => !matches!(
+                res,
+                Some(
+                    Res::EnumMember(..)
+                        | Res::Fn(_)
+                        | Res::Method(_)
+                        | Res::Builtin(_)
+                        | Res::Intrinsic(_)
+                )
+            ),
+            ExprKind::This | ExprKind::Index { .. } => true,
+            _ => false,
+        };
+        if !place {
+            return format!("{{ v: {} }}", self.expr(a));
+        }
         let place = self.place(a);
         let get = self.place_get(&place);
         let set = self.place_set(&place, "$v".into());
@@ -1209,6 +1238,34 @@ impl<'p> Gen<'p> {
         }
         if let (true, Some(q)) = (qualified, self.qualifier.clone()) {
             return format!("$rt.call({q}, {name}, [{argv}])");
+        }
+        // `TypeName` / `VarType` / `IsObject` of what is declared with its type: the type it
+        // is declared with, as in VBA (a `double` holding 1 is a `Double`; the run time sees a
+        // number). The argument is evaluated all the same.
+        if prog.modules[def.module].key == "vba.d" && vals.len() == 1 {
+            let t = self.ty(&args[0]);
+            let scalar = match t {
+                Type::Byte => Some(("Byte", 17)),
+                Type::Short => Some(("Integer", 2)),
+                Type::Int => Some(("Long", 3)),
+                Type::Long => Some(("LongLong", 20)),
+                Type::Float => Some(("Single", 4)),
+                Type::Double => Some(("Double", 5)),
+                Type::Currency => Some(("Currency", 6)),
+                Type::Decimal => Some(("Decimal", 14)),
+                Type::Str => Some(("String", 8)),
+                Type::Bool => Some(("Boolean", 11)),
+                Type::Date => Some(("Date", 7)),
+                _ => None,
+            };
+            match (def.vba_name(), scalar) {
+                ("TypeName", Some((n, _))) => return format!("({}, {})", vals[0], js_str(n)),
+                ("VarType", Some((_, code))) => return format!("({}, {code})", vals[0]),
+                ("IsObject", _) if t.is_object() && t != Type::Null => {
+                    return format!("({}, true)", vals[0])
+                }
+                _ => {}
+            }
         }
         match prog.modules[def.module].key.as_str() {
             "vba.d" => format!("$rt.vba.{}({argv})", def.vba_name()),

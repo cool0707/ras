@@ -2674,6 +2674,7 @@ VS Code 上でブレークポイント・ステップ実行・変数の確認を
 
 * **Excel 起点の呼び出し:** `@on` のイベントハンドラ（ブック・シート・シートの上のコントロール・`WithEvents` の変数）、`@udf`、リボンコールバック、手書き VBA から RAS 関数を呼ぶ経路は起動できない（RAS から手書き VBA を呼ぶのは `Application.Run` 経由で可能）。Excel が起こしたイベントを RAS のハンドラで受け取ることもできない。Excel のないデバッグ実行（§14.10.8）では、プログラムの操作で起きるブック・シートのイベントをランタイムが起こし、`@on` のハンドラを呼び出す。利用者の操作によるイベントは `ras run --event`（§14.13）とテストの `simulate`（§14.12.4）で起こせ、引数のある関数・`@udf` は `ras run --arg` で呼べ、`@udf` は Excel のないデバッグ実行ではセルの数式からも呼ばれる（§14.10.8）。ユーザーフォームは Excel ではなく VS Code に表示して動かす（§14.10.7）。
 * **数値の `typeof`:** JavaScript の数値は `Long` と `Double` を区別しない。`typeof` は、静的な型に数値型が 1 つだけ含まれるとき（`double`、`string | double` など）はその型名を返し、それ以外では整数を `"Long"`、それ以外を `"Double"` とする。そのため `int | double` のように数値型を複数含むユニオン型を `typeof` で絞り込むと、VBA ビルドと結果が異なることがある。
+* **`typeName`・`varType`・`isObject`:** 引数の静的な型が数値型・`string`・`boolean`・`date` のどれか 1 つなら、VBA と同じくその型の名前と番号を返す（`double` の変数が 1 を持っていても `"Double"`・5、`short` は `"Integer"`・2）。オブジェクトの型の値の `isObject` は真。
 * **数値型の精度:** `long`・`currency`・`decimal` は倍精度浮動小数点数で表現する（`long` は 2^53 を超えると不正確、`decimal` の `0.1m + 0.2m == 0.3m` は成り立たない）。`float` は倍精度のまま計算する。
 * **知らせ（`I0520`）:** 上の違いで結果が VBA と変わりうる箇所を、言語サーバーのヒントと `ras check --target stand-in` で示す: 書式なしで日付を文字列にする箇所（`cStr(d)`、`format(d)`、テンプレートリテラルの `${d}`）、数値の型を複数含むユニオン型の `typeof`、`long` の掛け算・べき乗、`currency` / `decimal` の `==` / `!=`。VBA としては正しいので、警告にはしない。
 * **VBA 標準関数:** よく使うもの（文字列・変換・日付・数学・`MsgBox`・`CreateObject`・`Format` の代表的な書式など）は JavaScript で実装している。未対応の関数は呼び出した時点でエラーになる。`Format` の未対応の書式は Excel の `TEXT` 関数に委譲する。ロケール依存の表記（日付の既定書式など）は VBA と一致しないことがある。
@@ -3068,7 +3069,8 @@ VS Code 拡張のシートプレビューでプロジェクトのブック（`ra
 * **`&` でつなぐ値:** 実行時に型の分かる値（`Variant`・`Object` のメンバー）は、VBA の `&` と同じ文字列にする（真偽値は `True` / `False`、`Null` は空。`vbaText`）。
 * **`Optional ByRef`:** 変換したプロジェクトの `ras.toml` は `target.vba-run = true`（`ras run --vba` が作るプロジェクトのためのもの。JavaScript でだけ動かす）にし、RAS では書けない省略可能な `byref` 引数（`E0154`）を許す。省略した引数は、そのプロシージャだけの値（既定値か、型の既定の値）になり、書き換えは捨てられる（VBA と同じ）。
 * **変換が作る名前:** VBA の名前は大文字と小文字を区別せず、VBE はプロジェクト全体で 1 つの綴りにする。変換が作る名前（関数の戻り値の変数 `result`、`Workbook_WindowResize` のハンドラ `onWindowResize`、`arrayBase1` など）は、プロジェクトの VBA の綴り（`Result` があればそれ）に合わせ、ほかのモジュールの公開している名前と大文字・小文字だけが違う名前にはしない（`E0430` にしない）。
-* **Excel との突き合わせ:** `tools/standin-check/vba` の VBA を、Excel で実行した結果と `ras run --vba` の結果で、行の空白まで比べる。既知の違いは数値リテラルの型（VBA は小さい整数が `Integer`、RAS の実行では `Long`）。
+* **VBA のとおりにするもの:** `Integer`（と `%`）は `short` にする（`TypeName` が `Integer`、32767 を超えるとオーバーフロー）。`\` は両辺を `CLng` と同じく丸めてから割る（`9.9 \ 2` は 5）。`For` の終わりと増分は、ループの前に 1 回だけ評価する。`Erl` は 0（行番号の無いプロシージャ）、引数の無い `Error` / `Error$` は `Err.Description`、`Error(n)` はエラー n のメッセージ。`Err` を値として使うと `Number`。
+* **Excel との突き合わせ:** `tools/standin-check/vba` の VBA を、Excel で実行した結果と `ras run --vba` の結果で、行の空白まで比べる。既知の違いは数値リテラルの型（VBA は小さい整数が `Integer`、RAS の実行では `Long`）。LibreOffice の VBA 互換テスト（`basic/qa/vba_tests`、関数ごとの `doUnitTest`）も、Excel 2021 と `ras run --vba` で動かして比べる（`tools/standin-check/lo`。2026-12-19: Excel で動く 91 本のうち、82 本が Excel と同じ結果）。
 * **条件付きコンパイル:** `#If … #ElseIf … #Else … #End If` と `#Const` は、64 ビットの Windows 版 Excel として決める（`VBA7`・`Win64`・`Win32` は真、`Mac`・`Win16` は偽、定義の無い名前は 0）。選ばれなかった行は変換しない。
 
 ### 14.11 ユーザーフォーム（`forms/`）

@@ -240,11 +240,12 @@ impl Emitter<'_> {
                         )
                     }
                 }
+                // VBA rounds both to whole numbers first (`9.9 \ 2` is 5), as `CLng` does.
                 "\\" => (
                     format!(
-                        "({} as int) / ({} as int)",
-                        self.value_operand(a, CAST)?,
-                        self.value_operand(b, CAST)?
+                        "cLng({}) / cLng({})",
+                        self.value_operand(a, 0)?,
+                        self.value_operand(b, 0)?
                     ),
                     MUL,
                 ),
@@ -471,6 +472,14 @@ impl Emitter<'_> {
                     format!("{me}.{ras}")
                 };
             }
+        }
+        // Run as it is: `Erl` is 0 (the line number of the error, and the procedures converted
+        // have none); `Error` / `Error$` without an argument is the description of the error.
+        if self.run && !called && lower == "erl" {
+            return "0".into();
+        }
+        if self.run && !called && lower == "error" {
+            return "err.description".into();
         }
         if lower == "vbnullstring" {
             return "\"\"".into();
@@ -723,6 +732,22 @@ impl Emitter<'_> {
     pub(super) fn call(&mut self, callee: &Expr, args: &[Arg]) -> Result<String, String> {
         if let Some(with) = self.text_compare_args(callee, args) {
             return self.call(callee, &with);
+        }
+        // Run as it is: `Error(n)`, the message of the error `n`.
+        if let (
+            true,
+            Expr::Ident(name, _),
+            [Arg {
+                name: None,
+                value: Some(n),
+            }],
+        ) = (self.run, callee, args)
+        {
+            if name.eq_ignore_ascii_case("error") && !self.procs.contains_key("error") {
+                let f = self.support("vbaError");
+                let n = self.value_expr(n)?.0;
+                return Ok(format!("{f}({n})"));
+            }
         }
         // `Array(…)` in a module with `Option Base 1` starts at 1 (a function of the file).
         if let (true, Expr::Ident(name, _), Target::Standard) =

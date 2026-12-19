@@ -369,6 +369,10 @@ impl Checker<'_> {
                     | "ReturnString"
                     | "ReturnEffect"
             );
+        // (`Err`: its default member is `Number`, as in `result = Err`.)
+        if def.namespace.as_deref() == Some("VBA") && def.name == "ErrObject" {
+            return Some("number");
+        }
         (def.name == "Range" || returned).then_some("value")
     }
 
@@ -455,6 +459,18 @@ impl Checker<'_> {
             (Type::Str, Type::Bool) => Some("cBool"),
             // (A number is the days since 1899-12-30.)
             (n, Type::Date) if n.is_numeric() => Some("cDate"),
+            // A number with a fraction stored in a whole number is rounded, as `CLng` rounds
+            // (`as int` would cut it: `String(5.8, "a")` is 6 of them).
+            (
+                Type::Double | Type::Float | Type::Currency | Type::Decimal,
+                Type::Int | Type::Enum(_),
+            ) => Some("cLng"),
+            (Type::Double | Type::Float | Type::Currency | Type::Decimal, Type::Short) => {
+                Some("cInt")
+            }
+            (Type::Double | Type::Float | Type::Currency | Type::Decimal, Type::Byte) => {
+                Some("cByte")
+            }
             _ => None,
         };
         if let Some(function) = function {

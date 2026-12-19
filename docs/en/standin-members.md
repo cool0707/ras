@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Page`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-1046 of 1665 members work on the stand-in.
+1050 of 1668 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -2112,7 +2112,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## VBA
 
-128 of 135
+132 of 138
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -2146,6 +2146,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `cStr` | `CStr` | ✓ |
 | `curDir` | `CurDir` | ✓ |
 | `cVar` | `CVar` | ✓ |
+| `cvDate` | `CVDate` | ✓ |
 | `cvErr` | `CVErr` | ✓ |
 | `date` | `Date` | ✓ |
 | `dateAdd` | `DateAdd` | ✓ |
@@ -2210,8 +2211,10 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `now` | `Now` | ✓ |
 | `objPtr` | `ObjPtr` | ✗ |
 | `oct` | `Oct` | ✓ |
-| `qbColor` | `QBColor` | ✗ |
+| `partition` | `Partition` | ✓ |
+| `qbColor` | `QBColor` | ✓ |
 | `randomize` | `Randomize` | ✓ |
+| `rate` | `Rate` | ✓ |
 | `replace` | `Replace` | ✓ |
 | `rgb` | `RGB` | ✓ |
 | `right` | `Right` | ✓ |
