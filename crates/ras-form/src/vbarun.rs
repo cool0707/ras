@@ -226,7 +226,7 @@ fn project_toml(source: &Source) -> String {
         .rsplit_once('.')
         .map_or(source.file_name, |(stem, _)| stem);
     format!(
-        "[project]\nname = {}\nworkbook = {}\n\n[target]\nhost = \"excel\"\ncodepage = {}\n",
+        "[project]\nname = {}\nworkbook = {}\n\n[target]\nhost = \"excel\"\ncodepage = {}\nvba-run = true\n",
         toml_string(stem),
         toml_string(source.file_name),
         source.codepage

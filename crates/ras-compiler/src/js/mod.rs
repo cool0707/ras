@@ -1268,14 +1268,25 @@ impl<'p> Gen<'p> {
                 out.push(format!("...{name}"));
                 continue;
             }
-            if p.mode == PassMode::ByRef {
-                out.push(name);
-                continue;
-            }
             let default = decl
                 .as_ref()
                 .and_then(|d| d.params.get(i))
                 .and_then(|ap| ap.default.as_ref());
+            if p.mode == PassMode::ByRef {
+                // An optional one (`target.vba-run`): the omitted argument is a cell of its own.
+                match default {
+                    Some(d) => {
+                        let v = self.coerce_store(d, &p.ty);
+                        out.push(format!("{name} = {{ v: {v} }}"));
+                    }
+                    None if p.optional => {
+                        let z = self.zero(&p.ty);
+                        out.push(format!("{name} = {{ v: {z} }}"));
+                    }
+                    None => out.push(name),
+                }
+                continue;
+            }
             match default {
                 Some(d) => {
                     let v = self.coerce_store(d, &p.ty);

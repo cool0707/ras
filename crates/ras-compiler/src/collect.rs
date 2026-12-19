@@ -2583,7 +2583,8 @@ impl Collector {
                 );
             }
             seen_optional |= opt;
-            if opt && p.mode == PassMode::ByRef && !is_host {
+            // (VBA's `Optional ByRef` run as it is: the omitted argument is a cell of its own.)
+            if opt && p.mode == PassMode::ByRef && !is_host && !self.prog.config.target.vba_run {
                 self.err(
                     m,
                     a.name.span,

@@ -121,6 +121,11 @@ pub struct TargetCfg {
     /// Also emit VBA6 (32-bit Office 2007 and earlier) `Declare`s.
     pub vba6: bool,
     pub codepage: u16,
+    /// The project is the VBA of a workbook run as it is (`ras run --vba`, spec §14.10.12),
+    /// only run on JavaScript: what VBA allows and RAS does not (an optional `byref`
+    /// argument) is allowed.
+    #[serde(rename = "vba-run")]
+    pub vba_run: bool,
 }
 
 impl Default for TargetCfg {
@@ -129,6 +134,7 @@ impl Default for TargetCfg {
             host: "excel".into(),
             vba6: true,
             codepage: 932,
+            vba_run: false,
         }
     }
 }

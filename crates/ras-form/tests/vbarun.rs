@@ -137,3 +137,29 @@ fn a_module_without_code_is_left_out() {
     assert_eq!(c.modules, []);
     assert_eq!(c.files.len(), 1);
 }
+
+/// VBA's `Optional ByRef` runs as it is (`target.vba-run`): an argument left out is a cell of
+/// its own. A project of RAS does not allow it (E0154).
+#[test]
+fn an_optional_byref_argument_runs() {
+    let c = run(&[module(
+        "Main",
+        ModuleKind::Standard,
+        "Function Found(ByVal key As String, Optional ByRef count As Long = 5) As Boolean\n    count = count + 1\n    Found = (key = \"b\")\nEnd Function\n",
+    )]);
+    assert_eq!(c.errors, Vec::<String>::new());
+    assert_eq!(c.modules[0].kept, Vec::<String>::new());
+    let ras = text(&c, "src/Main.ras");
+    assert!(ras.contains("byref count: int = 5"), "{ras}");
+    assert!(text(&c, "ras.toml").contains("vba-run = true"));
+
+    let config = ras_compiler::Config::from_toml("[project]\nname = \"p\"\n").unwrap();
+    let mut project = ras_compiler::Project::new(config);
+    project.add_file("src/Main.ras", "src/Main.ras".into(), ras);
+    let prog = project.analyze();
+    assert!(
+        prog.diagnostics.iter().any(|d| d.code == "E0154"),
+        "{:?}",
+        prog.diagnostics
+    );
+}
