@@ -572,6 +572,17 @@ impl Checker<'_> {
                 self.arg_count(call, args, 0, 0);
                 Type::Void
             }
+            VbaTerminate => {
+                if !self.prog.config.target.vba_run {
+                    self.err(call.span, "E0201", ras_i18n::tr!("`vbaTerminate()` は、ブックの VBA をそのまま動かすとき（`ras run --vba`）だけ使えます", "`vbaTerminate()` is only there when the VBA of a workbook runs as it is (`ras run --vba`)"));
+                }
+                if self.arg_count(call, args, 1, 2) {
+                    for a in args {
+                        self.value(a, None);
+                    }
+                }
+                Type::Any
+            }
             Status => {
                 if self.arg_count(call, args, 0, 1) {
                     self.arg(args, 0, &Type::Str);

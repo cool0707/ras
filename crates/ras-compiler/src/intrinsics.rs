@@ -35,7 +35,7 @@ intrinsics! {
     FastMode, SuspendScreen, ResumeScreen, SuspendEvents, ResumeEvents, SuspendCalc, ResumeCalc,
     SuspendAlerts, ResumeAlerts, SuspendAll, ResumeAll, Status, Sleep, WaitUntil, YieldNow,
     // VBA's `End`, in the VBA of a workbook run as it is (`target.vba-run`, spec §14.10.12)
-    VbaEnd,
+    VbaEnd, VbaTerminate,
     // the ribbon of the workbook (spec §12.5)
     RibbonUI,
     // platform
@@ -266,6 +266,7 @@ pub const GLOBAL_FNS: Members = &[
     ("waitUntil", WaitUntil),
     ("yieldNow", YieldNow),
     ("vbaEnd", VbaEnd),
+    ("vbaTerminate", VbaTerminate),
     ("ribbonUI", RibbonUI),
     ("fileOpen", FileOpen),
     ("fileClose", FileClose),

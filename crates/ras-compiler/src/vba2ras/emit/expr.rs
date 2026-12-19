@@ -611,9 +611,17 @@ impl Emitter<'_> {
             },
         };
         let receiver = receiver.unwrap_or_default();
-        // A variable of a class, of a form or of a sheet of the project: its members keep the
-        // names they are declared with.
-        if let Some(var) = obj.and_then(|o| self.var_of(o)) {
+        // A variable of a class, of a form or of a sheet of the project (or the object of a
+        // `With` of one): its members keep the names they are declared with.
+        let typed = match obj {
+            Some(o) => self.var_of(o).map(|v| v.ty),
+            None => self.with_types.get(&receiver).cloned(),
+        };
+        if let Some(ty) = typed {
+            let var = VarInfo {
+                name: receiver.clone(),
+                ty,
+            };
             let peers = self.peers;
             let declared = peers.iter().find_map(|p| {
                 if (p.form || p.document) && p.vba_name.eq_ignore_ascii_case(&var.ty) {

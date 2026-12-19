@@ -7509,7 +7509,27 @@ fn book_replay_plays_a_recording_again_and_checks_it() {
 /// A workbook with hand-written standard modules, and hand-written code in the modules of
 /// its sheet and of the workbook.
 fn vba_book(modules: &[(&str, &str)], documents: &[(&str, &str)]) -> Vec<u8> {
+    vba_book_with_classes(modules, &[], documents)
+}
+
+/// [`vba_book`] with class modules too (`classes`: their name and their code after the
+/// `Attribute` lines).
+fn vba_book_with_classes(
+    modules: &[(&str, &str)],
+    classes: &[(&str, &str)],
+    documents: &[(&str, &str)],
+) -> Vec<u8> {
     let book = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Sheet1"]);
+    let class = |name: &str, code: &str| {
+        ras_ovba::VbaModule {
+        name: name.to_string(),
+        kind: ras_ovba::ModuleKind::Class,
+        source: format!(
+            "Attribute VB_Name = \"{name}\"\r\nAttribute VB_GlobalNameSpace = False\r\nAttribute VB_Creatable = False\r\nAttribute VB_PredeclaredId = False\r\nAttribute VB_Exposed = False\r\n{}",
+            code.replace('\n', "\r\n")
+        ),
+    }
+    };
     let req = ras_ovba::PackRequest {
         book: "Book.xlsm".into(),
         output: Some("Book.xlsm".into()),
@@ -7523,6 +7543,7 @@ fn vba_book(modules: &[(&str, &str)], documents: &[(&str, &str)]) -> Vec<u8> {
                     code.replace('\n', "\r\n")
                 ),
             })
+            .chain(classes.iter().map(|(name, code)| class(name, code)))
             .collect(),
         document_code: documents
             .iter()
@@ -7793,25 +7814,41 @@ fn run_vba_prints_what_excel_prints() {
     let mut names: Vec<_> = std::fs::read_dir(&here)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "bas"))
+        .filter(|p| p.extension().is_some_and(|e| e == "bas" || e == "cls"))
         .collect();
     names.sort();
+    let mut classes: Vec<(String, String)> = Vec::new();
     for p in names {
         let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+        // (A class module: without its `VERSION … END` header and its `Attribute` lines.)
+        let class = p.extension().is_some_and(|e| e == "cls");
         let body = text
             .lines()
-            .filter(|l| !l.starts_with("Attribute VB_Name"))
+            .skip_while(|l| class && !l.starts_with("Attribute"))
+            .filter(|l| !l.starts_with("Attribute"))
             .map(|l| format!("{l}\n"))
             .collect::<String>();
         let name = p.file_stem().unwrap().to_string_lossy().to_string();
-        modules.push((name, body));
+        if class {
+            classes.push((name, body));
+        } else {
+            modules.push((name, body));
+        }
     }
     let refs: Vec<(&str, &str)> = modules
         .iter()
         .map(|(n, b)| (n.as_str(), b.as_str()))
         .collect();
+    let class_refs: Vec<(&str, &str)> = classes
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_str()))
+        .collect();
     let dir = temp_dir("run-vba-excel");
-    std::fs::write(dir.join("Book.xlsm"), vba_book(&refs, &[])).unwrap();
+    std::fs::write(
+        dir.join("Book.xlsm"),
+        vba_book_with_classes(&refs, &class_refs, &[]),
+    )
+    .unwrap();
     let out_dir = dir.join("converted");
     let expected = std::fs::read_to_string(here.join("expected.txt")).unwrap();
     let mut entries: Vec<(String, Vec<String>)> = Vec::new();
