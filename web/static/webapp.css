@@ -499,31 +499,24 @@ body:has(.form-layer > *) .busy {
 
 /* The code editor's page (app/editor.html): the playground's workbench, under a bar of its own. */
 body.vbe .vbe-bar {
-    gap: 8px;
-    padding: 6px 12px;
+    gap: 6px;
+    padding: 3px 8px;
     flex-wrap: nowrap;
-}
-.vbe-bar .logo {
-    width: 20px;
-    height: 20px;
 }
 .vbe-bar button {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     white-space: nowrap;
+    min-height: 24px;
+    padding: 1px 8px;
+    font-size: 12.5px;
 }
-.vbe-title {
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-    flex-shrink: 1;
+.vbe-bar .icon-button {
+    padding: 1px 4px;
 }
-.vbe-book {
-    font-weight: 400;
-    color: var(--muted);
+.vbe-bar .icon-button .codicon {
+    font-size: 16px;
 }
 .vbe-state {
     font-size: 12px;
@@ -538,8 +531,7 @@ body.vbe .vbe-bar {
     color: var(--warning);
 }
 body.vbe .explorer {
-    width: 220px;
-    border-right: 1px solid var(--line);
+    width: var(--explorer-width, 220px);
 }
 body.vbe .workbench {
     background: var(--panel);
@@ -583,7 +575,7 @@ body.splitting-rows {
         flex-direction: row;
     }
     body.vbe .explorer {
-        width: 160px !important;
+        width: var(--explorer-width, 160px) !important;
         max-height: none;
         border-bottom: none;
     }

@@ -15,8 +15,6 @@
 </head>
 <body class="vbe">
 <header class="bar vbe-bar">
-  <img class="logo" src="icon.png" alt="" width="20" height="20">
-  <span class="vbe-title"><span data-i18n="RAS Editor">RAS エディター</span><span id="vbe-book" class="vbe-book"></span></span>
   <div class="split" role="group" aria-label="実行" data-i18n-aria-label="Run">
     <button id="vbe-run" class="primary" title="カーソルのある関数を実行する（F5）" data-i18n-title="Run the function at the cursor (F5)"><i class="codicon codicon-play" aria-hidden="true"></i><span data-i18n="Run">実行</span></button>
     <button id="vbe-run-more" class="primary" title="実行するマクロを選ぶ・マクロの再起動" aria-label="その他の実行" data-i18n-title="Choose a macro to run, restart the macros" data-i18n-aria-label="More run commands" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
@@ -41,6 +39,7 @@
   </div>
   <div id="tree" class="tree" tabindex="-1"></div>
 </aside>
+<div id="explorer-splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="プロジェクトとコードの境界（ドラッグ、または左右キーで動かす。ダブルクリックで元の幅に戻す）" data-i18n-aria-label="Border between the project and the code (drag or use the left and right keys; double-click to reset)" tabindex="0"></div>
 <main class="panes vbe-panes">
   <section class="pane editor-pane" aria-label="ソース" data-i18n-aria-label="Source">
     <div class="editor-head"><nav class="tabs" id="files" aria-label="ファイル" data-i18n-aria-label="Files"></nav></div>

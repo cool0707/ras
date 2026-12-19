@@ -139,7 +139,6 @@ function received(m: ToVbe) {
         else showEmpty();
         runCompile();
         document.title = bookName ? `${bookName} - ${t("RAS エディター", "RAS Editor")}` : t("RAS エディター", "RAS Editor");
-        $("vbe-book").textContent = bookName ? ` — ${bookName}` : "";
         note(readOnly);
         return;
     }
@@ -767,6 +766,60 @@ function setUpSplitter() {
     });
 }
 
+/** The border between the project (the explorer) and the code: dragged, or moved with the arrow keys. */
+function setUpExplorerSplitter() {
+    const explorerPane = $("explorer");
+    const splitter = $("explorer-splitter");
+    const KEY = "ras-web:vbe-explorer";
+    const DEFAULT = 220;
+    const apply = (px: number, keep: boolean) => {
+        const v = Math.round(Math.min(Math.max(px, 120), Math.max(120, window.innerWidth - 200)));
+        document.body.style.setProperty("--explorer-width", `${v}px`);
+        if (keep) {
+            try {
+                localStorage.setItem(KEY, String(v));
+            } catch {
+                // Not kept.
+            }
+        }
+    };
+    let saved = NaN;
+    try {
+        saved = parseFloat(localStorage.getItem(KEY) || "");
+    } catch {
+        // The default.
+    }
+    if (Number.isFinite(saved)) apply(saved, false);
+    const current = () => explorerPane.getBoundingClientRect().width;
+    splitter.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        splitter.setPointerCapture(e.pointerId);
+        document.body.classList.add("splitting");
+        const left = explorerPane.getBoundingClientRect().left;
+        const move = (ev: PointerEvent) => apply(ev.clientX - left, false);
+        const up = () => {
+            splitter.removeEventListener("pointermove", move);
+            splitter.removeEventListener("pointerup", up);
+            splitter.removeEventListener("pointercancel", up);
+            document.body.classList.remove("splitting");
+            apply(current(), true);
+        };
+        splitter.addEventListener("pointermove", move);
+        splitter.addEventListener("pointerup", up);
+        splitter.addEventListener("pointercancel", up);
+    });
+    splitter.addEventListener("dblclick", () => apply(DEFAULT, true));
+    splitter.addEventListener("keydown", (e) => {
+        const step = e.shiftKey ? 60 : 20;
+        if (e.key === "ArrowLeft") apply(current() - step, true);
+        else if (e.key === "ArrowRight") apply(current() + step, true);
+        else return;
+        e.preventDefault();
+    });
+    window.addEventListener("resize", () => apply(current(), false));
+}
+
 const designerHooks: DesignerHooks = {
     text: (path) => files.find((f) => f.path === path)?.text,
     write(path, text) {
@@ -839,6 +892,7 @@ async function main() {
     $("explorer-collapse").onclick = () => explorer.collapseAll();
     designer = new FormDesigner($<HTMLIFrameElement>("designer"), designerHooks);
     setUpSplitter();
+    setUpExplorerSplitter();
     for (const tab of document.querySelectorAll<HTMLButtonElement>(".vbe-bottom [role=tab]")) tab.onclick = () => showBottom(tab.dataset.tab!);
     $("immediate-clear").onclick = () => ($("immediate").textContent = "");
     $("vba-module").onchange = () => {
