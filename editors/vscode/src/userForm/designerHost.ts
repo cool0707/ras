@@ -85,6 +85,8 @@ export interface DesignerEnvironment {
 	/** The font of new controls without one (the system's UI font), when known. */
 	newControlFont?(): FontValue | undefined;
 	readonly pictures?: DesignerPictures;
+	/** The form is only shown: nothing of it can be edited, and no handler is added (RAS on web, the sources converted from VBA). */
+	readOnly?(): boolean;
 }
 
 export class DesignerSession {
@@ -182,18 +184,19 @@ export class DesignerSession {
 		const font = this.env.newControlFont?.();
 		if (font) designer.newControlFont = font;
 		this.latest = { version, spec, document: designer };
+		const editable = !this.env.readOnly?.();
 		this.send({
 			type: "document",
 			version,
 			document: designer,
-			editable: true,
-			propertyEditable: true,
+			editable,
+			propertyEditable: editable,
 			propertyEditorVersion: 1,
-			structuralEditable: true,
-			parentEditable: true,
-			pageEditable: true,
-			tabEditable: true,
-			productivityEditable: true,
+			structuralEditable: editable,
+			parentEditable: editable,
+			pageEditable: editable,
+			tabEditable: editable,
+			productivityEditable: editable,
 			propertyGrid: propertyGrid(spec, this.env.formName),
 		});
 	}
@@ -309,6 +312,7 @@ export class DesignerSession {
 		const find = (text: string) => findHandler(text, target.objectName, event!.name);
 		let text = await this.env.codeText();
 		let handler = find(text);
+		if (!handler && this.env.readOnly?.()) throw new Error(t(`${target.objectName} の ${event.name} のハンドラーはありません。`, `${target.objectName} has no handler of ${event.name}.`));
 		if (!handler) {
 			const style = this.env.codeStyle();
 			await this.env.appendCode(handlerText(text, target.objectName, event, bodyIndent(text, style.indent), style.newline));

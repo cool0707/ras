@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, Config, FileKind, Project, Severity};
-use ras_i18n::trf;
+use ras_i18n::{tr, trf};
 use ras_workbook::patch::Kept;
 use ras_workbook::patch::live::{Editing, Live, Undo};
 use ras_workbook::{book, diff, js, view};
@@ -701,9 +701,15 @@ pub fn ras_version() -> String {
 /// `errors` the project does not compile and nothing can run; `counts` is `{ procedures, partial,
 /// kept }`, and `messages` the lines that tell all this to a person. `{ error }` when the
 /// workbook cannot be read or has no VBA.
+/// `edits` (JSON `{ "<component>": "<code>" }`, or empty) replaces the code of components first
+/// (their code panes, without `Attribute` lines): the VBA edited in RAS on web's editor.
 #[wasm_bindgen(js_name = convertVba)]
-pub fn convert_vba(bytes: &[u8], name: &str) -> String {
-    let c = match ras_form::vbarun::convert_bytes(bytes, name) {
+pub fn convert_vba(bytes: &[u8], name: &str, edits: &str) -> String {
+    let edits = match vba_edits(edits) {
+        Ok(e) => e,
+        Err(e) => return json!({ "error": e }).to_string(),
+    };
+    let c = match ras_form::vbarun::convert_bytes_with(bytes, name, &edits) {
         Ok(c) => c,
         Err(e) => return json!({ "error": e }).to_string(),
     };
@@ -740,6 +746,147 @@ pub fn convert_vba(bytes: &[u8], name: &str) -> String {
         "messages": c.messages(),
     })
     .to_string()
+}
+
+/// The edits of the VBA as [`convert_vba`] and [`write_vba`] take them: (component, code).
+fn vba_edits(edits: &str) -> Result<Vec<(String, String)>, String> {
+    if edits.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let map: serde_json::Map<String, Json> =
+        serde_json::from_str(edits).map_err(|e| e.to_string())?;
+    Ok(map
+        .into_iter()
+        .map(|(k, v)| (k, v.as_str().unwrap_or_default().to_string()))
+        .collect())
+}
+
+/// The components of the VBA project of the workbook `bytes`, as RAS on web's editor shows them
+/// (spec §14.10.11), as JSON: `{ workbook, codepage, modules: [{ name, kind, code }] }` (`kind`:
+/// `standard`, `class`, `form` or `document`; `code`: the code pane, without the `Attribute`
+/// lines at its top), in the order of the project. `{ error }` when the workbook cannot be read,
+/// has no VBA project or its project is protected.
+#[wasm_bindgen(js_name = vbaModules)]
+pub fn vba_modules(bytes: &[u8]) -> String {
+    let unpacked = match ras_ovba::unpack_bytes(bytes.to_vec()) {
+        Ok(u) => u,
+        Err(e) => return json!({ "error": e.to_string() }).to_string(),
+    };
+    let Some(project) = &unpacked.project else {
+        return json!({ "error": tr!("このブックに VBA プロジェクトはありません", "The workbook has no VBA project") }).to_string();
+    };
+    let modules: Vec<Json> = project
+        .modules
+        .iter()
+        .filter_map(|m| {
+            let kind = match m.kind {
+                ras_ovba::ModuleKind::Standard => "standard",
+                ras_ovba::ModuleKind::Class => "class",
+                ras_ovba::ModuleKind::Form => "form",
+                ras_ovba::ModuleKind::Document => "document",
+                #[allow(unreachable_patterns)]
+                _ => return None,
+            };
+            let code: String = m
+                .source
+                .replace("\r\n", "\n")
+                .split_inclusive('\n')
+                .skip_while(|l| l.starts_with("Attribute ") || l.starts_with("VERSION "))
+                .collect();
+            Some(json!({ "name": m.name, "kind": kind, "code": code }))
+        })
+        .collect();
+    json!({ "workbook": unpacked.code_names.workbook, "codepage": project.codepage, "modules": modules }).to_string()
+}
+
+/// The workbook `bytes` named `name` with the code of components of its VBA project replaced
+/// (`edits` as for [`convert_vba`]), what RAS on web saves after its editor of the VBA (spec
+/// §14.10.11). The designers of forms, the `Attribute` lines and the other components stay.
+#[wasm_bindgen(js_name = writeVba)]
+pub fn write_vba(bytes: &[u8], name: &str, edits: &str) -> Result<PackedBook, JsError> {
+    let edits = vba_edits(edits).map_err(err)?;
+    let unpacked = ras_ovba::unpack_bytes(bytes.to_vec()).map_err(|e| err(e.to_string()))?;
+    let Some(project) = &unpacked.project else {
+        return Err(err(tr!(
+            "このブックに VBA プロジェクトはありません",
+            "The workbook has no VBA project"
+        )
+        .to_string()));
+    };
+    let mut modules = Vec::new();
+    let mut document_code = Vec::new();
+    let mut form_code: Vec<(String, String)> = Vec::new();
+    for (component, code) in &edits {
+        let Some(m) = project
+            .modules
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(component))
+        else {
+            return Err(err(trf!(
+                "VBA のモジュール {} はありません",
+                "The VBA project has no module {}",
+                component
+            )));
+        };
+        match m.kind {
+            ras_ovba::ModuleKind::Document => document_code.push(ras_ovba::DocumentCode {
+                code_name: m.name.clone(),
+                code: code.clone(),
+            }),
+            ras_ovba::ModuleKind::Form => form_code.push((m.name.clone(), code.clone())),
+            _ => modules.push(ras_ovba::VbaModule {
+                name: m.name.clone(),
+                kind: m.kind,
+                source: ras_ovba::replace_document_code(&m.source, code),
+            }),
+        }
+    }
+    let forms = if form_code.is_empty() {
+        Vec::new()
+    } else {
+        let mut forms =
+            ras_ovba::unpack_user_forms_bytes(bytes.to_vec()).map_err(|e| err(e.to_string()))?;
+        forms.retain(|f| {
+            form_code
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case(&f.name))
+        });
+        for f in &mut forms {
+            if let Some((_, code)) = form_code
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(&f.name))
+            {
+                f.code = code.replace("\r\n", "\n").replace('\n', "\r\n");
+            }
+        }
+        forms
+    };
+    let book = PathBuf::from(name);
+    let req = ras_ovba::PackRequest {
+        book: book.clone(),
+        output: Some(book.clone()),
+        codepage: project.codepage,
+        modules,
+        document_code,
+        forms,
+        ..ras_ovba::PackRequest::default()
+    };
+    let (bytes, rep) =
+        ras_ovba::pack_bytes(&req, bytes.to_vec()).map_err(|e| err(e.to_string()))?;
+    Ok(PackedBook {
+        bytes,
+        name: name.to_string(),
+        report: json!({
+            "created": rep.created,
+            "updated": rep.updated,
+            "removed": rep.removed,
+            "unchanged": rep.unchanged,
+            "warnings": rep.warnings,
+            "replaced": Vec::<String>::new(),
+            "web": "unchanged",
+        })
+        .to_string(),
+    })
 }
 
 /// What RAS on web needs of a workbook (spec §14.10.11), as JSON: `{ embedded: false, vba,
@@ -3812,7 +3959,7 @@ mod tests {
             ..Default::default()
         };
         let (packed, _) = ras_ovba::pack_bytes(&req, book).unwrap();
-        let out: Json = serde_json::from_str(&convert_vba(&packed, "Legacy.xlsm")).unwrap();
+        let out: Json = serde_json::from_str(&convert_vba(&packed, "Legacy.xlsm", "")).unwrap();
         assert_eq!(out["errors"], json!([]), "{out}");
         assert_eq!(
             out["counts"],
@@ -3838,8 +3985,91 @@ mod tests {
         assert!(compiled["js"].is_array(), "{compiled}");
         // No VBA: nothing to convert.
         let plain = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsx, &["Sheet1"]);
-        let out: Json = serde_json::from_str(&convert_vba(&plain, "Plain.xlsx")).unwrap();
+        let out: Json = serde_json::from_str(&convert_vba(&plain, "Plain.xlsx", "")).unwrap();
         assert!(out["error"].is_string(), "{out}");
+    }
+
+    #[test]
+    fn the_vba_edited_is_converted_and_written_into_the_workbook() {
+        let book = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Sheet1"]);
+        let req = ras_ovba::PackRequest {
+            book: "Book.xlsm".into(),
+            output: Some("Book.xlsm".into()),
+            modules: vec![ras_ovba::VbaModule {
+                name: "Main".into(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: "Attribute VB_Name = \"Main\"\r\nSub Go()\r\n    Range(\"A1\").Value = 1\r\nEnd Sub\r\n".into(),
+            }],
+            document_code: vec![ras_ovba::DocumentCode {
+                code_name: "ThisWorkbook".into(),
+                code: "Private Sub Workbook_Open()\r\nEnd Sub\r\n".into(),
+            }],
+            ..Default::default()
+        };
+        let (packed, _) = ras_ovba::pack_bytes(&req, book).unwrap();
+        let modules: Json = serde_json::from_str(&vba_modules(&packed)).unwrap();
+        let main = modules["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "Main")
+            .unwrap();
+        assert_eq!(main["kind"], "standard");
+        assert_eq!(
+            main["code"],
+            "Sub Go()\n    Range(\"A1\").Value = 1\nEnd Sub\n"
+        );
+        assert_eq!(modules["workbook"], "ThisWorkbook");
+        // Converted with the edits: the RAS of the code edited.
+        let code = "Sub Go()\n    Range(\"A1\").Value = 2\nEnd Sub\n\nSub More()\n    Debug.Print 1\nEnd Sub\n";
+        let edits = json!({ "Main": code, "ThisWorkbook": "Private Sub Workbook_Open()\n    Debug.Print \"open\"\nEnd Sub\n" }).to_string();
+        let out: Json = serde_json::from_str(&convert_vba(&packed, "Book.xlsm", &edits)).unwrap();
+        assert_eq!(out["errors"], json!([]), "{out}");
+        let main_ras = out["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "src/Main.ras")
+            .unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            main_ras.contains("= 2;") && main_ras.contains("function More()"),
+            "{main_ras}"
+        );
+        // Written: the components edited have the code edited, their `Attribute` lines kept.
+        let written = write_vba(&packed, "Book.xlsm", &edits).unwrap();
+        let again: Json = serde_json::from_str(&vba_modules(&written.bytes)).unwrap();
+        let of = |name: &str| {
+            again["modules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["name"] == name)
+                .unwrap()["code"]
+                .clone()
+        };
+        assert_eq!(of("Main"), code);
+        assert!(
+            of("ThisWorkbook")
+                .as_str()
+                .unwrap()
+                .contains("Debug.Print \"open\"")
+        );
+        let unpacked = ras_ovba::unpack_bytes(written.bytes.clone()).unwrap();
+        let source = &unpacked
+            .project
+            .unwrap()
+            .modules
+            .into_iter()
+            .find(|m| m.name == "Main")
+            .unwrap()
+            .source;
+        assert!(
+            source.starts_with("Attribute VB_Name = \"Main\""),
+            "{source}"
+        );
     }
 
     #[test]

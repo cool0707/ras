@@ -8,6 +8,48 @@ export interface VbeFile {
     text: string;
 }
 
+/** A component of the workbook's VBA project (`vbaModules`): its code pane, as the VBE shows it. */
+export interface VbaModule {
+    name: string;
+    kind: "standard" | "class" | "form" | "document";
+    code: string;
+}
+
+/** What became of a component converted to RAS (`convertVba`'s `modules`). */
+export interface VbaConverted {
+    name: string;
+    /** The RAS file it became (`src/Module1.ras`). */
+    path: string;
+    procedures: string[];
+    /** Statements that cannot run: `line` is of the RAS file, `source` the VBA statement. */
+    partial: { procedure: string; stubs: { line: number; reason: string; source: string; raises: boolean }[] }[];
+    /** Procedures that could not be converted at all. */
+    kept: string[];
+    /** What could not be converted outside the procedures: `line` of the RAS file. */
+    notes: { line: number; message: string }[];
+}
+
+/** The VBA converted to RAS (spec §14.10.12): what the editor tells of it. */
+export interface VbaConversion {
+    /** The workbook could not be converted at all. */
+    error?: string;
+    modules?: VbaConverted[];
+    /** Components not converted, with the reason. */
+    skipped?: string[];
+    /** What does not compile (`path:line: code message`): nothing runs then. */
+    errors?: string[];
+}
+
+/** The workbook's VBA project, which the editor shows and edits (a workbook without RAS sources). */
+export interface VbaProject {
+    /** The code name of the workbook (`ThisWorkbook`). */
+    workbook: string;
+    /** As edited (the edits not saved included). */
+    modules: VbaModule[];
+    /** Null: not converted yet. */
+    conversion: VbaConversion | null;
+}
+
 /** The editor's tabs, handed from one editor to the next when the layout is switched. */
 export interface VbeView {
     tabs: string[];
@@ -47,7 +89,11 @@ export type ToVbe =
           view: VbeView | null;
           /** What the macros printed so far (the page's 出力). */
           immediate: string;
+          /** The VBA project, shown and edited for a workbook whose macros are VBA (null: it has none, or its macros are RAS). */
+          vba: VbaProject | null;
       }
+    /** The VBA edited was converted again: `files` are the RAS sources it became (read-only). */
+    | { type: "converted"; book: number; files: VbeFile[]; conversion: VbaConversion }
     | { type: "state"; state: VbeState }
     | { type: "print"; text: string; stream: "stdout" | "stderr" }
     | { type: "reveal"; path: string; line: number }
@@ -57,6 +103,8 @@ export type ToVbe =
 export type FromVbe =
     | { type: "ready" }
     | { type: "edit"; book: number; files: VbeFile[] }
+    /** The VBA edited: the code of each component (by name). */
+    | { type: "vba"; book: number; modules: Record<string, string> }
     | { type: "run"; book: number; entry: string }
     | { type: "macros" }
     | { type: "apply"; book: number }

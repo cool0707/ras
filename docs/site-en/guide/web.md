@@ -70,7 +70,17 @@ As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the
 - “Run” (F5) runs the function at the cursor (outside a function, choose one from the list). After an edit, the macros are started again with the sources edited before it runs. “Restart Macros” (Ctrl+Shift+F5) starts them again without running anything (`Workbook_Open` runs again too).
 - “Save” (Ctrl+S) compiles the sources to VBA, writes it into the workbook and embeds the sources again, as `ras pack --web` does. The workbook saved runs the macros as edited in Excel too. It is not saved while the sources have errors.
 - In a workbook without RAS macros (a blank one and the like), “Create Macros” starts writing macros. A `.xlsx` is saved as a `.xlsm`.
-- Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only. Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
+- Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only (forms in the designer). Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
+
+#### Editing the VBA macros
+
+In a workbook whose macros are VBA (one not written with `ras pack --web`), “VBA” above the project shows the workbook's VBA project as the VBE does, and it is edited there (“RAS” shows the RAS sources it converts to).
+
+- As the VBA is edited, it is converted to RAS again. “RAS” below shows what the module open converts to (with the part of the procedure at the cursor selected).
+- Statements and procedures that cannot be converted are warnings on their lines of the VBA (and in Problems).
+- “Run” (F5) runs the procedure at the cursor, as converted.
+- “Save” (Ctrl+S) writes the VBA edited into the workbook. Excel then runs the VBA edited too.
+- Modules cannot be added, renamed or deleted here (use Excel's VBE).
 
 ### Printing
 
@@ -108,7 +118,7 @@ A workbook carries the version of `ras` that wrote it. The site keeps a page for
 
 It runs the macros of other people's workbooks, so RAS on web:
 
-- runs only what this page compiles from the RAS sources embedded in the workbook. Neither the VBA nor any JavaScript in the workbook is run (with “Convert the VBA” on a workbook without an embedding, the page converts the VBA to RAS and runs what it compiles from that; this is experimental, and what cannot be converted does not run: §14.10.12 of the specification).
+- runs only what this page compiles from the RAS sources embedded in the workbook. Neither the VBA nor any JavaScript in the workbook is run (a workbook with VBA and without an embedding has its VBA converted as it is opened: the page converts the VBA to RAS and runs what it compiles from that; this is experimental: §14.10.12 of the specification).
 - runs the macros in a Web Worker that has no network (the content of the workbook cannot be sent anywhere).
 - keeps JavaScript itself (`constructor` and the like) out of the macros' reach.
 - keeps nothing in the browser but the hashes of the workbooks it does not ask about.

@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, convertVba, packBook, debugFormula, diffExport, viewPage, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, convertVba, vbaModules, writeVba, packBook, debugFormula, diffExport, viewPage, editBook, editLive, forgetLive, keepParts, learnLive, liveBytes, moreLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageParts, viewPageSheets, viewPagesAgain, viewPrint, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -23,7 +23,7 @@ import { otherExcels } from "../excels";
 import { lastFolder, mayEdit, mount, remember as rememberFolder, unmountAll, writeBack } from "./folders";
 import { addRecent, mayRead, recentBooks, removeRecent, whenOpened, type Recent } from "./recent";
 import { VbeHost } from "./vbeHost";
-import type { ToVbe, VbeFile, VbeState } from "./vbeProtocol";
+import type { ToVbe, VbaConversion, VbaModule, VbaProject, VbeFile, VbeState } from "./vbeProtocol";
 
 /** What `readWeb` tells of a workbook. */
 interface WebInfo {
@@ -66,6 +66,26 @@ interface OpenBook {
      * saving compiles and writes into the workbook (`packSources`).
      */
     sourcesEdited: boolean;
+    /** Its VBA was converted to RAS as it was opened (`convertMacros`), or that was tried. */
+    convertTried?: boolean;
+    /**
+     * Its VBA project as the code editor shows and edits it (a workbook whose macros are VBA):
+     * undefined until it is read, null without one (or with RAS sources).
+     */
+    vba?: OpenVba | null;
+}
+
+/**
+ * The VBA project of the workbook open: its components as in `bytes` (which keeps them as they
+ * were read: the edits are written into the file saved, `writeVba`), the code edited since, and
+ * the last conversion to RAS (spec §14.10.12).
+ */
+interface OpenVba {
+    workbook: string;
+    base: VbaModule[];
+    /** The code of the components edited (by name), as it differs from `base`. */
+    edits: Record<string, string>;
+    conversion: VbaConversion | null;
 }
 
 /** The program running (the macros enabled), as the playground's run mode of the book tab. */
@@ -710,21 +730,23 @@ function showTrustBar() {
         return;
     }
     if (!web.embedded) {
-        if (web.vba)
-            notice(
-                t(
-                    "このブックのマクロは VBA で書かれています（ras pack --web で書き込んだブックではありません）。マクロなしで表示しています。VBA を変換して動かすこともできます（試験的。変換できない処理は動きません）。",
-                    "The macros of this workbook are written in VBA (it was not written with ras pack --web). It is shown without its macros. The VBA can be converted and run (experimental; what cannot be converted does not run).",
-                ),
-                "",
-                [button(t("VBA を変換する", "Convert the VBA"), () => void convertMacros())],
-            );
-        else notice(null);
+        if (!web.vba) return notice(null);
+        // (A workbook whose macros are VBA: converted to RAS as it is opened, without asking. The
+        // bar then tells what it became, and asks whether to enable the macros.)
+        if (!book.convertTried) {
+            book.convertTried = true;
+            void convertMacros();
+            return;
+        }
+        notice(t("このブックのマクロは VBA で書かれていますが、RAS に変換できませんでした。マクロなしで表示しています。", "The macros of this workbook are written in VBA, but they could not be converted to RAS. It is shown without its macros."), "error");
         return;
     }
     const lines = [
         web.converted
-            ? t("セキュリティの警告: このブックの VBA を変換したマクロを動かします。信頼できるブックのときだけ有効にしてください。", "Security warning: the macros converted from the VBA of this workbook will run. Enable them only if you trust the workbook.")
+            ? t(
+                  "セキュリティの警告: このブックのマクロは VBA で書かれているため、RAS に変換して動かします（試験的）。信頼できるブックのときだけ有効にしてください。",
+                  "Security warning: the macros of this workbook are written in VBA: they are converted to RAS and run so (experimental). Enable them only if you trust the workbook.",
+              )
             : t(`セキュリティの警告: このブックにはマクロが含まれています（RAS ${web.ras} が書き込んだソース）。信頼できるブックのときだけ有効にしてください。`, `Security warning: this workbook has macros (sources written by RAS ${web.ras}). Enable them only if you trust the workbook.`),
     ];
     lines.push(...freshnessLines(web));
@@ -758,25 +780,106 @@ function freshnessLines(web: WebInfo): string[] {
 async function convertMacros() {
     const of = book;
     if (!of || of.web.embedded) return;
-    let out: { error?: string; files?: { path: string; text: string }[]; errors?: string[]; messages?: string[] };
+    let out: ConvertedVba;
     try {
-        out = JSON.parse(await busy(() => convertVba(settle(), of.name), t("VBA を変換しています…", "Converting the VBA…")));
+        out = JSON.parse(await busy(() => convertVba(settle(), of.name, JSON.stringify(vbaOf(of)?.edits ?? {})), t("VBA を変換しています…", "Converting the VBA…")));
     } catch (e) {
         out = { error: String((e as Error).message || e) };
     }
     if (book !== of) return;
+    const v = vbaOf(of);
+    if (v) v.conversion = out;
     if (out.error || !out.files || out.errors?.length) {
+        vbe.converted(of, out);
         notice([t("このブックの VBA は変換できませんでした。マクロなしで表示しています。", "The VBA of this workbook could not be converted. It is shown without its macros."), ...(out.error ? [out.error] : (out.messages ?? []).slice(0, 12))].join("\n"), "error");
         return;
     }
-    // (The bar shows the first of what cannot run; the output pane has all of it.)
-    const lines = out.messages ?? [];
-    const shown = lines.slice(0, 8);
-    if (lines.length > shown.length) shown.push(t(`…ほか ${lines.length - shown.length} 行（［出力］に表示しています）`, `… and ${lines.length - shown.length} more lines (shown in the output)`));
-    if (lines.length > 8) print(`${lines.join("\n")}\n`);
-    of.web = { ...of.web, embedded: true, files: out.files, ras: rasVersion(), converted: shown };
+    of.web = { ...of.web, embedded: true, files: out.files, ras: rasVersion(), converted: convertedLines(out, true) };
     showTrustBar();
     vbe.reload();
+}
+
+/** What `convertVba` returns. */
+type ConvertedVba = VbaConversion & { files?: { path: string; text: string }[]; messages?: string[] };
+
+/** What the bar tells of a conversion: the first of what cannot run (`printed`: all of it in the output pane). */
+function convertedLines(out: ConvertedVba, printed: boolean): string[] {
+    const lines = out.messages ?? [];
+    const shown = lines.slice(0, 8);
+    if (lines.length > shown.length) shown.push(printed ? t(`…ほか ${lines.length - shown.length} 行（［出力］に表示しています）`, `… and ${lines.length - shown.length} more lines (shown in the output)`) : t(`…ほか ${lines.length - shown.length} 行`, `… and ${lines.length - shown.length} more lines`));
+    if (printed && lines.length > 8) print(`${lines.join("\n")}\n`);
+    return shown;
+}
+
+/**
+ * The VBA project of `b` as the code editor shows it: for a workbook whose macros are VBA (it has
+ * no RAS sources of its own: the sources it has are converted from the VBA, or none).
+ */
+function vbaOf(b: OpenBook): OpenVba | null {
+    if (b.vba !== undefined) return b.vba;
+    b.vba = null;
+    const web = b.web;
+    if (!web.vba || web.error || (web.embedded && !web.converted)) return null;
+    try {
+        const out = JSON.parse(vbaModules(b.bytes)) as { error?: string; workbook: string; modules: VbaModule[] };
+        if (!out.error) b.vba = { workbook: out.workbook, base: out.modules, edits: {}, conversion: null };
+    } catch {
+        // (Not shown: the editor tells of the workbook's sources only.)
+    }
+    return b.vba;
+}
+
+/** The VBA edited in the editor: kept (saved with the workbook: `writeVba`), and converted to RAS again. */
+function vbaEdit(id: number, modules: Record<string, string>) {
+    const b = book;
+    if (!b || b.id !== id) return;
+    const v = vbaOf(b);
+    if (!v) return;
+    const edits: Record<string, string> = {};
+    for (const m of v.base) if (typeof modules[m.name] === "string" && modules[m.name] !== m.code) edits[m.name] = modules[m.name];
+    if (JSON.stringify(edits) === JSON.stringify(v.edits)) return;
+    v.edits = edits;
+    setDirty(true);
+    reconvert(b);
+}
+
+/** The VBA of `b` (with its edits) converted to RAS again: the sources the macros run, as Excel would run the VBA edited. */
+function reconvert(b: OpenBook) {
+    const v = vbaOf(b);
+    if (!v) return;
+    let out: ConvertedVba;
+    try {
+        out = JSON.parse(convertVba(b.bytes, b.name, JSON.stringify(v.edits)));
+    } catch (e) {
+        out = { error: String((e as Error).message || e) };
+    }
+    v.conversion = out;
+    if (!out.error && out.files) {
+        const before = b.web.converted;
+        b.web = { ...b.web, embedded: true, files: out.files, ras: rasVersion(), converted: convertedLines(out, false) };
+        // (The worker made ready compiled the sources before the edit.)
+        dropSpare();
+        if (!before) {
+            // (Converted the first time: the editor takes the sources as read-only ones.)
+            showTrustBar();
+            vbe.reload();
+            return;
+        }
+        vbe.state();
+    }
+    vbe.converted(b, out);
+}
+
+/** The workbook's file `bytes` with the VBA edited in the editor written into it. */
+function withVba(of: OpenBook, bytes: Uint8Array): Uint8Array {
+    const edits = of.vba?.edits;
+    if (!edits || !Object.keys(edits).length) return bytes;
+    const packed = writeVba(bytes, of.name, JSON.stringify(edits));
+    try {
+        return packed.bytes;
+    } finally {
+        packed.free();
+    }
 }
 
 /** `ras.toml` of the embedded sources with `workbook` set to the workbook's name (where the run finds it). */
@@ -2620,6 +2723,8 @@ async function saveBook(as = false, byMacro = false) {
         const saved = await busy(async () => {
             let bytes = await savedBytes();
             if (!bytes || book !== of) return false;
+            // (The VBA edited in the editor: the file read keeps the VBA it had, `bytes` too.)
+            bytes = withVba(of, bytes);
             if (pack) {
                 const packed = packSources(of, bytes);
                 bytes = packed.bytes;
@@ -2673,7 +2778,7 @@ function vbeState(): VbeState {
 function vbeLoad(): Omit<Extract<ToVbe, { type: "load" }>, "type" | "layout" | "view"> {
     const b = book;
     const immediate = $("output").textContent ?? "";
-    if (!b) return { book: -1, name: "", files: null, readOnly: null, empty: null, sheets: [], sheetControls: undefined, state: vbeState(), immediate };
+    if (!b) return { book: -1, name: "", files: null, readOnly: null, empty: null, sheets: [], sheetControls: undefined, state: vbeState(), immediate, vba: null };
     const web = b.web;
     let readOnly: string | null = null;
     let empty: string | null = null;
@@ -2681,13 +2786,13 @@ function vbeLoad(): Omit<Extract<ToVbe, { type: "load" }>, "type" | "layout" | "
         readOnly = t(`このブックに埋め込まれたソースを読めません: ${web.error}`, `The sources embedded in this workbook cannot be read: ${web.error}`);
         empty = readOnly;
     } else if (web.converted) {
-        readOnly = t("ブックの VBA を変換したソースです（読み取り専用。変換したものはブックに保存されません）。", "These are the sources converted from the workbook's VBA (read-only; what was converted is not saved in the workbook).");
+        readOnly = t("ブックの VBA を変換したソースです（読み取り専用。変換したものはブックに保存されません）。VBA を編集すると、変換し直します。", "These are the sources converted from the workbook's VBA (read-only; what was converted is not saved in the workbook). Edited, the VBA is converted again.");
     } else if (web.files?.some((f) => "bytes" in f)) {
         readOnly = t("このブックのソースには、ここでは書き込めないファイル（フォームの画像など）があるため、読み取り専用で表示しています。", "The sources of this workbook have files that cannot be written here (such as the pictures of forms): they are shown read-only.");
     } else if (!web.embedded && web.vba) {
         empty = t(
-            "このブックのマクロは VBA で書かれています（RAS のソースはありません）。通知バーの［VBA を変換する］で、変換したものを読み取り専用で表示できます。RAS で新しくマクロを作ることもできます（VBA のモジュールはそのまま残ります）。",
-            "The macros of this workbook are written in VBA (it has no RAS sources). Convert the VBA on the notification bar shows what it converts to, read-only. Macros can also be made in RAS (the VBA modules stay as they are).",
+            "このブックのマクロは VBA で書かれています（RAS のソースはありません）が、RAS に変換できませんでした。［VBA］で VBA を編集できます（編集すると RAS に変換し直します）。RAS で新しくマクロを作ることもできます（VBA のモジュールはそのまま残ります）。",
+            "The macros of this workbook are written in VBA (it has no RAS sources), but they could not be converted to RAS. VBA shows the VBA to edit (edited, it is converted to RAS again). Macros can also be made in RAS (the VBA modules stay as they are).",
         );
     }
     let sheets: string[] = [];
@@ -2698,7 +2803,9 @@ function vbeLoad(): Omit<Extract<ToVbe, { type: "load" }>, "type" | "layout" | "
     } catch {
         // (Sheets unknown: the compiler takes the code names it is told.)
     }
-    return { book: b.id, name: b.name, files: web.embedded || web.converted ? textFiles(web).map((f) => ({ path: f.path, text: f.text })) : [], readOnly, empty, sheets, sheetControls: controls, state: vbeState(), immediate };
+    const v = vbaOf(b);
+    const vba: VbaProject | null = v && { workbook: v.workbook, modules: v.base.map((m) => ({ ...m, code: v.edits[m.name] ?? m.code })), conversion: v.conversion };
+    return { book: b.id, name: b.name, files: web.embedded || web.converted ? textFiles(web).map((f) => ({ path: f.path, text: f.text })) : [], readOnly, empty, sheets, sheetControls: controls, state: vbeState(), immediate, vba };
 }
 
 /** The sources edited in the editor, kept as the workbook's (saved with it: `packSources`). */
@@ -2779,6 +2886,7 @@ const vbeHooks = {
     load: vbeLoad,
     state: vbeState,
     edit: vbeEdit,
+    vba: vbaEdit,
     run: (id: number, entry: string) => void vbeRun(id, entry),
     macros: () => void runMacro(),
     apply: (id: number) => void restartMacros(id),
