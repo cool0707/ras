@@ -108,6 +108,7 @@
    "FollowHyperlink",
    "FullName",
    "IconSets",
+   "IsAddin",
    "LinkInfo",
    "LinkSources",
    "Name",

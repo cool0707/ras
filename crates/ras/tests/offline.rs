@@ -5186,6 +5186,56 @@ export function go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `Workbook.IsAddin`: True for a workbook opened from an `.xlam`, False otherwise, and it
+/// can be set; `FileFormat` follows the file's extension (55 for an add-in).
+#[test]
+fn the_stand_in_tells_an_add_in() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-isaddin",
+        &mut sales(),
+        &[(
+            "src/main.ras",
+            r#"export function go() {
+    const wb = thisWorkbook;
+    debug.print("book", wb.isAddin, wb.fileFormat);
+    wb.isAddin = true;
+    debug.print("set", wb.isAddin);
+    wb.isAddin = false;
+    debug.print("unset", wb.isAddin);
+    const addin = workbooks.open(wb.path + "/Tools.xlam");
+    debug.print("addin", addin.name, addin.isAddin, addin.fileFormat);
+    addin.isAddin = false;
+    debug.print("shown", addin.isAddin);
+    addin.close(false);
+}
+"#,
+        )],
+    );
+    std::fs::write(
+        dir.join("Tools.xlam"),
+        ras_ovba::create_workbook(ras_ovba::BookKind::Xlam, &["Sheet1"]),
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "book false 51",
+            "set true",
+            "unset false",
+            "addin Tools.xlam true 55",
+            "shown false",
+        ],
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Workbook.Protect` / `Unprotect` / `ProtectStructure` (spec §14.10.8): the same program gave
 /// these lines on Excel 2021 (the passwords, `Protect` on a protected workbook taking the
 /// protection off, and what a protected structure refuses).
