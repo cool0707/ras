@@ -1089,6 +1089,15 @@ impl Checker<'_> {
                             )
                         }
                     };
+                    // VBA's named arguments are named whatever their case (`fileName:=`), and
+                    // VBA's `String:=` of its string functions is RAS's `s` (`left(s, length)`).
+                    if let Some(p) = params.iter().find(|p| {
+                        p.name.eq_ignore_ascii_case(&name.text)
+                            || (p.name == "s" && name.text.eq_ignore_ascii_case("string"))
+                    }) {
+                        let spelled = p.name.clone();
+                        self.repair(name.span, "E0412", spelled);
+                    }
                     self.err(name.span, "E0412", msg);
                     ok = false;
                 }

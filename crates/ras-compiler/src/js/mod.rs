@@ -718,6 +718,8 @@ impl<'p> Gen<'p> {
         let prog = self.prog;
         let md = &prog.modules[self.module];
         // Module-level variables.
+        // (VBA run as it is: `End` sets them back to what they start with, `reset`.)
+        let mut resets: Vec<String> = Vec::new();
         for &v in &md.vars {
             let d = &prog.vars[v];
             if d.declared {
@@ -730,6 +732,9 @@ impl<'p> Gen<'p> {
                 Some(ConstVal::Bool(b)) => b.to_string(),
                 None => self.zero(&d.ty),
             };
+            if prog.config.target.vba_run && !d.is_const {
+                resets.push(format!("{} = {init};", js_ident(&d.name)));
+            }
             self.w(format!("let {} = {init};", js_ident(&d.name)));
         }
         // The variables of the modules of `vba/` it imports start with the zero of their type.
@@ -757,7 +762,28 @@ impl<'p> Gen<'p> {
             self.w("constructor() {");
             self.indent += 1;
             self.w("super();");
-            for (fname, fty) in &d.fields {
+            for (i, (fname, fty)) in d.fields.iter().enumerate() {
+                // (An array of fixed size: its bounds, as `redim` gives them.)
+                if let (Some(Some(bounds)), Type::Array(elem)) = (d.bounds.get(i), fty) {
+                    let b: Vec<String> = bounds
+                        .iter()
+                        .flat_map(|(lo, hi)| [lo.to_string(), hi.to_string()])
+                        .collect();
+                    let made = if bounds.len() == 1 && !elem.is_array() {
+                        let z = self.zero(elem);
+                        format!("$rt.redimTyped(null, false, [{}], () => {z})", b.join(", "))
+                    } else if let Some(inner) = expr::nested_elem(fty, bounds.len()) {
+                        let z = self.zero(&inner);
+                        format!(
+                            "$rt.redimNested(null, false, [{}], () => {z})",
+                            b.join(", ")
+                        )
+                    } else {
+                        format!("$rt.redim(null, false, [{}])", b.join(", "))
+                    };
+                    self.w(format!("this.{fname} = {made};"));
+                    continue;
+                }
                 let z = self.zero(fty);
                 self.w(format!("this.{fname} = {z};"));
             }
@@ -953,6 +979,9 @@ impl<'p> Gen<'p> {
             ));
         }
         self.w(format!("    init: {init},"));
+        if !resets.is_empty() {
+            self.w(format!("    reset: () => {{ {} }},", resets.join(" ")));
+        }
         self.w(format!("    inits: [{}],", inits.join(", ")));
         self.w(format!("    entries: {{ {entries} }},"));
         self.w(format!("    macros: [{macros}],"));
@@ -1268,19 +1297,32 @@ impl<'p> Gen<'p> {
                 out.push(format!("...{name}"));
                 continue;
             }
-            if p.mode == PassMode::ByRef {
-                out.push(name);
-                continue;
-            }
             let default = decl
                 .as_ref()
                 .and_then(|d| d.params.get(i))
                 .and_then(|ap| ap.default.as_ref());
+            if p.mode == PassMode::ByRef {
+                // An optional one (`target.vba-run`): the omitted argument is a cell of its own.
+                match default {
+                    Some(d) => {
+                        let v = self.coerce_store(d, &p.ty);
+                        out.push(format!("{name} = {{ v: {v} }}"));
+                    }
+                    None if p.optional => {
+                        let z = self.zero(&p.ty);
+                        out.push(format!("{name} = {{ v: {z} }}"));
+                    }
+                    None => out.push(name),
+                }
+                continue;
+            }
             match default {
                 Some(d) => {
                     let v = self.coerce_store(d, &p.ty);
                     out.push(format!("{name} = {v}"));
                 }
+                // (An `any` left out stays missing: VBA's `IsMissing` of a `Variant`.)
+                None if p.optional && matches!(p.ty, Type::Any | Type::CellValue) => out.push(name),
                 None if p.optional => {
                     let z = self.zero(&p.ty);
                     out.push(format!("{name} = {z}"));

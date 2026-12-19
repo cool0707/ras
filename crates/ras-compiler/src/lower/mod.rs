@@ -593,12 +593,23 @@ impl<'p> Lowerer<'p> {
         for sid in order {
             let d = &prog.structs[sid];
             let mut s = format!("Public Type {}\n", self.struct_name(sid));
-            for (fname, fty) in &d.fields {
+            for (i, (fname, fty)) in d.fields.iter().enumerate() {
                 let (t, arr) = self.vtype(fty);
+                let dims = match d.bounds.get(i) {
+                    Some(Some(bounds)) if arr => format!(
+                        "({})",
+                        bounds
+                            .iter()
+                            .map(|(lo, hi)| format!("{lo} To {hi}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    _ if arr => "()".to_string(),
+                    _ => String::new(),
+                };
                 s.push_str(&format!(
-                    "    {}{} As {t}\n",
-                    names::member_ident(fname),
-                    if arr { "()" } else { "" }
+                    "    {}{dims} As {t}\n",
+                    names::member_ident(fname)
                 ));
             }
             s.push_str("End Type");

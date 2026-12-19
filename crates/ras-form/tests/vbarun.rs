@@ -46,12 +46,14 @@ fn a_statement_that_cannot_be_converted_raises_an_error_and_the_rest_runs() {
     let c = run(&[module(
         "Main",
         ModuleKind::Standard,
-        "Sub Go()\n    Dim n As Long\n    n = 1\n    If n > 3 Then End\n    Debug.Print n\nEnd Sub\n\nFunction Twice(ByVal x As Long) As Long\n    Twice = x * 2\nEnd Function\n",
+        "Sub Go()\n    Dim n As Long\n    n = 1\n    If n > 3 Then n = AddressOf Twice\n    Debug.Print n\nEnd Sub\n\nFunction Twice(ByVal x As Long) As Long\n    Twice = x * 2\nEnd Function\n",
     )]);
     assert_eq!(c.errors, Vec::<String>::new());
     let ras = text(&c, "src/Main.ras");
     assert!(ras.contains("throw new Error("), "{ras}");
-    assert!(ras.contains("debug.print(n);"), "{ras}");
+    // (`Debug.Print` writes as VBA does.)
+    assert!(ras.contains("vbaDebugPrint([n], \"v\", true);"), "{ras}");
+    assert!(text(&c, "src/RasVbaPrint.ras").contains("export function vbaDebugPrint("));
     assert!(!ras.contains("vba`"), "{ras}");
     let m = &c.modules[0];
     assert_eq!(m.kind, ImportKind::Standard);
@@ -63,7 +65,7 @@ fn a_statement_that_cannot_be_converted_raises_an_error_and_the_rest_runs() {
     assert!(m.partial[0]
         .stubs
         .iter()
-        .any(|s| s.source == "If n > 3 Then End"));
+        .any(|s| s.source == "If n > 3 Then n = AddressOf Twice"));
     assert_eq!(c.counts(), (2, 1, 0));
     assert!(text(&c, "ras.toml").contains("workbook = \"Book.xlsm\""));
 }
@@ -134,4 +136,57 @@ fn a_module_without_code_is_left_out() {
     let c = run(&[module("Sheet1", ModuleKind::Document, "Option Explicit\n")]);
     assert_eq!(c.modules, []);
     assert_eq!(c.files.len(), 1);
+}
+
+/// VBA's `Optional ByRef` runs as it is (`target.vba-run`): an argument left out is a cell of
+/// its own. A project of RAS does not allow it (E0154).
+#[test]
+fn an_optional_byref_argument_runs() {
+    let c = run(&[module(
+        "Main",
+        ModuleKind::Standard,
+        "Function Found(ByVal key As String, Optional ByRef count As Long = 5) As Boolean\n    count = count + 1\n    Found = (key = \"b\")\nEnd Function\n",
+    )]);
+    assert_eq!(c.errors, Vec::<String>::new());
+    assert_eq!(c.modules[0].kept, Vec::<String>::new());
+    let ras = text(&c, "src/Main.ras");
+    assert!(ras.contains("byref count: int = 5"), "{ras}");
+    assert!(text(&c, "ras.toml").contains("vba-run = true"));
+
+    let config = ras_compiler::Config::from_toml("[project]\nname = \"p\"\n").unwrap();
+    let mut project = ras_compiler::Project::new(config);
+    project.add_file("src/Main.ras", "src/Main.ras".into(), ras);
+    let prog = project.analyze();
+    assert!(
+        prog.diagnostics.iter().any(|d| d.code == "E0154"),
+        "{:?}",
+        prog.diagnostics
+    );
+}
+
+/// A module without `Option Explicit`: the names nothing declares are variables, as in VBA.
+#[test]
+fn undeclared_names_run_without_option_explicit() {
+    let c = run(&[module(
+        "Loose",
+        ModuleKind::Standard,
+        "Public Sub Loose()\n    For i = 1 To 4\n        Total = Total + i\n    Next i\n    Debug.Print \"total \" & Total\nEnd Sub\n",
+    )]);
+    let ras = text(&c, "src/Loose.ras");
+    assert_eq!(c.errors, Vec::<String>::new(), "{ras}");
+    assert_eq!(c.modules[0].kept, Vec::<String>::new(), "{ras}");
+    assert!(ras.contains("let Total: any;"), "{ras}");
+}
+
+/// An undeclared name in a procedure with an error handler (a state machine) is a variable too.
+#[test]
+fn undeclared_names_in_a_handler_procedure() {
+    let c = run(&[module(
+        "Loose",
+        ModuleKind::Standard,
+        "Public Sub Loose()\n    testName = \"x\"\n    On Error GoTo Failed\n    Debug.Print testName\n    Exit Sub\nFailed:\n    Debug.Print Err.Number\nEnd Sub\n",
+    )]);
+    let ras = text(&c, "src/Loose.ras");
+    assert_eq!(c.errors, Vec::<String>::new(), "{ras}");
+    assert!(ras.contains("let testName: any;"), "{ras}");
 }

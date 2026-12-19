@@ -152,6 +152,18 @@ pub(super) struct Emitter<'a> {
     pub(super) declared: HashSet<String>,
     /// The procedures converted: (first line, last line in `out`, 1-based; name in the VBA).
     pub(super) spans: Vec<(usize, usize, String)>,
+    /// Names (lower-cased) that a module without `Option Explicit` uses without declaring
+    /// them (`convert_running`): each procedure that writes one declares it (`Variant`).
+    pub(super) implicit: HashSet<String>,
+    /// `Option Compare Text`, run as it is: strings are compared as text (`vbaTextCompare`).
+    pub(super) compare_text: bool,
+    /// What the `For` just read evaluates once before its loop (run as it is): the end and
+    /// the step that are not numbers, each a temporary (name, value).
+    pub(super) for_temps: Vec<(String, String)>,
+    pub(super) for_n: usize,
+    /// The `Type`s that are `struct`s (lower-cased) → their array fields (lower-cased → as
+    /// declared, with their dimensions): `x.ax(1)` is an element of one.
+    pub(super) struct_arrays: HashMap<String, HashMap<String, (String, usize)>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -226,6 +238,11 @@ impl<'a> Emitter<'a> {
             raw: Vec::new(),
             declared: HashSet::new(),
             spans: Vec::new(),
+            implicit: HashSet::new(),
+            compare_text: false,
+            for_temps: Vec::new(),
+            for_n: 0,
+            struct_arrays: HashMap::new(),
         }
     }
 
@@ -233,16 +250,21 @@ impl<'a> Emitter<'a> {
         if let Some(name) = self.base1_array.clone() {
             self.blank();
             self.line("/** VBA's `Array(…)` under `Option Base 1`: its elements from 1. */");
-            self.line(format!("function {name}(...items: any[]): any {{"));
-            self.line("    if (items.length == 0) {");
+            // (Names of its own: VBA's names are one namespace, whatever their case.)
+            self.line(format!("function {name}(...{name}Items: any[]): any {{"));
+            self.line(format!("    if ({name}Items.length == 0) {{"));
             self.line("        return array();");
             self.line("    }");
-            self.line("    let a: any = dynamicArray();");
-            self.line("    redim(a, 1, items.length);");
-            self.line("    for (let i = 0; i < items.length; i++) {");
-            self.line("        a[i + 1] = items[i];");
+            self.line(format!("    let {name}Result: any = dynamicArray();"));
+            self.line(format!("    redim({name}Result, 1, {name}Items.length);"));
+            self.line(format!(
+                "    for (let {name}I = 0; {name}I < {name}Items.length; {name}I++) {{"
+            ));
+            self.line(format!(
+                "        {name}Result[{name}I + 1] = {name}Items[{name}I];"
+            ));
             self.line("    }");
-            self.line("    return a;");
+            self.line(format!("    return {name}Result;"));
             self.line("}");
         }
         while self.out.last().is_some_and(|l| l.is_empty()) {
@@ -502,7 +524,7 @@ impl<'a> Emitter<'a> {
             Some(t) => self.type_of(&t.name),
             None => match suffix {
                 Some('$') => "string".into(),
-                Some('%') if self.exact_integer => "short".into(),
+                Some('%') if self.exact_integer || self.run => "short".into(),
                 Some('%') => "int".into(),
                 Some('&') => "int".into(),
                 Some('!') => "float".into(),
@@ -562,7 +584,8 @@ impl<'a> Emitter<'a> {
             // VBA's 16-bit Integer overflows at 32767; `int` keeps the code working (the
             // parameters of event procedures and of their handlers keep `short`, their
             // declaration must match).
-            "integer" if self.exact_integer => "short".into(),
+            // (Run as it is: VBA's `Integer` as it is, its overflow and `TypeName` with it.)
+            "integer" if self.exact_integer || self.run => "short".into(),
             "integer" => "int".into(),
             "byte" => "byte".into(),
             "single" => "float".into(),
@@ -795,10 +818,23 @@ impl<'a> Emitter<'a> {
                 // files cannot have a `struct`.
                 Item::Type { name, fields, .. } => {
                     self.taken.insert(name.to_lowercase());
-                    if !fields.iter().any(|(v, _)| fixed_array(v))
+                    // (A fixed-size array whose bounds are numbers is a field with its bounds.)
+                    let base = i64::from(self.option_base);
+                    if !fields
+                        .iter()
+                        .any(|(v, _)| fixed_array(v) && literal_bounds(v, base).is_none())
                         && matches!(self.target, Target::Standard | Target::Class { .. })
                     {
                         self.structs.insert(name.to_lowercase(), name.clone());
+                        let arrays = fields
+                            .iter()
+                            .filter(|(v, _)| v.dims.is_some())
+                            .map(|(v, _)| {
+                                let dims = v.dims.as_ref().map_or(1, |d| d.len().max(1));
+                                (v.name.to_lowercase(), (Self::user_ident(&v.name), dims))
+                            })
+                            .collect();
+                        self.struct_arrays.insert(name.to_lowercase(), arrays);
                     } else {
                         self.raw_types.insert(name.to_lowercase());
                         if self.fallback && !matches!(self.target, Target::Class { .. }) {
@@ -1343,8 +1379,16 @@ impl<'a> Emitter<'a> {
         };
         self.line(format!("{export}struct {name} {{"));
         self.indent += 1;
+        let base = i64::from(self.option_base);
         for (v, comment) in fields {
+            let mut extra = 0;
+            if let Some(bounds) = literal_bounds(v, base) {
+                let b: Vec<String> = bounds.iter().map(|(lo, hi)| format!("{lo} {hi}")).collect();
+                self.line(format!("/** @bounds {} */", b.join(" ")));
+                extra = bounds.len() - 1;
+            }
             let ty = self.ras_type(v.ty.as_ref(), v.suffix, v.dims.is_some());
+            let ty = format!("{ty}{}", "[]".repeat(extra));
             let comment = comment
                 .as_ref()
                 .map(|c| format!(" // {}", c.trim()))
@@ -1826,12 +1870,38 @@ impl<'a> Emitter<'a> {
         name.to_lowercase().starts_with(prefix) && self.event_of(name).is_none()
     }
 
+    /// `name` as the VBA of the project spells it (this module's, or another's), or as it is.
+    pub(super) fn spelling(&self, name: &str) -> String {
+        let own = self
+            .lines
+            .iter()
+            .flat_map(|l| l.toks.iter())
+            .find_map(|t| match t {
+                Tok::Word(w, _) if w.eq_ignore_ascii_case(name) => Some(w.clone()),
+                _ => None,
+            });
+        own.or_else(|| {
+            self.peers
+                .iter()
+                .flat_map(|p| p.spellings.iter())
+                .find(|w| w.eq_ignore_ascii_case(name))
+                .cloned()
+        })
+        .unwrap_or_else(|| name.to_string())
+    }
+
     /// A name not used at module level yet.
     pub(super) fn fresh(&mut self, base: &str) -> String {
         let mut name = base.to_string();
         let mut n = 2;
+        // (Nor a public name of another module, whatever its case: `onWindowResize` of
+        // `Workbook_WindowResize` and a module's `OnWindowResize` are one name in VBA, E0430.)
         while self.taken.contains(&name.to_lowercase())
             || self.controls.contains_key(&name.to_lowercase())
+            || self
+                .peers
+                .iter()
+                .any(|p| p.names.iter().any(|n| n.ras.eq_ignore_ascii_case(&name)))
         {
             name = format!("{base}{n}");
             n += 1;
@@ -1842,8 +1912,67 @@ impl<'a> Emitter<'a> {
 
     pub(super) fn procedure(&mut self, p: &Proc) {
         self.in_proc = 1;
+        let declared;
+        let p = match self.implicit_dim(p) {
+            Some(with) => {
+                declared = with;
+                &declared
+            }
+            None => p,
+        };
         self.procedure_text(p);
         self.in_proc = 0;
+    }
+
+    /// `p` with a `Dim` of the names it uses without declaring them, as VBA without `Option
+    /// Explicit` makes them: variables of the procedure, `Empty` at first.
+    fn implicit_dim(&self, p: &Proc) -> Option<Proc> {
+        if self.implicit.is_empty() {
+            return None;
+        }
+        let mut own: HashSet<String> = p.params.iter().map(|x| x.name.to_lowercase()).collect();
+        each_stmt(&p.body, &mut |s| {
+            if let StmtKind::Dim { vars, .. } | StmtKind::Const(vars) = &s.kind {
+                own.extend(vars.iter().map(|v| v.name.to_lowercase()));
+            }
+        });
+        let mut vars: Vec<VarDecl> = Vec::new();
+        for line in self.lines.get(p.line..=p.end).unwrap_or_default() {
+            for t in &line.toks {
+                if let Tok::Word(w, suffix) = t {
+                    let lower = w.to_lowercase();
+                    if self.implicit.contains(&lower)
+                        && !own.contains(&lower)
+                        && !vars.iter().any(|v| v.name.eq_ignore_ascii_case(w))
+                    {
+                        vars.push(VarDecl {
+                            name: w.clone(),
+                            suffix: *suffix,
+                            ty: None,
+                            dims: None,
+                            value: None,
+                        });
+                    }
+                }
+            }
+        }
+        if vars.is_empty() {
+            return None;
+        }
+        let mut with = p.clone();
+        with.body.insert(
+            0,
+            Stmt {
+                kind: StmtKind::Dim {
+                    vars,
+                    is_static: false,
+                },
+                line: p.line,
+                comment: None,
+                blank_before: false,
+            },
+        );
+        Some(with)
     }
 
     fn procedure_text(&mut self, p: &Proc) {
@@ -1925,12 +2054,16 @@ impl<'a> Emitter<'a> {
             let lower = prm.name.to_lowercase();
             // A Variant (an array) stays by reference as VBA passes it: no copy of the array.
             // (An array of RAS is always passed by reference.)
+            // An array that the procedure replaces (`ReDim`) is the caller's (E0324).
             let byref = prm.byval != Some(true)
                 && !prm.paramarray
-                && !ty.ends_with("[]")
-                && ((ty == "any" && event.is_none() && !prm.optional && prm.default.is_none())
-                    || assigned.contains(&lower)
-                    || (!Self::is_object_type(&ty) && assigned.contains(&format!("(){lower}"))));
+                && if ty.ends_with("[]") {
+                    assigned.contains(&lower)
+                } else {
+                    (ty == "any" && event.is_none() && !prm.optional && prm.default.is_none())
+                        || assigned.contains(&lower)
+                        || (!Self::is_object_type(&ty) && assigned.contains(&format!("(){lower}")))
+                };
             let mut s = format!("{}{name}", if byref { "byref " } else { "" });
             match (&prm.default, prm.optional) {
                 (Some(d), _) => match self.expr(d) {
@@ -2013,16 +2146,21 @@ impl<'a> Emitter<'a> {
                     let t = self.dimensioned(t, &p.name);
                     // (VBA does not tell `Result` from `result`: a variable of that name
                     // declared in the body counts.)
-                    let mut declared = self.locals.contains_key("result");
+                    // (Nor a variable of the module: the function would not see it any more.)
+                    let mut declared = self.locals.contains_key("result")
+                        || self.module_vars.contains_key("result");
                     each_stmt(&p.body, &mut |s| {
                         if let StmtKind::Dim { vars, .. } | StmtKind::Const(vars) = &s.kind {
                             declared |= vars.iter().any(|v| v.name.eq_ignore_ascii_case("result"));
                         }
                     });
+                    // The VBA editor spells a name one way in the whole project: the variable
+                    // is spelled as the project spells `result` (`Result`), or RAS takes the
+                    // two spellings for two names that VBA cannot tell apart (E0430).
                     let result = if declared {
                         "ras_result".to_string()
                     } else {
-                        "result".to_string()
+                        self.spelling("result")
                     };
                     self.result = Some((p.name.to_lowercase(), result));
                     self.result_type = Some(t.clone());

@@ -159,6 +159,7 @@ fn peers() -> Vec<Peer> {
             document: false,
             names: public_names(MODULE1, &Target::Standard),
             form: false,
+            spellings: Vec::new(),
         },
         Peer {
             vba_name: "Module2".into(),
@@ -166,6 +167,7 @@ fn peers() -> Vec<Peer> {
             document: false,
             names: public_names(MODULE2, &Target::Standard),
             form: false,
+            spellings: Vec::new(),
         },
         Peer {
             vba_name: "Sheet1".into(),
@@ -173,6 +175,7 @@ fn peers() -> Vec<Peer> {
             document: true,
             names: public_names(SHEET1, &SHEET1_TARGET),
             form: false,
+            spellings: Vec::new(),
         },
     ]
 }
@@ -668,6 +671,7 @@ fn a_class_module_converts_to_a_class() {
         document: false,
         names: public_names(CLASS_MODULE, &target),
         form: false,
+        spellings: Vec::new(),
     };
     assert!(class.names[0].class && class.names[0].members.contains(&"Describe()".to_string()));
     let c = convert(CLASS_MODULE, &target, std::slice::from_ref(&class));
@@ -837,21 +841,21 @@ fn a_workbook_open_with_resume_stays_vba() {
     assert!(!wb.contains("Sub onSheetActivate("), "{wb}");
 }
 
-/// A `Type` is a `struct`; one with an array of fixed size stays VBA with the code that uses
-/// it, and so does an array of fixed size of the module.
+/// A `Type` is a `struct`, one with an array of fixed size too (its field says its bounds);
+/// an array of fixed size of the module stays VBA with the code that uses it.
 #[test]
 fn types_and_fixed_arrays_of_a_module() {
     let vba = "Private Type Cols\n    id As Long ' the id\n    name As Long\nEnd Type\n\nPrivate Type Hist\n    months(1 To 12) As Double\nEnd Type\n\nPrivate mIds(1 To 8) As String\n\nPrivate Sub Load(ByRef c As Cols)\n    c.id = 1\nEnd Sub\n\nPublic Function First() As Long\n    Dim c As Cols\n    Load c\n    First = c.id\nEnd Function\n\nPrivate Sub Fill(ByRef h As Hist)\n    h.months(1) = 2\nEnd Sub\n\nPublic Sub Note(ByVal i As Long)\n    mIds(i) = \"x\"\nEnd Sub\n";
     let m = ras_compiler::vba2ras::convert_keeping(vba, &Target::Standard, &[], &[]);
     println!("{}", m.text);
     assert!(m.todos.is_empty(), "{:?}", m.todos);
-    assert_eq!(m.raw, ["Fill", "Note"]);
+    assert_eq!(m.raw, ["Note"]);
     for want in [
         "struct Cols {\n    id: int; // the id\n    name: int;\n}",
-        "vba`\nPrivate Type Hist\n",
+        "struct Hist {\n    /** @bounds 1 12 */\n    months: double[];\n}",
         "vba`\nPrivate mIds(1 To 8) As String\n`;",
         "function Load(c: Cols) {",
-        "declare function Fill(byref h: any): void;",
+        "    h.months[1] = 2;",
     ] {
         assert!(m.text.contains(want), "{want}:\n{}", m.text);
     }
@@ -860,18 +864,19 @@ fn types_and_fixed_arrays_of_a_module() {
     let vba_out = code(&files, "Mod1");
     assert!(vba_out.contains("Type Cols\n    id As Long"), "{vba_out}");
     assert!(
+        vba_out.contains("    months(1 To 12) As Double\n"),
+        "{vba_out}"
+    );
+    assert!(
         vba_out.contains("Private mIds(1 To 8) As String"),
         "{vba_out}"
     );
 }
 
-/// `(attrs And vbDirectory) = vbDirectory`: the `And` is bitwise, and the comparison is of the
-/// numbers (not of a Boolean made -1).
-#[test]
-fn a_bitwise_and_compared_with_a_number() {
-    let vba = "Public Function IsDir(ByVal attrs As Long) As Boolean\n    IsDir = (attrs And vbDirectory) = vbDirectory\nEnd Function\n\nPublic Sub Report(ByVal procName As String, Optional ByVal ws As Worksheet = Nothing)\n    Debug.Print procName\nEnd Sub\n";
+/// `vba` converted for the take-over, with the repairs the take-over makes
+/// (`ras_sync::repair_imported`), until there are none.
+fn repaired(vba: &str) -> String {
     let m = ras_compiler::vba2ras::convert_keeping(vba, &Target::Standard, &[], &[]);
-    // The repairs the take-over makes (`ras_sync::repair_imported`), until there are none.
     let mut text = m.text.clone();
     for _ in 0..8 {
         let source = SourceInput {
@@ -891,6 +896,15 @@ fn a_bitwise_and_compared_with_a_number() {
         }
         text = fixed;
     }
+    text
+}
+
+/// `(attrs And vbDirectory) = vbDirectory`: the `And` is bitwise, and the comparison is of the
+/// numbers (not of a Boolean made -1).
+#[test]
+fn a_bitwise_and_compared_with_a_number() {
+    let vba = "Public Function IsDir(ByVal attrs As Long) As Boolean\n    IsDir = (attrs And vbDirectory) = vbDirectory\nEnd Function\n\nPublic Sub Report(ByVal procName As String, Optional ByVal ws As Worksheet = Nothing)\n    Debug.Print procName\nEnd Sub\n";
+    let text = repaired(vba);
     println!("{text}");
     assert!(
         text.contains("return (attrs & vbDirectory) == vbDirectory;"),
@@ -905,6 +919,54 @@ fn a_bitwise_and_compared_with_a_number() {
         out.contains("Optional ByVal ws As Worksheet = Nothing"),
         "{out}"
     );
+}
+
+/// What VBA lets slip and real workbooks write: a date compared with a number (as the number
+/// of days), a Boolean joined with `&` (`True`), a named argument in another case.
+#[test]
+fn what_vba_lets_slip_is_repaired() {
+    let vba = "Public Function Report(ByVal path As String) As String\n    Dim d As Date, ok As Boolean\n    If d = 0 Then d = Date\n    ok = d > 0\n    Workbooks.Open FileName:=path, ReadOnly:=True\n    Report = \"ok \" & ok\nEnd Function\n";
+    let text = repaired(vba);
+    println!("{text}");
+    for want in [
+        "if (cDbl(d) == 0) {",
+        "ok = cDbl(d) > 0;",
+        "workbooks.open(filename: path, readOnly: true);",
+        "return `ok ${cStr(ok)}`;",
+    ] {
+        assert!(text.contains(want), "missing `{want}` in\n{text}");
+    }
+    let (diags, _) = compile(&[("Mod1", &text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+/// VBA's names are one namespace whatever their case: the handler of `Workbook_WindowResize`
+/// is not named like a module's `OnWindowResize`, and the result of a function is spelled as
+/// the project spells `Result`. A function of another module called as a statement through
+/// its module is called once.
+#[test]
+fn made_up_names_keep_out_of_the_names_of_the_project() {
+    let module = "Public Sub OnWindowResize()\nEnd Sub\n\nPublic Function Check() As Boolean\n    Dim Result As Boolean\n    Check = Result\nEnd Function\n";
+    let peers = vec![Peer {
+        vba_name: "Module1".into(),
+        key: "Module1".into(),
+        document: false,
+        names: public_names(module, &Target::Standard),
+        form: false,
+        spellings: ras_compiler::vba2ras::spellings(module),
+    }];
+    let target = Target::Document {
+        code_name: "ThisWorkbook",
+        workbook: true,
+        controls: &[],
+    };
+    let book = "Private Sub Workbook_WindowResize(ByVal Wn As Window)\n    Module1.OnWindowResize\n    Module1.Check\nEnd Sub\n\nPrivate Function Twice(ByVal x As Long) As Long\n    Twice = x\n    Twice = Twice * 2\nEnd Function\n";
+    let m = convert(book, &target, &peers);
+    println!("{}", m.text);
+    assert!(!m.text.contains("function onWindowResize("), "{}", m.text);
+    assert!(m.text.contains("Module1.Check();"), "{}", m.text);
+    assert!(!m.text.contains("Check()()"), "{}", m.text);
+    assert!(m.text.contains("let Result: int = 0;"), "{}", m.text);
 }
 
 const JUMPS: &str = r#"Option Explicit
@@ -989,7 +1051,7 @@ fn jumps_and_handlers_become_blocks() {
 #[test]
 fn what_blocks_cannot_say_runs_as_a_state_machine() {
     let vba = "Option Explicit\n\n#If Win64 Then\nPrivate Const BITS As Long = 64\n#Else\nPrivate Const BITS As Long = 32\n#End If\n\nPublic Sub Main()\n    Dim n As Long\n    GoTo Inside\n    Do While n < 3\n        n = n + 1\nInside:\n        GoSub Show\n    Loop\n    Exit Sub\nShow:\n    Debug.Print n; BITS\n    Return\nEnd Sub\n\nPublic Sub Plain()\n    Debug.Print 1\nEnd Sub\n";
-    let m = ras_compiler::vba2ras::convert_running(vba, &Target::Standard, &[], &[]);
+    let m = ras_compiler::vba2ras::convert_running(vba, &Target::Standard, &[], &[], &[]);
     println!("{}", m.text);
     assert!(m.stubs.is_empty() && m.todos.is_empty(), "{:?}", m.todos);
     for want in [
@@ -997,14 +1059,70 @@ fn what_blocks_cannot_say_runs_as_a_state_machine() {
         "    let pc: int = 0;\n    let returns: int[] = [];\n    flow: while (true) {\n        switch (pc) {",
         "                returns.push(",
         "                pc = returns.pop();\n                continue flow;",
-        "export function Plain() {\n    debug.print(1);\n}",
+        // `Debug.Print` writes as VBA does (the module that does it is the run's own).
+        "import { vbaDebugPrint } from \"src/RasVbaPrint\";",
+        "                vbaDebugPrint([n, BITS], \"vv\", true);",
+        "export function Plain() {\n    vbaDebugPrint([1], \"v\", true);\n}",
     ] {
         assert!(m.text.contains(want), "missing `{want}` in\n{}", m.text);
     }
     assert!(!m.text.contains("BITS: int = 32"), "{}", m.text);
-    let (diags, _) = compile(&[("Main", &m.text)]);
+    let (diags, _) = compile(&[
+        ("Main", &m.text),
+        (
+            ras_compiler::vba2ras::PRINT_MODULE,
+            ras_compiler::vba2ras::PRINT_MODULE_TEXT,
+        ),
+    ]);
     assert!(diags.is_empty(), "{diags:?}");
     // Read to be corrected by hand, the same statements are TODO comments.
     let plain = convert(vba, &Target::Standard, &[]);
     assert!(!plain.todos.is_empty() && !plain.text.contains("switch (pc)"));
+}
+
+/// A module without `Option Explicit`, run as it is: the names it uses without declaring them
+/// (`implicit`, from the checker) are variables of each procedure that writes them.
+#[test]
+fn undeclared_names_are_variables_of_the_procedure() {
+    let vba = "Public Sub Loose()\n    For i = 1 To 4\n        Total = Total + i\n    Next i\n    Debug.Print \"total \" & Total\nEnd Sub\n";
+    let m = ras_compiler::vba2ras::convert_running(
+        vba,
+        &Target::Standard,
+        &[],
+        &[],
+        &["Total".to_string(), "i".to_string()],
+    );
+    println!("{}", m.text);
+    assert!(
+        m.raw.is_empty() && m.stubs.is_empty(),
+        "{:?} {:?}",
+        m.raw,
+        m.stubs
+    );
+    assert!(m.text.contains("let Total: any;"), "{}", m.text);
+}
+
+/// A `Type` with a fixed-size array field whose bounds are numbers is a `struct` whose field
+/// says its bounds (`@bounds`): the VBA built from it has the same `Type`, and its elements are
+/// read and written as those of an array.
+#[test]
+fn a_type_with_a_fixed_size_array_is_a_struct() {
+    let vba = "Option Explicit\n\nPublic Type Grid\n    cells(1 To 3, 0 To 1) As Long\n    ax(3) As Integer\n    label As String\nEnd Type\n\nPublic Function Total() As Long\n    Dim g As Grid\n    g.ax(3) = 7\n    g.cells(3, 1) = 5\n    Total = g.ax(3) + g.cells(3, 1) + UBound(g.ax)\nEnd Function\n";
+    let m = convert(vba, &Target::Standard, &[]);
+    println!("{}", m.text);
+    assert!(m.todos.is_empty(), "{:?}", m.todos);
+    for want in [
+        "    /** @bounds 1 3 0 1 */\n    cells: int[][];",
+        "    /** @bounds 0 3 */\n    ax: short[];",
+        "g.ax[3] = 7;",
+        "g.cells[3][1] = 5;",
+    ] {
+        assert!(m.text.contains(want), "missing `{want}` in\n{}", m.text);
+    }
+    let (diags, files) = compile(&[("Mod1", &m.text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    let out = code(&files, "Mod1");
+    println!("{out}");
+    assert!(out.contains("    cells(1 To 3, 0 To 1) As Long\n"), "{out}");
+    assert!(out.contains("    ax(0 To 3) As Integer\n"), "{out}");
 }

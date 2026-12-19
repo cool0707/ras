@@ -7583,10 +7583,9 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
     assert!(out.contains("K1=6\nK0=9\ntotal 30\n"), "{out}");
     assert!(out.contains("  B4\t（空） → 6"), "{out}");
     assert!(
-        err.contains("プロシージャ 5 個（うち一部が動かないもの 1 個、動かないもの 0 個）"),
+        err.contains("プロシージャ 5 個（うち一部が動かないもの 0 個、動かないもの 0 個）"),
         "{err}"
     );
-    assert!(err.contains("Report.Quits: `End` は動きません"), "{err}");
     // The workbook itself is not written, and the project is where it was asked for.
     assert_eq!(std::fs::read(dir.join("Legacy.xlsm")).unwrap(), book);
     assert!(out_dir.join("src/Report.ras").is_file());
@@ -7623,13 +7622,10 @@ fn run_vba_converts_the_vba_of_a_workbook_and_runs_it() {
             "Report.Quits",
         ],
     );
-    assert_ne!(code, 0, "{out}{err}");
+    // `End` ends the whole program: quietly, nothing after it.
+    assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("before\n"), "{out}");
     assert!(!out.contains("after\n"), "{out}");
-    assert!(
-        format!("{out}{err}").contains("変換できないため実行できません"),
-        "{out}{err}"
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -7757,7 +7753,7 @@ End Sub
         "{err}"
     );
     assert!(
-        out.contains("n=3\n135\n135-1..-3.\ninside\nhello\nhello\nL3\nwin17\n2024\n"),
+        out.contains("n= 3 \n135\n135-1..-3.\ninside\nhello\nhello\nL3\nwin 1  7 \n 2024 \n"),
         "{out}"
     );
     assert!(!out.contains("never") && !out.contains("no\n"), "{out}");
@@ -7767,7 +7763,7 @@ End Sub
     assert_ne!(code, 0, "{out}{err}");
     assert!(
         out.contains(
-            "cleanup\n2\nerror 11\ncleanup\n-1\nskipped 11\nhandler 11\nafter Resume Next\nhandler 11\nx=2\nhandler 11\nfin\n"
+            "cleanup\n 2 \nerror  11 \ncleanup\n-1 \nskipped  11 \nhandler  11 \nafter Resume Next\nhandler  11 \nx= 2 \nhandler  11 \nfin\n"
         ),
         "{out}"
     );
@@ -7785,9 +7781,8 @@ End Sub
 }
 
 /// The VBA of `tools/standin-check/vba` (what `Check-StandIn.ps1 -Only vba` runs in Excel)
-/// run by `ras run --vba` prints what `expected.txt` says Excel prints (spec §14.10.12). The
-/// lines are compared without white space: `debug.print` of the run on JavaScript does not
-/// space numbers and columns as VBA does.
+/// run by `ras run --vba` prints what `expected.txt` says Excel prints (spec §14.10.12), to
+/// the spaces that `Debug.Print` puts around numbers and in its columns.
 #[test]
 fn run_vba_prints_what_excel_prints() {
     if !has_node() {
@@ -7836,7 +7831,6 @@ fn run_vba_prints_what_excel_prints() {
             (entry, parts.next().unwrap().parse().unwrap())
         })
         .collect();
-    let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let mut wrong = Vec::new();
     for (entry, want) in &entries {
         let (_, out, err) = ras(
@@ -7871,9 +7865,11 @@ fn run_vba_prints_what_excel_prints() {
             got.push(format!("error {code}"));
         }
         let same = got.len() == want.len()
-            && got.iter().zip(want).enumerate().all(|(i, (a, b))| {
-                squeeze(a) == squeeze(b) || known.contains(&(entry.clone(), i + 1))
-            });
+            && got
+                .iter()
+                .zip(want)
+                .enumerate()
+                .all(|(i, (a, b))| a == b || known.contains(&(entry.clone(), i + 1)));
         if !same {
             wrong.push(format!(
                 "{entry}\n  want: {want:?}\n  got:  {got:?}\n  {}",

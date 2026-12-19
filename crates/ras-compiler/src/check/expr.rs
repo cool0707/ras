@@ -165,6 +165,13 @@ impl Checker<'_> {
                 for p in parts {
                     if let ast::TemplatePart::Expr(x) = p {
                         let t = self.value(x, None);
+                        // VBA's `&` makes a Boolean `True` / `False` (`CStr`), the template
+                        // `true` / `false`: code converted from VBA says `cStr` (only it is
+                        // repaired; nothing is wrong with the template itself).
+                        if t == Type::Bool {
+                            let fixed = format!("cStr({})", self.source(x.span));
+                            self.repair(x.span, "E0381", fixed);
+                        }
                         if !self.stringifiable(&t) {
                             if let Some(member) = self.default_value_member(&t) {
                                 let fixed = format!("{}.{member}", self.source_operand(x));

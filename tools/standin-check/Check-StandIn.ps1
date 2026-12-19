@@ -301,6 +301,8 @@ Option Explicit
 Public RasOut As Integer
 
 Public Function RasRun(ByVal entry As String, ByVal path As String) As String
+    ' Not the empty string: PowerShell 7 fails on the null BSTR it is returned as.
+    RasRun = "done"
     RasOut = FreeFile
     Open path For Output As #RasOut
     On Error GoTo Failed
@@ -320,7 +322,6 @@ End Function
         $wb.SaveAs($capture, 52)
         $wb.Close($false)
 
-        $squeeze = { param($t) ($t -replace "\s", "") }
         $recorded = [ordered]@{}
         foreach ($entry in $vbaEntries) {
             $name = "vba.$entry"
@@ -332,7 +333,10 @@ End Function
             Remove-Item $printed -ErrorAction SilentlyContinue
             $wb = $xl.Workbooks.Open($run)
             $xl.DisplayAlerts = $false
-            [void]$xl.Run("Run.xlsm!RasCapture.RasRun", $entry, $printed)
+            # `End` in the macro: Excel's Run fails with 0x800A9C68 (the files are closed, what
+            # was printed is there).
+            try { [void]$xl.Run("Run.xlsm!RasCapture.RasRun", $entry, $printed) }
+            catch { if ("$_" -notmatch "800A9C68") { throw } }
             $excelBook = Join-Path $Out "excel\$name.xlsm"
             try { $wb.SaveCopyAs($excelBook) } catch { Write-Host "  SaveCopyAs: $_" -ForegroundColor Yellow }
             foreach ($open in @($xl.Workbooks)) { $open.Close($false) }
@@ -366,9 +370,9 @@ End Function
                 $y = if ($i -lt $b.Count) { $b[$i] } else { "<なし>" }
                 $z = if ($i -lt $want.Count) { $want[$i] } else { "<なし>" }
                 $known = $vbaKnown["$entry $($i + 1)"]
-                if ((& $squeeze $x) -cne (& $squeeze $y) -and -not $known) { $diffs += @{ line = $i + 1; standin = $x; excel = $y } }
-                elseif ((& $squeeze $x) -cne (& $squeeze $y)) { Write-Host ("  {0,2}: 既知の違い（{1}）: 代役 {2} / Excel {3}" -f ($i + 1), $known, $x, $y) }
-                if ((& $squeeze $y) -cne (& $squeeze $z) -and -not $Record) { Write-Host ("  {0,2}: expected.txt と違う: Excel {1} / expected {2}（-Record で書き直す）" -f ($i + 1), $y, $z) -ForegroundColor Magenta }
+                if ($x -cne $y -and -not $known) { $diffs += @{ line = $i + 1; standin = $x; excel = $y } }
+                elseif ($x -cne $y) { Write-Host ("  {0,2}: 既知の違い（{1}）: 代役 {2} / Excel {3}" -f ($i + 1), $known, $x, $y) }
+                if ($y -cne $z -and -not $Record) { Write-Host ("  {0,2}: expected.txt と違う: Excel {1} / expected {2}（-Record で書き直す）" -f ($i + 1), $y, $z) -ForegroundColor Magenta }
             }
             foreach ($d in $diffs) {
                 Write-Host ("  {0,2}: 代役  {1}" -f $d.line, $d.standin) -ForegroundColor Yellow

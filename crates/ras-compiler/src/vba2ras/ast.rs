@@ -139,6 +139,12 @@ pub(super) enum StmtKind {
         args: Vec<FileArg>,
         result: Option<Expr>,
     },
+    /// `Debug.Print` when the VBA is run as it is (`convert_running`): its items, and whether
+    /// it ends the line (no `;` or `,` after its last item).
+    DebugPrint {
+        items: Vec<PrintItem>,
+        newline: bool,
+    },
     /// A statement without RAS counterpart: the reason.
     Todo(String),
     /// Only a comment.
@@ -150,6 +156,18 @@ pub(super) enum Resume {
     Same,
     Next,
     Label(String),
+}
+
+/// An item of `Debug.Print` (`;` between items writes nothing).
+#[derive(Clone, Debug)]
+pub(super) enum PrintItem {
+    Value(Expr),
+    /// `Spc(n)`.
+    Spc(Expr),
+    /// `Tab(n)`; `Tab` alone, like `,`, goes to the next column of 14 characters.
+    Tab(Option<Expr>),
+    /// `,`.
+    Zone,
 }
 
 #[derive(Clone, Debug)]

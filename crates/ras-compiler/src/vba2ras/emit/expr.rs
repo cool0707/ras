@@ -71,6 +71,11 @@ impl Emitter<'_> {
         }
     }
 
+    /// A Boolean: written as one, or a variable declared `Boolean`.
+    fn is_boolean(&self, e: &Expr) -> bool {
+        Self::is_boolean_like(e) || self.var_of(e).is_some_and(|v| v.ty == "boolean")
+    }
+
     /// Known to be a floating-point value (then `/` divides as in VBA without a cast).
     pub(super) fn is_float(&self, e: &Expr) -> bool {
         match e {
@@ -175,6 +180,30 @@ impl Emitter<'_> {
                     }
                 }
             },
+            // `Option Compare Text` (run as it is): strings compare as text.
+            Expr::Binary(op, a, b)
+                if self.compare_text
+                    && matches!(op.as_str(), "=" | "<>" | "<" | ">" | "<=" | ">=")
+                    && !Self::is_number(a)
+                    && !Self::is_number(b) =>
+            {
+                let f = self.support("vbaTextCompare");
+                let x = self.value_operand(a, 0)?;
+                let y = self.value_operand(b, 0)?;
+                let op = match op.as_str() {
+                    "=" => "==",
+                    "<>" => "!=",
+                    other => other,
+                };
+                let p = if matches!(op, "==" | "!=") { EQ } else { REL };
+                (format!("{f}({x}, {y}) {op} 0"), p)
+            }
+            Expr::Binary(op, a, b) if self.compare_text && op == "like" => {
+                let f = self.support("vbaLikeText");
+                let x = self.value_operand(a, 0)?;
+                let y = self.value_operand(b, 0)?;
+                (format!("{f}({x}, {y})"), PRIMARY)
+            }
             Expr::Binary(op, a, b) => match op.as_str() {
                 "&" => (self.concat(e)?, PRIMARY),
                 "+" | "-" => (
@@ -216,11 +245,22 @@ impl Emitter<'_> {
                         )
                     }
                 }
+                // Booleans: VBA computes with -1 / 0, and the result is an `Integer`.
+                "mod" | "\\" if self.is_boolean(a) && self.is_boolean(b) => (
+                    format!(
+                        "(cInt({}) {} cInt({})) as short",
+                        self.value_operand(a, 0)?,
+                        if op == "mod" { "%" } else { "/" },
+                        self.value_operand(b, 0)?
+                    ),
+                    CAST,
+                ),
+                // VBA rounds both to whole numbers first (`9.9 \ 2` is 5), as `CLng` does.
                 "\\" => (
                     format!(
-                        "({} as int) / ({} as int)",
-                        self.value_operand(a, CAST)?,
-                        self.value_operand(b, CAST)?
+                        "cLng({}) / cLng({})",
+                        self.value_operand(a, 0)?,
+                        self.value_operand(b, 0)?
                     ),
                     MUL,
                 ),
@@ -278,6 +318,42 @@ impl Emitter<'_> {
                     ),
                     REL,
                 ),
+                // `a Eqv b`: the same (each bit); `a Imp b`: `a` implies `b`.
+                "eqv" | "imp" => {
+                    let bitwise = (Self::is_number(a) || Self::is_number(b))
+                        && !Self::is_boolean_like(a)
+                        && !Self::is_boolean_like(b);
+                    match (op.as_str(), bitwise) {
+                        ("eqv", false) => (
+                            format!("{} == {}", self.operand(a, REL)?, self.operand(b, REL)?),
+                            EQ,
+                        ),
+                        ("imp", false) => (
+                            format!(
+                                "!{} || {}",
+                                self.operand(a, UNARY)?,
+                                self.operand(b, OR + 1)?
+                            ),
+                            OR,
+                        ),
+                        ("eqv", true) => (
+                            format!(
+                                "~({} ^ {})",
+                                self.operand(a, BITXOR)?,
+                                self.operand(b, BITXOR + 1)?
+                            ),
+                            UNARY,
+                        ),
+                        _ => (
+                            format!(
+                                "~{} | {}",
+                                self.operand(a, UNARY)?,
+                                self.operand(b, BITOR + 1)?
+                            ),
+                            BITOR,
+                        ),
+                    }
+                }
                 "and" | "or" | "xor" => {
                     let bitwise = (Self::is_number(a) || Self::is_number(b))
                         && !Self::is_boolean_like(a)
@@ -370,7 +446,14 @@ impl Emitter<'_> {
                 }
                 other => {
                     let t = self.value_operand(other, 0)?;
-                    s.push_str(&format!("${{{t}}}"));
+                    // Run as it is: a value whose type shows at run time is joined as VBA's
+                    // `&` joins it (`True`, not `true`; `Null` as nothing).
+                    if self.run && !matches!(other, Expr::Num(..) | Expr::Date(..)) {
+                        let f = self.support("vbaText");
+                        s.push_str(&format!("${{{f}({t})}}"));
+                    } else {
+                        s.push_str(&format!("${{{t}}}"));
+                    }
                 }
             }
         }
@@ -440,6 +523,14 @@ impl Emitter<'_> {
                     format!("{me}.{ras}")
                 };
             }
+        }
+        // Run as it is: `Erl` is 0 (the line number of the error, and the procedures converted
+        // have none); `Error` / `Error$` without an argument is the description of the error.
+        if self.run && !called && lower == "erl" {
+            return "0".into();
+        }
+        if self.run && !called && lower == "error" {
+            return "err.description".into();
         }
         if lower == "vbnullstring" {
             return "\"\"".into();
@@ -609,7 +700,106 @@ impl Emitter<'_> {
         Ok(format!("{wrapped}.{}", names::js_name(name)))
     }
 
+    /// A function of the module the VBA run as it is has ([`PRINT_MODULE`]), imported.
+    pub(super) fn support(&mut self, name: &str) -> String {
+        self.imports
+            .entry(PRINT_MODULE.to_string())
+            .or_default()
+            .insert(name.to_string());
+        name.to_string()
+    }
+
+    /// The arguments of a string function of VBA under `Option Compare Text` with the compare
+    /// given (`vbTextCompare`), when the call leaves it out.
+    fn text_compare_args(&self, callee: &Expr, args: &[Arg]) -> Option<Vec<Arg>> {
+        let Expr::Ident(name, _) = callee else {
+            return None;
+        };
+        let lower = name.to_lowercase();
+        let lower = lower.strip_prefix("vba.").unwrap_or(&lower);
+        if !self.compare_text
+            || self.locals.contains_key(lower)
+            || self.procs.contains_key(lower)
+            || args.iter().any(|a| a.name.is_some() || a.value.is_none())
+        {
+            return None;
+        }
+        let num = |n: &str| Expr::Num(n.to_string(), false);
+        // What comes before the compare, by the number of arguments given.
+        let fill: Vec<Expr> = match (lower, args.len()) {
+            ("instr", 2) => {
+                let mut v = vec![num("1")];
+                v.extend(args.iter().map(|a| a.value.clone().unwrap()));
+                v
+            }
+            ("instr", 3)
+            | ("instrrev", 3)
+            | ("strcomp", 2)
+            | ("replace", 5)
+            | ("split", 3)
+            | ("filter", 3) => args.iter().map(|a| a.value.clone().unwrap()).collect(),
+            ("instrrev", 2) => {
+                let mut v: Vec<Expr> = args.iter().map(|a| a.value.clone().unwrap()).collect();
+                v.push(Expr::Unary("-", Box::new(num("1"))));
+                v
+            }
+            ("replace", 3) | ("replace", 4) => {
+                let mut v: Vec<Expr> = args.iter().map(|a| a.value.clone().unwrap()).collect();
+                if v.len() == 3 {
+                    v.push(num("1"));
+                }
+                v.push(Expr::Unary("-", Box::new(num("1"))));
+                v
+            }
+            ("split", 1) | ("split", 2) => {
+                let mut v: Vec<Expr> = args.iter().map(|a| a.value.clone().unwrap()).collect();
+                if v.len() == 1 {
+                    v.push(Expr::Str(" ".into()));
+                }
+                v.push(Expr::Unary("-", Box::new(num("1"))));
+                v
+            }
+            ("filter", 2) => {
+                let mut v: Vec<Expr> = args.iter().map(|a| a.value.clone().unwrap()).collect();
+                v.push(Expr::Bool(true));
+                v
+            }
+            _ => return None,
+        };
+        let mut out: Vec<Arg> = fill
+            .into_iter()
+            .map(|v| Arg {
+                name: None,
+                value: Some(v),
+            })
+            .collect();
+        out.push(Arg {
+            name: None,
+            value: Some(Expr::Ident("vbTextCompare".into(), None)),
+        });
+        Some(out)
+    }
+
     pub(super) fn call(&mut self, callee: &Expr, args: &[Arg]) -> Result<String, String> {
+        if let Some(with) = self.text_compare_args(callee, args) {
+            return self.call(callee, &with);
+        }
+        // Run as it is: `Error(n)`, the message of the error `n`.
+        if let (
+            true,
+            Expr::Ident(name, _),
+            [Arg {
+                name: None,
+                value: Some(n),
+            }],
+        ) = (self.run, callee, args)
+        {
+            if name.eq_ignore_ascii_case("error") && !self.procs.contains_key("error") {
+                let f = self.support("vbaError");
+                let n = self.value_expr(n)?.0;
+                return Ok(format!("{f}({n})"));
+            }
+        }
         // `Array(…)` in a module with `Option Base 1` starts at 1 (a function of the file).
         if let (true, Expr::Ident(name, _), Target::Standard) =
             (self.option_base, callee, self.target)
@@ -633,6 +823,25 @@ impl Emitter<'_> {
                     }
                 };
                 return Ok(format!("{helper}({})", items.join(", ")));
+            }
+        }
+        // An array field of a `Type` that is a `struct`: `x.ax(1)` → `x.ax[1]`.
+        if let Expr::Member(Some(obj), field) = callee {
+            let found = self.var_of(obj).and_then(|v| {
+                self.struct_arrays
+                    .get(&v.ty.to_lowercase())
+                    .and_then(|a| a.get(&field.to_lowercase()))
+                    .cloned()
+            });
+            if let Some((name, _)) = found {
+                if !args.is_empty() && args.iter().all(|a| a.name.is_none() && a.value.is_some()) {
+                    let mut subscripts = Vec::new();
+                    for a in args {
+                        subscripts.push(self.value_expr(a.value.as_ref().unwrap())?.0);
+                    }
+                    let base = self.expr(obj)?.0;
+                    return Ok(format!("{base}.{name}[{}]", subscripts.join("][")));
+                }
             }
         }
         // Arrays: `a(i)` → `a[i]`, `a(i, j)` → `a[i][j]`.

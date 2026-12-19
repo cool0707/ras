@@ -104,6 +104,8 @@ const CREATABLE: &[&str] = &[
     "vbscript.regexp",
     "adodb.stream",
     "excel.application",
+    "msforms.dataobject",
+    "new:{1c3b4210-f441-11ce-b9ea-00aa006b1a69}",
 ];
 
 /// The literal `pathName` and `className` of `getObject(...)` (by position or by name).

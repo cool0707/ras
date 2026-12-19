@@ -242,6 +242,29 @@ pub(super) fn fixed_array(v: &VarDecl) -> bool {
     v.dims.as_ref().is_some_and(|d| !d.is_empty())
 }
 
+/// The bounds of a fixed-size array whose bounds are numbers (`ax(3)`, `ax(1 To 3, 0 To 1)`),
+/// the lower bound of a dimension without one being `base` (`Option Base`).
+pub(super) fn literal_bounds(v: &VarDecl, base: i64) -> Option<Vec<(i64, i64)>> {
+    fn number(e: &Expr) -> Option<i64> {
+        match e {
+            Expr::Num(n, false) => n.parse().ok(),
+            Expr::Unary("-", inner) => number(inner).map(|n| -n),
+            Expr::Paren(inner) => number(inner),
+            _ => None,
+        }
+    }
+    let dims = v.dims.as_ref().filter(|d| !d.is_empty())?;
+    dims.iter()
+        .map(|(lo, hi)| {
+            let lo = match lo {
+                Some(e) => number(e)?,
+                None => base,
+            };
+            Some((lo, number(hi)?))
+        })
+        .collect()
+}
+
 /// `line` with the first whole-word `word` (any case) replaced by `with`.
 pub(super) fn replace_word(line: &str, word: &str, with: &str) -> String {
     let lower = line.to_lowercase();

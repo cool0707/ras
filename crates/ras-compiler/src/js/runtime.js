@@ -213,7 +213,47 @@ function noteErr(err) {
 }
 /** A statement failed under `try { } catch { resume; }` (`On Error Resume Next`). */
 function skipped(e) {
+    passEnd(e);
     noteErr(rasError(e));
+}
+/** The value of a `catch (e)` of the program: `End` goes on to the outermost caller. */
+function handled(e) {
+    passEnd(e);
+    return caught(e);
+}
+
+// ---------------------------------------------------------------------------- `End`
+
+/**
+ * VBA's `End` (`vbaEnd()`, only in the VBA of a workbook run as it is, spec §14.10.12): thrown
+ * through every handler of the program to whatever called it from outside (`ras run`, an
+ * event, a form, `OnTime`, a request of the page), which ends quietly and calls `ended`.
+ */
+class RasEnd extends Error {
+    constructor() {
+        super("End");
+        this.name = "RasEnd";
+    }
+}
+function vbaEnd() {
+    throw new RasEnd();
+}
+function isEnd(e) {
+    return e instanceof RasEnd;
+}
+/** A `catch` of the program does not take `End`. */
+function passEnd(e) {
+    if (e instanceof RasEnd) throw e;
+}
+/**
+ * What `End` leaves, as VBA does: the variables of the modules back to their first values, the
+ * forms gone without their events, the project to be initialised again.
+ */
+function ended() {
+    if (formsApi !== null) formsApi.endAll();
+    for (const m of modules.values()) if (m.reset) m.reset();
+    initialised = false;
+    resetAppState();
 }
 
 // ---------------------------------------------------------------------------- values
@@ -272,9 +312,12 @@ function oaTime(oa) {
     return Math.abs(oa - Math.trunc(oa));
 }
 function dateOf(y, m, d, h, mi, s) {
-    // `Date.UTC` reads the years 0–99 as 1900–1999: set the year on its own.
-    const t = new Date(Date.UTC(2000, m - 1, d, h || 0, mi || 0, s || 0));
-    t.setUTCFullYear(t.getUTCFullYear() - 2000 + y);
+    // `Date.UTC` reads the years 0–99 as 1900–1999: `setUTCFullYear` takes them as they are,
+    // and the days and months past the end in the year itself (`DateSerial(1999, 1, 166)`
+    // is 1999-06-15, not counted in a leap year).
+    const t = new Date(0);
+    t.setUTCFullYear(y, m - 1, d);
+    t.setUTCHours(h || 0, mi || 0, s || 0, 0);
     return new RDate(linearToOa((t.getTime() - OA_EPOCH) / 86400000));
 }
 /** `DateSerial`: the years 0–29 are 2000–2029 and 30–99 are 1930–1999, as in VBA. */
@@ -450,6 +493,30 @@ function redimTyped(cur, preserve, bounds, zero) {
     for (let k = 0; k <= hi - lo; k++) out.push(k < old.length ? old[k] : zero());
     return lowered(out, lo);
 }
+/**
+ * `redim` of a typed array of more than one dimension (`string[][]`): lists of lists, each
+ * dimension with its bounds, the elements `zero()` (`preserve` keeps what the old one has
+ * at the same places).
+ */
+function redimNested(cur, preserve, bounds, zero) {
+    const dims = [];
+    for (let d = 0; d < bounds.length; d += 2) {
+        const lo = subscript(bounds[d]);
+        const hi = subscript(bounds[d + 1]);
+        if (hi < lo) raise(9);
+        dims.push([lo, hi]);
+    }
+    const make = (d, old) => {
+        const [lo, hi] = dims[d];
+        const out = [];
+        for (let k = 0; k <= hi - lo; k++) {
+            const prev = Array.isArray(old) && k < old.length ? old[k] : undefined;
+            out.push(d === dims.length - 1 ? (prev !== undefined ? prev : zero()) : make(d + 1, prev));
+        }
+        return lowered(out, lo);
+    };
+    return make(0, preserve && Array.isArray(cur) ? cur : null);
+}
 /** `erase(a)`: the array without its elements and dimensions (`IsArray` stays true; `UBound` is error 9). */
 function erase(cur) {
     if (!(cur instanceof VbArray || Array.isArray(cur))) raise(13);
@@ -468,7 +535,9 @@ function bound(a, dimension, upper) {
     }
     if (!Array.isArray(a)) return raise(13);
     if (d !== 1 && d !== 2) raise(9);
-    const lb = lowerBound(a);
+    // (The rows of a typed array that `redim` made carry the bounds of the second dimension.)
+    const row = d === 2 && a.length > 0 && Array.isArray(a[0]) && a[0].$lo !== undefined ? a[0] : null;
+    const lb = row !== null ? row.$lo : lowerBound(a);
     if (!upper) return lb;
     return lb + (d === 2 ? cols(a) : a.length) - 1;
 }
@@ -549,6 +618,61 @@ function bankersRound(x, digits) {
     return r / Math.pow(10, digits || 0) || 0;
 }
 
+/**
+ * A string as VBA's text comparison (`vbTextCompare`, `Option Compare Text`) of Japanese
+ * Excel sees it: without case, full and half width, hiragana and katakana. Each character
+ * stays one, so a position found in it is the position in the string.
+ */
+function textFold(s) {
+    let out = "";
+    for (const ch of String(s)) {
+        const c = ch.charCodeAt(0);
+        let f = ch;
+        if (c >= 0xff01 && c <= 0xff5e) f = String.fromCharCode(c - 0xfee0);
+        else if (c === 0x3000) f = " ";
+        else if (c >= 0xff61 && c <= 0xff9f) {
+            const n = ch.normalize("NFKC");
+            if (n.length === 1) f = n;
+        }
+        const k = f.charCodeAt(0);
+        if (k >= 0x3041 && k <= 0x3096) f = String.fromCharCode(k + 0x60);
+        const lower = f.toLowerCase();
+        out += lower.length === f.length ? lower : f;
+    }
+    return out;
+}
+
+/**
+ * `FormatNumber` / `FormatPercent`: `digits` after the point (-1: 2), and the three states
+ * (vbTrue -1, vbFalse 0, vbUseDefault -2) of the leading 0 (default yes), parentheses for a
+ * negative number (default no) and the grouping of the digits (default yes). Past 15
+ * significant digits, zeros (VBA writes the Double as it has it).
+ */
+function formatTri(x, digits, lead, parens, group, percent) {
+    let n = cnum(x);
+    if (percent) n = n * 100;
+    const d = digits === undefined || clng(digits) < 0 ? 2 : clng(digits);
+    const on = (v, dflt) => (v === undefined || clng(v) === -2 ? dflt : clng(v) !== 0);
+    if (d <= 15) n = round(n, d);
+    const abs = Math.abs(n);
+    let int = "0";
+    let frac = "";
+    if (abs !== 0) {
+        const [mant, e] = abs.toExponential(14).split("e");
+        const sig = mant.replace(".", "");
+        const at = +e + 1;
+        if (at <= 0) frac = "0".repeat(-at) + sig;
+        else if (at >= sig.length) int = sig + "0".repeat(at - sig.length);
+        else [int, frac] = [sig.slice(0, at), sig.slice(at)];
+    }
+    frac = frac.padEnd(d, "0").slice(0, d);
+    if (int === "0" && !on(lead, true) && d > 0) int = "";
+    if (on(group, true)) int = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    const body = `${int}${d > 0 ? `.${frac}` : ""}${percent ? "%" : ""}`;
+    if (n < 0 && /[1-9]/.test(int + frac)) return on(parens, false) ? `(${body})` : `-${body}`;
+    return body;
+}
+
 /** Number to string as VBA prints a Double: 15 significant digits, `.` as the separator. */
 function numStr(x) {
     if (typeof x !== "number") return str(x);
@@ -582,10 +706,12 @@ function toFixed(x, digits) {
 /** VBA `Val`: the leading number of a string, 0 when there is none. */
 function val(s) {
     const t = cstr(s).replace(/[ \t\n]/g, "");
+    // (Up to 16 bits it is an Integer, `&HFFFF` is -1; up to 32 bits a Long.)
+    const sized = (n) => (n <= 0xffff ? (n << 16) >> 16 : n | 0);
     const hex = /^&[hH]([0-9a-fA-F]+)/.exec(t);
-    if (hex) return parseInt(hex[1], 16) | 0;
+    if (hex) return sized(parseInt(hex[1], 16));
     const oct = /^&[oO]?([0-7]+)/.exec(t);
-    if (oct) return parseInt(oct[1], 8) | 0;
+    if (oct) return sized(parseInt(oct[1], 8));
     const m = /^[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?/.exec(t);
     const n = m ? Number(m[0].replace(/[dD]/, "e")) : 0;
     if (!Number.isFinite(n)) raise(6);
@@ -600,7 +726,7 @@ function cnum(v) {
         case "boolean":
             return v ? -1 : 0;
         case "string": {
-            const t = v.trim().replace(/(\d),(?=\d{3})/g, "$1");
+            const t = v.trim().replace(/^([+-])\s+/, "$1").replace(/(\d),(?=\d{3})/g, "$1");
             if (t === "") raise(13);
             const hex = /^&[hH]([0-9a-fA-F]+)$/.exec(t);
             const n = hex ? parseInt(hex[1], 16) | 0 : Number(t);
@@ -650,20 +776,61 @@ function cdate(v) {
     if (v == null) return new RDate(0);
     if (typeof v === "number") return new RDate(v);
     if (typeof v === "string") {
-        const m = /^\s*(\d{1,4})[/-](\d{1,2})[/-](\d{1,4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*$/.exec(v);
+        // As Excel reads a date: AM / PM after the time (`6:25:39 AM`), a month by its name
+        // in English (`February 12, 1969`, `12 Feb 1969`), the day first when the first
+        // number cannot be a month (`22/11/2003`).
+        let text = v.trim();
+        let half = null;
+        const ampm = /\s*([AaPp])\.?[Mm]?\.?$/.exec(text);
+        if (ampm && /\d:\d{2}(:\d{2})?\s*[AaPp]/.test(text)) {
+            half = ampm[1].toUpperCase();
+            text = text.slice(0, ampm.index).trim();
+        }
+        const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+        const month = (name) => months.indexOf(name.slice(0, 3).toLowerCase()) + 1;
+        const named = /^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{1,4})(.*)$/.exec(text) || /^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{1,4})(.*)$/.exec(text);
+        if (named) {
+            const [n, d] = /^\d/.test(named[1]) ? [named[2], named[1]] : [named[1], named[2]];
+            if (month(n) > 0) text = `${named[3]}/${month(n)}/${d}${named[4]}`;
+        }
+        const hour = (h) => {
+            if (half === null) return h;
+            if (h < 1 || h > 12) raise(13, v);
+            return (h % 12) + (half === "P" ? 12 : 0);
+        };
+        const m = /^\s*(\d{1,4})[/-](\d{1,2})[/-](\d{1,4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*$/.exec(text);
         if (m) {
             const ymd = m[1].length === 4 ? [+m[1], +m[2], +m[3]] : [+m[3], +m[1], +m[2]];
+            if (m[1].length !== 4 && ymd[1] > 12 && ymd[2] <= 12) [ymd[1], ymd[2]] = [ymd[2], ymd[1]];
+            if (m[4] !== undefined) m[4] = String(hour(+m[4]));
             // VBA does not carry an impossible date over (`2026/13/40` is a type mismatch).
             const days = new Date(Date.UTC(ymd[0], ymd[1], 0)).getUTCDate();
             if (ymd[1] < 1 || ymd[1] > 12 || ymd[2] < 1 || ymd[2] > days || +(m[4] || 0) > 23 || +(m[5] || 0) > 59 || +(m[6] || 0) > 59) raise(13, v);
             return dateOf(ymd[0], ymd[1], ymd[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
         }
-        const t = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(v);
-        if (t) return new RDate((+t[1] * 3600 + +t[2] * 60 + +(t[3] || 0)) / 86400);
+        const t = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(text);
+        if (t) return new RDate((hour(+t[1]) * 3600 + +t[2] * 60 + +(t[3] || 0)) / 86400);
         raise(13, v);
     }
     if (isCom(v) || isValued(v)) return cdate(item(v, []));
     return raise(13);
+}
+/** VBA's `b = s` of a `Byte()`: the bytes of the string, UTF-16 little-endian, from 0. */
+function bytesOf(s) {
+    const text = cstr(s);
+    const out = [];
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        out.push(c & 0xff, c >> 8);
+    }
+    return out;
+}
+/** VBA's `s = b` of a `Byte()`: the string of its bytes (UTF-16 little-endian; an odd last byte alone). */
+function stringOf(bytes) {
+    const b = Array.from(bytes || [], (x) => cnum(x) & 0xff);
+    let out = "";
+    for (let i = 0; i < b.length; i += 2) out += String.fromCharCode(b[i] | ((b[i + 1] || 0) << 8));
+    return out;
 }
 /** Implicit conversion to a string (`CStr`). */
 function cstr(v) {
@@ -678,7 +845,9 @@ function cstr(v) {
             return "";
         default:
             if (v === null) return "";
-            if (v instanceof RDate || v instanceof CVErr) return v.toString();
+            // (`CStr(CVErr(2042))` of Japanese Excel, as the VBA build gives it.)
+            if (v instanceof CVErr) return `エラー ${v.code}`;
+            if (v instanceof RDate) return v.toString();
             if (v === Null) return raise(94);
             if (isCom(v) || isValued(v)) return cstr(item(v, []));
             return raise(13);
@@ -738,8 +907,11 @@ function scalar(v, other) {
 }
 /** Comparison of run-time typed values: negative, zero or positive. */
 function cmp(a, b) {
-    const x = scalar(a, b);
-    const y = scalar(b, a);
+    let x = scalar(a, b);
+    let y = scalar(b, a);
+    // (A date and a number: the number of days, as VBA compares them.)
+    if (x instanceof RDate && typeof y === "number") x = x.oa;
+    if (y instanceof RDate && typeof x === "number") y = y.oa;
     if (typeof x === typeof y) return x < y ? -1 : x > y ? 1 : 0;
     // A number sorts before a string.
     if (typeof x === "number" && typeof y === "string") return -1;
@@ -1045,7 +1217,8 @@ function contentJa() {
  * `getOpenFilename(...)`, `getSaveAsFilename(...)` (returning `undefined` leaves the answer to
  * the run time); `run(name, args)` for hand-written VBA and `createObject(progId)` (`undefined`:
  * not replaced); `note(text)` for what the run time tells the user; `saved(name, file)` for
- * each workbook saved; `eventError(error, handler)` for an error an event handler did not catch.
+ * each workbook saved; `eventError(error, handler)` for an error an event handler did not catch;
+ * `printSheet({ workbook, project, sheet, how, pages })` for a sheet printed (`PrintOut`).
  */
 const hooks = {};
 /** Something the run time tells the user (`[ras] ...`). */
@@ -1246,8 +1419,13 @@ class Link {
             try {
                 a = { value: this.encode(this.answer(q)) };
             } catch (err) {
-                const e = caught(err);
-                a = { error: { number: e.code, description: e.description, source: e.source } };
+                if (isEnd(err)) {
+                    ended();
+                    a = { value: this.encode(undefined) };
+                } else {
+                    const e = caught(err);
+                    a = { error: { number: e.code, description: e.description, source: e.source } };
+                }
             }
             this.write(`${this.files.reply}${n}`, a);
             count++;
@@ -1540,13 +1718,15 @@ function serveInstance(dir) {
             try {
                 formsApi.doEvents();
             } catch (err) {
-                console.error(require("util").inspect(caught(err)));
+                if (isEnd(err)) ended();
+                else console.error(require("util").inspect(caught(err)));
             }
         }
         try {
             host.runOnTime();
         } catch (err) {
-            console.error(require("util").inspect(caught(err)));
+            if (isEnd(err)) ended();
+            else console.error(require("util").inspect(caught(err)));
         }
         if (config.instance.quit) process.exit(0);
         // The one that started it has ended: so does it.
@@ -2449,6 +2629,29 @@ class Collection {
     }
 }
 
+/** `UserForms`: the forms loaded, from 0. */
+class LoadedForms {
+    get list() {
+        return formsApi === null ? [] : formsApi.loadedForms();
+    }
+    get Count() {
+        return this.list.length;
+    }
+    Item(i) {
+        const f = this.list[i];
+        if (f === undefined) raise(9, String(i));
+        return f;
+    }
+    Add(name) {
+        const f = forms().instance(String(name));
+        if (f && typeof f.$load === "function") f.$load();
+        return f;
+    }
+    [Symbol.iterator]() {
+        return this.list[Symbol.iterator]();
+    }
+}
+
 let scriptingApi = null;
 /** `Scripting.FileSystemObject`, `Scripting.Dictionary`, `VBScript.RegExp` and `ADODB.Stream` without COM (spec §14.10.8). */
 function scripting() {
@@ -2476,6 +2679,8 @@ function createObject(progId) {
 }
 function newHost(namespace, name) {
     if (namespace === "VBA" && name === "Collection") return new Collection();
+    // (`MSForms.DataObject` has no ProgID: COM creates it by its class ID.)
+    if (namespace === "MSForms" && name === "DataObject") return createObject("new:{1C3B4210-F441-11CE-B9EA-00AA006B1A69}");
     return createObject(`${namespace}.${name}`);
 }
 /** A regular expression literal (spec §2.8): a `VBScript.RegExp` with that pattern and the flags `g`, `i`, `m`. */
@@ -2675,6 +2880,8 @@ function consoleTimeLog(label, ends) {
 // ---------------------------------------------------------------------------- VBA library
 
 const vbaErr = {
+    // (`TypeName(Err)`.)
+    $typeName: "ErrObject",
     Number: 0,
     Description: "",
     Source: "",
@@ -2732,7 +2939,7 @@ function intervalAddParts(interval, n, y, m, day, h, mi, s, clampDay) {
             return raise(5, interval);
     }
 }
-function intervalDiff(interval, d1, d2) {
+function intervalDiff(interval, d1, d2, firstDay) {
     const a = dateArg(d1);
     const b = dateArg(d2);
     const days = Math.floor(oaToLinear(cdate(d2).oa)) - Math.floor(oaToLinear(cdate(d1).oa));
@@ -2748,6 +2955,13 @@ function intervalDiff(interval, d1, d2) {
             return days;
         case "w":
             return Math.trunc(days / 7);
+        // The first days of the week (`firstDay`, vbSunday by default) between them.
+        case "ww": {
+            const fd = firstDay === undefined || firstDay === 0 ? 1 : clng(firstDay);
+            const day = (p) => Math.floor(Date.UTC(p.getUTCFullYear(), p.getUTCMonth(), p.getUTCDate()) / 86400000);
+            const start = (p) => day(p) - ((p.getUTCDay() - (fd - 1) + 7) % 7);
+            return Math.round((start(b) - start(a)) / 7);
+        }
         case "h":
             return Math.trunc((b - a) / 3600000);
         case "n":
@@ -2951,6 +3165,9 @@ const vbaImpl = {
     vbObjectError: VB_OBJECT_ERROR,
     dbNull: Null,
     Err: vbaErr,
+    get UserForms() {
+        return new LoadedForms();
+    },
     Debug: {
         Print: (...args) => print(...args.map(str)),
         Assert: (c) => {
@@ -3014,7 +3231,8 @@ const vbaImpl = {
         return put(obj, name, args[args.length - 1]);
     },
     IIf: (c, a, b) => (cbool(c) ? a : b),
-    Choose: (index, ...choices) => (index >= 1 && index <= choices.length ? choices[Math.trunc(index) - 1] : null),
+    // (Out of the choices: `Null`.)
+    Choose: (index, ...choices) => (index >= 1 && index < choices.length + 1 ? choices[Math.trunc(index) - 1] : Null),
     Switch(...pairs) {
         for (let i = 0; i + 1 < pairs.length; i += 2) if (cbool(pairs[i])) return pairs[i + 1];
         return null;
@@ -3060,14 +3278,19 @@ const vbaImpl = {
     Len: (s) => cstr(s).length,
     LenB: (s) => cstr(s).length * 2,
     Left(s, n) {
+        n = clng(n);
         if (n < 0) raise(5);
         return s.slice(0, n);
     },
     Right(s, n) {
+        n = clng(n);
         if (n < 0) raise(5);
         return n === 0 ? "" : s.slice(-n);
     },
     Mid(s, start, length) {
+        // (Rounded as `CLng` rounds: `Mid("abcd", 3.5, 1)` starts at 4.)
+        start = clng(start);
+        if (length !== undefined) length = clng(length);
         if (start < 1 || length < 0) raise(5);
         return length === undefined ? s.slice(start - 1) : s.substr(start - 1, length);
     },
@@ -3079,8 +3302,8 @@ const vbaImpl = {
         a = cstr(a);
         b = cstr(b);
         if (mode === 1) {
-            a = a.toLowerCase();
-            b = b.toLowerCase();
+            a = textFold(a);
+            b = textFold(b);
         }
         if (start > a.length) return 0;
         return a.indexOf(b, start - 1) + 1;
@@ -3088,8 +3311,8 @@ const vbaImpl = {
     InStrRev(s, find, start, mode) {
         let [a, b] = [s, find];
         if (mode === 1) {
-            a = a.toLowerCase();
-            b = b.toLowerCase();
+            a = textFold(a);
+            b = textFold(b);
         }
         if (b === "") return start === undefined || start === -1 ? a.length : start;
         const from = start === undefined || start === -1 ? a.length : start;
@@ -3098,9 +3321,19 @@ const vbaImpl = {
     Replace(s, find, rep, start, count, mode) {
         let text = start > 1 ? s.slice(start - 1) : s;
         if (find === "") return text;
-        const flags = mode === 1 ? "gi" : "g";
-        const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
         let left = count === undefined || count < 0 ? Infinity : count;
+        if (mode === 1) {
+            // (Found where the text as text comparison sees it has it; each character stays one.)
+            const [t, f] = [textFold(text), textFold(find)];
+            let out = "";
+            let from = 0;
+            for (let at = t.indexOf(f); at >= 0 && left > 0; at = t.indexOf(f, from), left--) {
+                out += text.slice(from, at) + rep;
+                from = at + f.length;
+            }
+            return out + text.slice(from);
+        }
+        const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g");
         return text.replace(re, (m) => (left-- > 0 ? rep : m));
     },
     Trim: (s) => trim(s, 3),
@@ -3111,23 +3344,42 @@ const vbaImpl = {
     StrComp(a, b, mode) {
         let [x, y] = [cstr(a), cstr(b)];
         if (mode === 1) {
-            x = x.toLowerCase();
-            y = y.toLowerCase();
+            x = textFold(x);
+            y = textFold(y);
         }
         return x < y ? -1 : x > y ? 1 : 0;
     },
     StrConv: strConv,
     StrReverse: (s) => [...s].reverse().join(""),
-    Space: (n) => repeat(" ", n),
-    String: (n, ch) => repeat(typeof ch === "number" ? String.fromCharCode(ch) : cstr(ch).charAt(0), n),
-    Split(s, delimiter, limit) {
+    // (A count below 0 is error 5.)
+    Space(n) {
+        n = clng(n);
+        if (n < 0) raise(5);
+        return repeat(" ", n);
+    },
+    // (The count is rounded as `CLng` rounds it: `String(5.8, "a")` is 6 of them.)
+    String: (n, ch) => repeat(typeof ch === "number" ? String.fromCharCode(ch) : cstr(ch).charAt(0), clng(n)),
+    Split(s, delimiter, limit, mode) {
+        // (Text comparison: the delimiter in any case, split where the folded text has it.)
+        if (mode === 1 && delimiter !== undefined && cstr(delimiter) !== "") {
+            const [t, d, text] = [textFold(cstr(s)), textFold(cstr(delimiter)), cstr(s)];
+            const parts = [];
+            let from = 0;
+            for (let at = t.indexOf(d); at >= 0 && (limit === undefined || limit < 0 || parts.length < limit - 1); at = t.indexOf(d, from)) {
+                parts.push(text.slice(from, at));
+                from = at + d.length;
+            }
+            parts.push(text.slice(from));
+            return parts;
+        }
         const parts = split(s, delimiter === undefined ? " " : cstr(delimiter));
         if (limit === undefined || limit < 0 || parts.length <= limit) return parts;
         const sep = delimiter === undefined ? " " : cstr(delimiter);
         return [...parts.slice(0, limit - 1), parts.slice(limit - 1).join(sep)];
     },
     Join: (a, delimiter) => a.map(cstr).join(delimiter === undefined ? " " : cstr(delimiter)),
-    Filter: (a, text, include) => a.filter((x) => cstr(x).includes(text) === (include === undefined ? true : include)),
+    Filter: (a, text, include, mode) =>
+        a.filter((x) => (mode === 1 ? textFold(cstr(x)).includes(textFold(cstr(text))) : cstr(x).includes(text)) === (include === undefined ? true : include)),
     Asc(s) {
         if (s === "") raise(5);
         return s.charCodeAt(0);
@@ -3144,12 +3396,13 @@ const vbaImpl = {
     },
     Hex: (n) => (cint(n) >>> 0).toString(16).toUpperCase(),
     Oct: (n) => (cint(n) >>> 0).toString(8),
-    Str: (n) => (cnum(n) >= 0 ? " " : "") + numStr(cnum(n)).replace(/^(-?)0\./, "$1."),
+    // (`Str(True)` is "True", as `CStr`.)
+    Str: (n) => (typeof n === "boolean" ? cstr(n) : (cnum(n) >= 0 ? " " : "") + numStr(cnum(n)).replace(/^(-?)0\./, "$1.")),
     Val: val,
     Format: format,
-    FormatNumber: (x, digits) => format(x, `#,##0${digits === 0 ? "" : `.${"0".repeat(digits === undefined || digits < 0 ? 2 : digits)}`}`),
+    FormatNumber: (x, digits, lead, parens, group) => formatTri(x, digits, lead, parens, group, false),
     FormatCurrency: (x, digits) => `¥${format(x, `#,##0${digits > 0 ? `.${"0".repeat(digits)}` : ""}`)}`,
-    FormatPercent: (x, digits) => format(x, `0${digits === 0 ? "" : `.${"0".repeat(digits === undefined || digits < 0 ? 2 : digits)}`}%`),
+    FormatPercent: (x, digits, lead, parens, group) => formatTri(x, digits, lead, parens, group, true),
     FormatDateTime: (d) => cdate(d).toString(),
     CStr: cstr,
     CLng: (v) => cint(v),
@@ -3193,15 +3446,32 @@ const vbaImpl = {
     TimeValue: (s) => new RDate(oaTime(cdate(s).oa)),
     DateAdd: intervalAdd,
     DateDiff: intervalDiff,
-    DatePart(interval, d) {
+    DatePart(interval, d, firstDay, firstWeek) {
         const p = dateArg(d);
+        // `firstDay`: vbSunday (1, the default) … vbSaturday (7); `firstWeek`: vbFirstJan1
+        // (1, the default), vbFirstFourDays (2), vbFirstFullWeek (3).
+        const fd = firstDay === undefined || firstDay === 0 ? 1 : clng(firstDay);
+        const fw = firstWeek === undefined || firstWeek === 0 ? 1 : clng(firstWeek);
+        const week1 = (y) => {
+            const jan1 = Date.UTC(y, 0, 1);
+            const into = (new Date(jan1).getUTCDay() - (fd - 1) + 7) % 7;
+            let start = jan1 - into * 86400000;
+            if ((fw === 2 && into >= 4) || (fw === 3 && into > 0)) start += 7 * 86400000;
+            return start;
+        };
         switch (String(interval).toLowerCase()) {
+            case "ww": {
+                const day = Date.UTC(p.getUTCFullYear(), p.getUTCMonth(), p.getUTCDate());
+                let start = week1(p.getUTCFullYear());
+                if (day < start) start = week1(p.getUTCFullYear() - 1);
+                return Math.floor((day - start) / (7 * 86400000)) + 1;
+            }
+            case "w": return ((p.getUTCDay() - (fd - 1) + 7) % 7) + 1;
             case "yyyy": return p.getUTCFullYear();
             case "q": return Math.floor(p.getUTCMonth() / 3) + 1;
             case "m": return p.getUTCMonth() + 1;
             case "d": return p.getUTCDate();
             case "y": return Math.floor((p - Date.UTC(p.getUTCFullYear(), 0, 1)) / 86400000) + 1;
-            case "w": return p.getUTCDay() + 1;
             case "h": return p.getUTCHours();
             case "n": return p.getUTCMinutes();
             case "s": return p.getUTCSeconds();
@@ -3216,7 +3486,51 @@ const vbaImpl = {
     Second: (d) => dateArg(d).getUTCSeconds(),
     Weekday: (d, first) => ((dateArg(d).getUTCDay() - ((first === undefined || first === 0 ? 1 : first) - 1) + 7) % 7) + 1,
     WeekdayName: (n, abbreviate, first) => new Intl.DateTimeFormat(undefined, { weekday: abbreviate ? "short" : "long", timeZone: "UTC" }).format(new Date(Date.UTC(2023, 0, n + ((first === undefined || first === 0 ? 1 : first) - 1)))),
-    MonthName: (n, abbreviate) => new Intl.DateTimeFormat(undefined, { month: abbreviate ? "short" : "long", timeZone: "UTC" }).format(new Date(Date.UTC(2023, n - 1, 1))),
+    // (Japanese Excel abbreviates `2月` to `2`.)
+    MonthName: (n, abbreviate) => {
+        const name = new Intl.DateTimeFormat(undefined, { month: abbreviate ? "short" : "long", timeZone: "UTC" }).format(new Date(Date.UTC(2023, n - 1, 1)));
+        return abbreviate ? name.replace(/^(\d+)月$/, "$1") : name;
+    },
+    /** The colors of QuickBASIC, 0 to 15 (`RGB` values). */
+    QBColor(color) {
+        const c = clng(color);
+        if (!(c >= 0 && c <= 15)) raise(5);
+        return [0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0, 0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff][c];
+    },
+    CVDate: (v) => cdate(v),
+    /** `Partition(number, start, stop, interval)`: the range the number is in, as `" 20: 24"`. */
+    Partition(number, start, stop, interval) {
+        const [n, a, b, step] = [clng(number), clng(start), clng(stop), clng(interval)];
+        if (a < 0 || b <= a || step < 1) raise(5);
+        const width = Math.max(String(b + 1).length, String(a - 1).length);
+        const pad = (x) => String(x).padStart(width, " ");
+        const blank = " ".repeat(width);
+        if (n < a) return `${blank}:${pad(a - 1)}`;
+        if (n > b) return `${pad(b + 1)}:${blank}`;
+        const low = a + Math.floor((n - a) / step) * step;
+        return `${pad(low)}:${pad(Math.min(low + step - 1, b))}`;
+    },
+    /** `Rate(nper, pmt, pv, fv, type, guess)`: the interest rate per period (Newton's method, as VBA). */
+    Rate(nper, pmt, pv, fv, type, guess) {
+        const [n, p, v] = [cnum(nper), cnum(pmt), cnum(pv)];
+        const f = fv === undefined ? 0 : cnum(fv);
+        const t = type === undefined || !cnum(type) ? 0 : 1;
+        let r = guess === undefined ? 0.1 : cnum(guess);
+        // (As VBA: Newton's method, until a step is below 0.0000001, at most 20 steps.)
+        const value = (x) => (x === 0 ? v + p * n + f : v * (1 + x) ** n + p * (1 + x * t) * (((1 + x) ** n - 1) / x) + f);
+        const slope = (x) => {
+            const g = (1 + x) ** n;
+            return v * n * (1 + x) ** (n - 1) + p * t * ((g - 1) / x) + p * (1 + x * t) * ((n * (1 + x) ** (n - 1)) / x - (g - 1) / (x * x));
+        };
+        for (let i = 0; i < 20; i++) {
+            const d = slope(r);
+            if (d === 0 || !Number.isFinite(d)) break;
+            const next = r - value(r) / d;
+            if (Math.abs(next - r) < 1e-7) return next;
+            r = next;
+        }
+        return raise(5);
+    },
     Dir: (pattern, attributes) => files().dir(pattern, attributes),
     Kill: (p) => files().kill(p),
     FileCopy: (a, b) => files().fileCopy(a, b),
@@ -3414,6 +3728,7 @@ function fireListeners(target, event, cells, onError) {
             const result = l.owner && typeof l.owner.$enter === "function" ? l.owner.$enter(call) : call();
             if (result === false && l.cancel >= 0 && cells[l.cancel]) cells[l.cancel].v = true;
         } catch (err) {
+            passEnd(err);
             onError(err, { target: typeName(target), event: l.event });
         } finally {
             l.busy = false;
@@ -3612,6 +3927,7 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
     // Report an error that escapes the entry point with its RAS frames only. The debugger
     // still stops on it as an uncaught exception before this runs.
     process.on("uncaughtException", (e) => {
+        if (isEnd(e)) return ended();
         console.error(require("util").inspect(caught(e)));
         process.exitCode = 1;
     });
@@ -3619,7 +3935,13 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
     const callable = findCallable(entry);
     if (callable !== null && (args !== null || !entries().some((e) => e.toLowerCase() === String(entry).toLowerCase()))) {
         ensureInit();
-        const out = callWith(callable, args || []);
+        let out;
+        try {
+            out = callWith(callable, args || []);
+        } catch (err) {
+            if (!isEnd(err)) throw err;
+            ended();
+        }
         if (formsApi !== null) formsApi.idle();
         return out;
     }
@@ -3632,6 +3954,9 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
     let result;
     try {
         result = f();
+    } catch (err) {
+        if (!isEnd(err)) throw err;
+        ended();
     } finally {
         module.exports.breakOnEntry = false;
     }
@@ -3772,7 +4097,8 @@ function ribbonCalls(m, failed) {
         try {
             call(m.onLoad, [ribbonUi]);
         } catch (err) {
-            failed(caught(err), { target: "Ribbon", event: String(m.onLoad) });
+            if (isEnd(err)) ended();
+            else failed(caught(err), { target: "Ribbon", event: String(m.onLoad) });
         }
     }
     const values = {};
@@ -3786,7 +4112,8 @@ function ribbonCalls(m, failed) {
                 values[c.key] = ribbonValue(call(c.callback, [control(c), ...(c.args || [])]));
             }
         } catch (err) {
-            failed(caught(err), { target: "Ribbon", event: String(c.callback || (c.items && c.items.count)) });
+            if (isEnd(err)) ended();
+            else failed(caught(err), { target: "Ribbon", event: String(c.callback || (c.items && c.items.count)) });
         }
     }
     if (m.action) call(m.action.callback, [control(m.action), ...(m.action.args || [])]);
@@ -3902,6 +4229,7 @@ function serve(dir) {
         try {
             h.fn((args || []).map((v) => ({ v })));
         } catch (err) {
+            if (isEnd(err)) return ended();
             const e = caught(err);
             hooks.eventError(e, h);
         }
@@ -3922,9 +4250,14 @@ function serve(dir) {
             Object.assign(reply, op(m) || {});
             if (formsApi !== null) formsApi.idle();
         } catch (err) {
-            const e = caught(err);
-            reply.ok = false;
-            reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+            if (isEnd(err)) {
+                // (`End`: the macro ended, nothing failed.)
+                ended();
+            } else {
+                const e = caught(err);
+                reply.ok = false;
+                reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+            }
         }
         answer(finish(reply));
         arm();
@@ -3937,8 +4270,8 @@ function serve(dir) {
             // rules return.)
             host.settleRules();
         } catch (err) {
-            const e = caught(err);
-            console.error(`[ras] ${e.description}`);
+            if (isEnd(err)) ended();
+            else console.error(`[ras] ${caught(err).description}`);
         }
         try {
             host.saveSnapshot(dir);
@@ -3976,9 +4309,13 @@ function serve(dir) {
                 ensureInit();
                 called = host.runOnTime();
             } catch (err) {
-                const e = caught(err);
-                reply.ok = false;
-                reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+                if (isEnd(err)) {
+                    ended();
+                } else {
+                    const e = caught(err);
+                    reply.ok = false;
+                    reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
+                }
             }
             // (The timer may come a little early, before anything is due: no reply then.)
             if (called > 0) answer(finish(reply));
@@ -4011,6 +4348,7 @@ function runEvents(list) {
         try {
             h.fn((args || []).map((v) => ({ v })));
         } catch (err) {
+            if (isEnd(err)) return ended();
             hooks.eventError(caught(err), h);
         }
     });
@@ -4245,6 +4583,7 @@ module.exports = {
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
+    vbaEnd, isEnd, handled, passEnd, ended, RasEnd, bytesOf, stringOf, redimNested,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, udfs, setUdfRunner, udfArgValue, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,

@@ -648,7 +648,13 @@ impl Emitter<'_> {
                     step,
                     body,
                 } if self.taken_apart(lw, s) => {
-                    match self.for_head(var, from, to, step.as_ref(), true) {
+                    let head = self.for_head(var, from, to, step.as_ref(), true);
+                    // (The end and the step that are evaluated once.)
+                    for (name, value) in std::mem::take(&mut self.for_temps) {
+                        lw.temps.push(format!("let {name}: any;"));
+                        lw.ins.push(Ins::Text(vec![format!("{name} = {value};")]));
+                    }
+                    match head {
                         Err(reason) => lw.ins.push(Ins::Todo(line, reason)),
                         Ok((init, cond, next)) => {
                             let (top, end) = (lw.mark(), lw.mark());

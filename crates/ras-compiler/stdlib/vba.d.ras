@@ -116,6 +116,37 @@ declare namespace VBA {
     }
 
     /**
+     * 読み込まれているユーザーフォームの集まり（`UserForms`）。インデックスは 0 始まり。
+     * @en The user forms that are loaded (`UserForms`). Indexes start at 0.
+     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/userforms-object
+     */
+    interface LoadedForms {
+        /**
+         * インデックス（0 始まり）でフォームを返す（既定メンバー）。
+         * @en Returns a form by its index (from 0) (default member).
+         */
+        (index: int): object;
+
+        /**
+         * インデックス（0 始まり）でフォームを返す。
+         * @en Returns a form by its index (from 0).
+         */
+        Item(index: int): object;
+
+        /**
+         * 読み込まれているフォームの数。
+         * @en The number of forms loaded.
+         */
+        readonly Count: int;
+
+        /**
+         * 名前のフォームを読み込んで返す。
+         * @en Loads the form of the name and returns it.
+         */
+        Add(name: string): object;
+    }
+
+    /**
      * イミディエイト ウィンドウへの出力とアサーションを行う。
      * @en Writes to the Immediate window and makes assertions.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/debug-object
@@ -582,6 +613,13 @@ declare const Err: VBA.ErrObject;
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/debug-object
  */
 declare const Debug: VBA.DebugObject;
+
+/**
+ * 読み込まれているユーザーフォーム。
+ * @en The user forms that are loaded.
+ * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/userforms-object
+ */
+declare const UserForms: VBA.LoadedForms;
 
 /**
  * 復帰と改行（CR + LF）。
@@ -1208,6 +1246,13 @@ declare function CBool(expression: any): boolean;
 declare function CDate(expression: any): date;
 
 /**
+ * Date に変換する（`CDate` と同じ。古い形）。
+ * @en Converts to Date (as `CDate` does; the older form).
+ * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/cvdate-function
+ */
+declare function CVDate(expression: any): date;
+
+/**
  * Currency に変換する。
  * @en Converts to Currency.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
@@ -1371,6 +1416,20 @@ declare function RGB(red: int, green: int, blue: int): int;
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/qbcolor-function
  */
 declare function QBColor(color: int): int;
+
+/**
+ * 数値が含まれる範囲を `" 20: 24"` の形の文字列で返す（`start` から `stop` を `interval` ずつに分けたもの）。
+ * @en Returns the range the number is in, as a string like `" 20: 24"` (`start` to `stop` cut every `interval`).
+ * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/partition-function
+ */
+declare function Partition(number: any, start: any, stop: any, interval: any): string;
+
+/**
+ * 定期的な支払いの 1 期あたりの利率を返す。
+ * @en Returns the interest rate per period of an annuity.
+ * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/rate-function
+ */
+declare function Rate(nper: double, pmt: double, pv: double, fv?: any, type?: any, guess?: any): double;
 
 // ---------------------------------------------------------------------
 // 日付と時刻

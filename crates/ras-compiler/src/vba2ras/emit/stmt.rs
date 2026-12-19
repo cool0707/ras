@@ -133,6 +133,10 @@ impl Emitter<'_> {
                 Ok(text) => self.line(format!("{text};{tail}")),
                 Err(reason) => self.todo(s.line, s.line, &reason),
             },
+            StmtKind::DebugPrint { items, newline } => match self.debug_print(items, *newline) {
+                Ok(text) => self.line(format!("{text};{tail}")),
+                Err(reason) => self.todo(s.line, s.line, &reason),
+            },
             StmtKind::Call(e) => match self.call_stmt(e) {
                 Ok(text) => self.line(format!("{text};{tail}")),
                 Err(reason) => self.todo(s.line, s.line, &reason),
@@ -179,6 +183,9 @@ impl Emitter<'_> {
                 let r = self
                     .for_head(var, from, to, step.as_ref(), declared)
                     .map(|(init, cond, next)| format!("for ({init}; {cond}; {next})"));
+                for (name, value) in std::mem::take(&mut self.for_temps) {
+                    self.line(format!("const {name}: any = {value};"));
+                }
                 match r {
                     Ok(head) => {
                         let label = self.enter_loop(body, true);
@@ -491,6 +498,44 @@ impl Emitter<'_> {
         let v = self.lvalue(var)?;
         let (f, _) = self.expr(from)?;
         let (t, _) = self.expr(to)?;
+        // Run as it is: VBA evaluates the end and the step once, before the loop (the body may
+        // change what they are made of).
+        let literal = |e: &Expr| {
+            matches!(e, Expr::Num(..))
+                || matches!(e, Expr::Unary("-", x) if matches!(**x, Expr::Num(..)))
+        };
+        let t = if self.run && !literal(to) {
+            self.for_n += 1;
+            let name = format!("forTo{}", self.for_n);
+            self.for_temps.push((name.clone(), t));
+            name
+        } else {
+            t
+        };
+        let step_temp = match step {
+            Some(st) if self.run && !literal(st) => {
+                let (sv, _) = self.expr(st)?;
+                let name = format!("forStep{}", self.for_n.max(1));
+                self.for_n += 1;
+                self.for_temps.push((name.clone(), sv));
+                Some(name)
+            }
+            _ => None,
+        };
+        if let Some(sv) = step_temp {
+            return Ok((
+                init(&v, &f, declared),
+                format!("({sv} >= 0 && {v} <= {t}) || ({sv} < 0 && {v} >= {t})"),
+                format!("{v} += {sv}"),
+            ));
+        }
+        fn init(v: &str, f: &str, declared: bool) -> String {
+            if declared {
+                format!("{v} = {f}")
+            } else {
+                format!("let {v} = {f}")
+            }
+        }
         let init = if declared {
             format!("{v} = {f}")
         } else {
@@ -564,6 +609,38 @@ impl Emitter<'_> {
         };
         let mut conds = Vec::new();
         for item in items {
+            // `Option Compare Text` (run as it is): strings compare as text.
+            if self.compare_text {
+                let f = self.support("vbaTextCompare");
+                let c = match item {
+                    CaseItem::Value(v) => self
+                        .value_expr(v)
+                        .map(|(t, _)| format!("{f}({subj_text}, {t}) == 0")),
+                    CaseItem::Range(a, b) => self.value_expr(a).and_then(|(a, _)| {
+                        self.value_expr(b).map(|(b, _)| {
+                            format!("({f}({subj_text}, {a}) >= 0 && {f}({subj_text}, {b}) <= 0)")
+                        })
+                    }),
+                    CaseItem::Is(op, v) => {
+                        let op = match op.as_str() {
+                            "=" => "==",
+                            "<>" => "!=",
+                            other => other,
+                        }
+                        .to_string();
+                        self.value_expr(v)
+                            .map(|(t, _)| format!("{f}({subj_text}, {t}) {op} 0"))
+                    }
+                };
+                match c {
+                    Ok(c) => conds.push(c),
+                    Err(reason) => {
+                        self.todo(s.line, s.line, &reason);
+                        conds.push("false".into());
+                    }
+                }
+                continue;
+            }
             let c = match item {
                 CaseItem::Value(v) => self
                     .expr(v)
@@ -614,6 +691,11 @@ impl Emitter<'_> {
         let subj_text = match self.select_subject(subject) {
             Ok((text, init)) => {
                 if let Some(init) = init {
+                    // (`Select Case Empty`: a constant that is `null` says its type.)
+                    let init = match init.strip_suffix(" = null") {
+                        Some(name) => format!("{name}: any = null"),
+                        None => init,
+                    };
                     self.line(format!("const {init};"));
                 }
                 text
@@ -728,6 +810,16 @@ impl Emitter<'_> {
             return false;
         };
         let member = match &**callee {
+            // (Not an array field of a `struct`: `g.cells(3, 1)` of a `Type` with `cells(…)`.)
+            Expr::Member(Some(obj), name)
+                if self.var_of(obj).is_some_and(|v| {
+                    self.struct_arrays
+                        .get(&v.ty.to_lowercase())
+                        .is_some_and(|a| a.contains_key(&name.to_lowercase()))
+                }) =>
+            {
+                return false
+            }
             Expr::Member(_, name) => name,
             Expr::Ident(name, _) if self.var_of(callee).is_none() => name,
             _ => return false,
@@ -849,6 +941,35 @@ impl Emitter<'_> {
         }
     }
 
+    /// `Debug.Print` of the VBA run as it is: a call of `vbaDebugPrint` of [`PRINT_MODULE`],
+    /// which writes the items as VBA does.
+    pub(super) fn debug_print(
+        &mut self,
+        items: &[PrintItem],
+        newline: bool,
+    ) -> Result<String, String> {
+        let mut values = Vec::new();
+        let mut kinds = String::new();
+        for item in items {
+            let (value, kind) = match item {
+                PrintItem::Value(e) => (self.value_expr(e)?.0, 'v'),
+                PrintItem::Spc(e) => (self.value_expr(e)?.0, 's'),
+                PrintItem::Tab(Some(e)) => (self.value_expr(e)?.0, 't'),
+                PrintItem::Tab(None) | PrintItem::Zone => ("0".to_string(), ','),
+            };
+            values.push(value);
+            kinds.push(kind);
+        }
+        self.imports
+            .entry(PRINT_MODULE.to_string())
+            .or_default()
+            .insert("vbaDebugPrint".to_string());
+        Ok(format!(
+            "vbaDebugPrint([{}], \"{kinds}\", {newline})",
+            values.join(", ")
+        ))
+    }
+
     pub(super) fn call_stmt(&mut self, e: &Expr) -> Result<String, String> {
         match e {
             Expr::Call(..) => Ok(self.expr(e)?.0),
@@ -867,7 +988,12 @@ impl Emitter<'_> {
             }
             Expr::Member(..) => {
                 let (t, _) = self.expr(e)?;
-                Ok(format!("{t}()"))
+                // (A function of another module is already called: `Module1.Check()`.)
+                Ok(if t.ends_with(')') {
+                    t
+                } else {
+                    format!("{t}()")
+                })
             }
             _ => Err(ras_i18n::tr!(
                 "この文には対応していません",
