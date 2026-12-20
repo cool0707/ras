@@ -34,8 +34,33 @@ html, body { background: transparent; overflow: hidden; }
             state = s;
         },
     });
+    // The form is moved by its title bar, as a window is: the page moves the frame (forms.ts)
+    // by how far the pointer went on the screen (which stays the same as the frame moves).
+    document.addEventListener("pointerdown", (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (e.button !== 0 || !target || !target.closest(".form-title") || target.closest("button")) return;
+        e.preventDefault();
+        const bar = target.closest(".form-title");
+        const x = e.screenX;
+        const y = e.screenY;
+        bar.setPointerCapture(e.pointerId);
+        parent.postMessage({ rasFrame: { type: "drag", phase: "start" } }, "*");
+        const move = (m) => parent.postMessage({ rasFrame: { type: "drag", phase: "move", dx: m.screenX - x, dy: m.screenY - y } }, "*");
+        const end = () => {
+            bar.removeEventListener("pointermove", move);
+            bar.removeEventListener("pointerup", end);
+            bar.removeEventListener("pointercancel", end);
+            parent.postMessage({ rasFrame: { type: "drag", phase: "end" } }, "*");
+        };
+        bar.addEventListener("pointermove", move);
+        bar.addEventListener("pointerup", end);
+        bar.addEventListener("pointercancel", end);
+    });
 })();
 </script>
+<style>
+.form-title { cursor: default; user-select: none; touch-action: none; }
+</style>
 </head>
 <body><div id="app"></div><script src="designer/formRunner.js"></script></body>
 </html>

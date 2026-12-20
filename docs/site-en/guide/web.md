@@ -47,6 +47,7 @@ The bar at the top of the page (the question about the macros, notes) closes wit
 ### The ribbon, keys and files
 
 - When the workbook has the ribbon of a `ribbon.xml`, its tabs are on the ribbon. Its buttons run the `@ribbon` functions, and what `getLabel` and the like give changes as in Excel (`ribbonUI().invalidate()` draws them again). The pictures of the buttons (`imageMso`) are not drawn: they all have the same mark.
+- A user form a macro shows is moved by dragging its title bar. What the code of its buttons and the like writes on the sheets is shown at once, without waiting for the form to close (as in Excel).
 - A key given to `Application.OnKey`, pressed on the sheet, runs its macro (before the page's keys such as Ctrl+S).
 - When a macro chooses a file with `Application.GetOpenFilename` or `FileDialog`, a dialog says “The macro wants to open a file”: choose it with “Choose…”. The file is only used in the page, read when the macro reads it.
 - When a macro chooses a folder with `FileDialog`, “Choose a folder” lets you choose a folder of this computer: the macro can read the files in it and in its subfolders (to check all the files of a folder, for example). The files are read only when the macro reads them, so a big folder starts at once. In Chrome and Edge, the files the macro writes in that folder (the CSV of a batch check, for example) are saved in it (the browser asks for the permission to edit the folder when it is chosen). In other browsers, download them from “Files the macros made” below.
