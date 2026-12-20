@@ -648,6 +648,7 @@ impl Controls {
             hidden: false,
             id: None,
             members: None,
+            canvas: None,
         })
     }
 }

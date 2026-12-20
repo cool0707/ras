@@ -1471,6 +1471,9 @@ impl Book {
                 if let Some(c) = &o.chart {
                     j["chart"] = c.clone();
                 }
+                if let Some(c) = &o.canvas {
+                    j["canvas"] = c.clone();
+                }
                 if let Some(a) = &o.adjust {
                     j["adjust"] = a.clone();
                 }
@@ -1866,6 +1869,8 @@ impl Book {
                 .map(|ws| crate::view::Parts::of(ws, &theme))
                 .unwrap_or_default()
         };
+        // The names of the workbook, for a reference that is one (a canvas's `_xlchart.v7.0`).
+        let names = self.names();
         let me = std::cell::RefCell::new(&mut *self);
         // (The cells the objects were drawn from: a chart, a control linked to a cell.)
         let reads: std::cell::RefCell<Vec<(usize, RangeRef)>> = Default::default();
@@ -1877,9 +1882,20 @@ impl Book {
                 }
             }
         };
-        // A reference of a control (`$A$1:$A$5`, `Sheet2!A1:A3`): its sheet and its range.
+        // A reference of a control (`$A$1:$A$5`, `Sheet2!A1:A3`), or a name of one (the
+        // sheet's own first): its sheet and its range.
         let resolve = |r: &str| -> Option<(usize, RangeRef)> {
-            let (sheet, body) = gridcraft_core::split_sheet(r.trim().trim_start_matches('='));
+            let mut r = r.trim().trim_start_matches('=');
+            if !r.contains('!') && RangeRef::parse(&r.replace('$', "")).is_none() {
+                let named = |scope: Option<usize>| {
+                    names
+                        .iter()
+                        .find(|(n, s, _)| *s == scope && n.eq_ignore_ascii_case(r))
+                };
+                r = named(Some(si)).or_else(|| named(None))?.2.as_str();
+                r = r.trim().trim_start_matches('=');
+            }
+            let (sheet, body) = gridcraft_core::split_sheet(r);
             let at = match sheet {
                 Some(s) => me.borrow().sheet_index(s.trim_start_matches("[0]"))?,
                 None => si,
