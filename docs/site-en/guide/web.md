@@ -113,7 +113,6 @@ A workbook carries the version of `ras` that wrote it. The site keeps a page for
 - Hand-written VBA does not run. What the Excel stand-in does not have is an error, as with `ras run` ([stand-in coverage](standin.md)).
 - Saving on the web removes the VBA signature. Formats the stand-in does not handle (theme colors and the like) may be lost.
 - A large sheet is shown up to 100,000 rows × 1,000 columns.
-- A chart sheet (one of nothing but a canvas too) becomes a worksheet when the workbook is saved on the web (the chart or canvas stays on it).
 - Only sheets are printed (`Worksheet.PrintOut`): `Range.PrintOut` and `Workbook.PrintOut` are errors.
 
 ## Safety

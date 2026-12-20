@@ -1266,3 +1266,36 @@ fn a_canvas() {
         json!(["North", 42.0])
     );
 }
+
+/// Saved whole (as RAS on web saves an edited workbook), a chart sheet stays one, with its
+/// canvas.
+#[test]
+fn a_chart_sheet_saved_stays_one() {
+    let mut book = Book::open_bytes(&with_canvas()).unwrap();
+    book.set_values(
+        0,
+        crate::RangeRef::parse("B2").unwrap(),
+        &[vec![crate::book::Val::Num(42.0)]],
+    )
+    .unwrap();
+    let saved = book.to_bytes().unwrap();
+    let names: Vec<String> = parts_of(&saved).into_iter().map(|(n, _)| n).collect();
+    assert!(
+        names.iter().any(|n| n.starts_with("xl/chartsheets/")),
+        "{names:?}"
+    );
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.starts_with("xl/worksheets/sheet"))
+            .count(),
+        1,
+        "{names:?}"
+    );
+    let data = view_of(&saved);
+    assert_eq!(data["sheets"][1]["name"], "Canvas");
+    assert_eq!(
+        data["sheets"][1]["objects"][0]["canvas"]["bindings"][0]["values"][1],
+        json!(["North", 42.0])
+    );
+}
