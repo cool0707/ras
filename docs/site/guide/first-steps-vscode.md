@@ -44,7 +44,7 @@ description: VS Code 拡張を入れて、画面の操作だけでプロジェ�
 
 プロジェクトができると、サンプルのマクロを書いた `src/main.ras` と、ブックのシートプレビューが開きます。サンプルはもうブックに書き込まれています。
 
-<figure class="shot"><img src="../images/vscode/project-created.png" alt="作成したプロジェクト。左にエクスプローラー、中央に src/main.ras、右にブックのシートプレビュー" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/project-created.png" alt="作成したプロジェクト。左にエクスプローラー、中央に src/main.ras、右にブックのシートプレビュー" width="1440" height="900" loading="lazy"></figure>
 
 | ファイル | 内容 |
 |---|---|
@@ -73,7 +73,7 @@ export function squares() {
 
 `Sheet1.cells(i, 3).` のように `.` を打つと、Excel のメンバーが候補に出ます。選んでいる候補の右には型が表示されます。
 
-<figure class="shot"><img src="../images/vscode/completion.png" alt="Sheet1.cells(i, 3). と打ったところで、activate・address・autoFill などの候補が出ている" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/completion.png" alt="Sheet1.cells(i, 3). と打ったところで、activate・address・autoFill などの候補が出ている" width="1440" height="900" loading="lazy"></figure>
 
 - シートはコード名（`Sheet1`）で参照します。
 - Excel のメンバーとグローバルは camelCase（`cells`・`value`・`msgBox`）で書きます。
@@ -83,21 +83,21 @@ export function squares() {
 
 入力するそばから型チェックが動き、誤りに波線が付きます。［問題］パネル（Ctrl+Shift+M）に一覧が出て、クリックするとその場所へ移動します。下の例は、どこにも無い関数 `squre` を呼んでいるところです。
 
-<figure class="shot"><img src="../images/vscode/problems.png" alt="squre に赤い波線。問題パネルに「名前 squre が見つかりません ras(E0201)」" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/problems.png" alt="squre に赤い波線。問題パネルに「名前 squre が見つかりません ras(E0201)」" width="1440" height="900" loading="lazy"></figure>
 
 ## デバッグ実行する
 
 関数の上に出る［デバッグ実行］をクリックすると、その関数を実行します。止めたい行の左端をクリックするか、その行で F9 を押してブレークポイントを置いておくと、そこで止まります。
 
-<figure class="shot"><img src="../images/vscode/codelens.png" alt="squares の上に「デバッグ実行 | テストを生成」。5 行目の左に赤い丸のブレークポイント" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/codelens.png" alt="squares の上に「実行（Excel 互換レイヤー） | デバッグ実行 | テストを生成」。5 行目の左に赤い丸のブレークポイント" width="1440" height="900" loading="lazy"></figure>
 
 ブレークポイントで止まると、左の［変数］に `i` などの値が、右のシートプレビューにそのときのシートが表示されます。前回止まったときから変わったセルは枠で強調され、［変更されたセル］に一覧が出ます。F5（続行）で次に止まるまで進み、F10・F11 で 1 行ずつ進めます。
 
-<figure class="shot"><img src="../images/vscode/breakpoint.png" alt="5 行目で停止中。変数 i = 3。シートプレビューに A1〜A3 と B1〜B2 が書き込まれ、変更されたセル B2・A3 が強調されている" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/breakpoint.png" alt="5 行目で停止中。変数 i = 3。シートプレビューに A1〜A3 と B1〜B2 が書き込まれ、変更されたセル B2・A3 が強調されている" width="1440" height="900" loading="lazy"></figure>
 
 最後まで実行すると、［デバッグ コンソール］に `msgBox` のメッセージと、実行結果のブックを保存した場所が表示されます。
 
-<figure class="shot"><img src="../images/vscode/debug-finished.png" alt="実行が終わったところ。シートプレビューの A1:B10 に 1〜10 と 2 乗。デバッグ コンソールに [MsgBox] 書き込みました" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/debug-finished.png" alt="実行が終わったところ。シートプレビューの A1:B10 に 1〜10 と 2 乗。デバッグ コンソールに [MsgBox] 書き込みました" width="1440" height="900" loading="lazy"></figure>
 
 デバッグ実行がどこで動くかは環境によって違います（詳しくは [デバッグ](debug.md)）。
 
@@ -112,7 +112,7 @@ Windows では、関数の上に［Excel で実行］も出ます。ブックへ
 
 **ブックを開いていないとき**（Mac・Linux を含む）は、エクスプローラーのフォルダー名の行にある［ブックと同期］のボタン（コマンドパレットの「RAS: ブックと同期」）で、Excel を起動せずにブックのファイルへ直接書き込みます。
 
-<figure class="shot"><img src="../images/vscode/sync-now.png" alt="「RAS: ブックと同期」を実行したところ。右下に「RAS: …/myproject.xlsm に書き込みました」の通知" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/sync-now.png" alt="「RAS: ブックと同期」を実行したところ。右下に「RAS: …/myproject.xlsm に書き込みました」の通知" width="1440" height="900" loading="lazy"></figure>
 
 書き込んだら、ブックを Excel で開いて［開発］→［マクロ］から `squares` を実行します。Windows ではコマンドパレットの「RAS: マクロを実行」で、一覧から選んで Excel 上で実行することもできます。Excel 側の VBE で編集したモジュールがあるときは、上書きするかを確認します（[Excel との同期](sync.md)）。
 

@@ -70,7 +70,7 @@ export function visibleSheetNames(): string[] {
 <div class="split">
 <div class="split-col">
 <p class="split-title">デザイナーで作る</p>
-<figure class="shot"><img src="images/form-designer.png" alt="ユーザーフォームのデザイナー。左のツールボックスからコントロールを置き、右のパネルでプロパティを編集する" width="887" height="470" loading="lazy"></figure>
+<figure class="shot"><img src="images/form-designer.png" alt="ユーザーフォームのデザイナー。左のツールボックスからコントロールを置き、右のパネルでプロパティを編集する" width="1182" height="597" loading="lazy"></figure>
 
 ```typescript
 // forms/frmEntry.ras — フォームのコード
