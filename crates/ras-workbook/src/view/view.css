@@ -98,7 +98,8 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .par.match { border-radius: 2px; background: var(--par-match); box-shadow: inset 0 0 0 1px var(--par-match-line); }
 :root { --dbg-bg: rgba(255, 200, 0, .18); --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
 #grid .par, .paper .par { --par0: #0431fa; --par1: #319331; --par2: #7b3814; --par-match: rgba(0, 100, 0, .1); --par-match-line: #b9b9b9; }
-#fxlabel { flex: none; height: 16px; margin: 5px 0; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/16px Georgia, "Times New Roman", serif; }
+/* fx: the icon of 数式の表示 (FX in 10-ribbon.js). */
+#fxlabel { flex: none; display: flex; align-items: center; height: 16px; margin: 5px 0; padding: 0 6px; border-right: 1px solid var(--line); color: var(--muted-fg); }
 #fxmore { flex: none; width: 24px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 0 var(--r-md) 0 0; background: var(--chev) center / 14px no-repeat; cursor: pointer; }
 #fxmore:hover { background-color: var(--hover); }
 #bar.open #fxmore { background-image: var(--chev-up); }
@@ -789,6 +790,7 @@ body.run-mode .obj.control.pressed { filter: brightness(.9); }
 #ribbon .rsplit.large > .rbtn.large { height: 56px; }
 #ribbon .rsplit.large > .rbtn.more { justify-content: center; }
 #ribbon .rsplit.large > .rbtn.more { height: 20px; }
+#ribbon .rsplit.large > .rbtn.more .lbl { font-size: 12px; line-height: 1.2; }
 #ribbon select, #ribbon input.fontname { height: 24px; margin: 0; padding: 0 4px; border: 1px solid var(--input); border-radius: var(--r-sm); background-color: var(--surface); color: var(--fg); font: inherit; outline: 0; }
 #ribbon select { padding-right: 24px; background-position: right 4px center; }
 #ribbon select:focus-visible, #ribbon input.fontname:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
@@ -1240,6 +1242,8 @@ body.panesizing { cursor: col-resize; user-select: none; }
 /* オブジェクトの選択と表示: its buttons, then the objects (those of a group under it). */
 #pane .plisttools { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
 #pane .plisttools .pgap { flex: 1; }
+/* (すべて非表示 on one line: the buttons keep the width of their words.) */
+#pane .plisttools .pnew { flex: none; padding: 0 8px; white-space: nowrap; }
 #pane .plisttools .pnew:disabled { color: var(--muted-fg); cursor: default; }
 #pane .plisttools .pnew:disabled:hover { background: var(--surface); }
 #pane .plisttools .porder:disabled { box-shadow: none; cursor: default; }
