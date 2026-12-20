@@ -6,6 +6,61 @@ mod expr;
 mod machine;
 mod stmt;
 
+/// The lines of RAS written so far, each with the line of the VBA it was written for (1-based,
+/// 0 for none): what maps the converted file back to the VBA (`Converted::lines`).
+#[derive(Default)]
+pub(super) struct Out {
+    text: Vec<String>,
+    src: Vec<usize>,
+    /// The line of the VBA being converted (1-based; 0: none), which the lines written take.
+    pub(super) at: usize,
+}
+
+impl std::ops::Deref for Out {
+    type Target = Vec<String>;
+
+    fn deref(&self) -> &Vec<String> {
+        &self.text
+    }
+}
+
+impl Out {
+    pub(super) fn push(&mut self, line: String) {
+        self.text.push(line);
+        self.src.push(self.at);
+    }
+
+    pub(super) fn pop(&mut self) -> Option<String> {
+        self.src.pop();
+        self.text.pop()
+    }
+
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.text.truncate(len);
+        self.src.truncate(len);
+    }
+
+    /// A line put at `index`: of the VBA the line there was written for.
+    pub(super) fn insert(&mut self, index: usize, line: String) {
+        let at = self.src.get(index).copied().unwrap_or(self.at);
+        self.text.insert(index, line);
+        self.src.insert(index, at);
+    }
+
+    /// The lines from `start` on, to change their text.
+    pub(super) fn lines_mut(&mut self, start: usize) -> &mut [String] {
+        &mut self.text[start..]
+    }
+
+    /// The lines, and the line of the VBA of each.
+    pub(super) fn take(&mut self) -> (Vec<String>, Vec<usize>) {
+        (
+            std::mem::take(&mut self.text),
+            std::mem::take(&mut self.src),
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct VarInfo {
     /// RAS spelling.
@@ -71,7 +126,7 @@ pub(super) struct Emitter<'a> {
     pub(super) target: Target<'a>,
     pub(super) peers: &'a [Peer],
     pub(super) lines: &'a [Line],
-    pub(super) out: Vec<String>,
+    pub(super) out: Out,
     pub(super) todos: Vec<(usize, String)>,
     pub(super) indent: usize,
     /// Variables declared `WithEvents`: their event procedures are handlers.
@@ -197,7 +252,7 @@ impl<'a> Emitter<'a> {
             target,
             peers,
             lines,
-            out: Vec::new(),
+            out: Out::default(),
             todos: Vec::new(),
             indent: 0,
             with_events: Vec::new(),
@@ -256,6 +311,7 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn finish(mut self) -> Converted {
+        self.out.at = 0;
         if let Some(name) = self.base1_array.clone() {
             self.blank();
             self.line("/** VBA's `Array(…)` under `Option Base 1`: its elements from 1. */");
@@ -294,7 +350,10 @@ impl<'a> Emitter<'a> {
             head.push(String::new());
         }
         let shift = head.len();
-        head.append(&mut self.out);
+        let mut lines = vec![0; shift];
+        let (mut body, src) = self.out.take();
+        head.append(&mut body);
+        lines.extend(src);
         let mut text = head.join("\n");
         if !text.is_empty() {
             text.push('\n');
@@ -323,6 +382,7 @@ impl<'a> Emitter<'a> {
             raw: self.raw,
             procs,
             stubs,
+            lines,
         }
     }
 
@@ -415,6 +475,11 @@ impl<'a> Emitter<'a> {
         }
         // The module's name is a global: `Module1.Total(1)` needs no `import` (spec §12.1.2).
         Some((crate::collect::vba_module_name(&peer.key), name.clone()))
+    }
+
+    /// The lines written next are of the logical line `index` of the VBA (`Out::at`).
+    pub(super) fn vba_at(&mut self, index: usize) {
+        self.out.at = self.lines.get(index).map_or(0, |l| l.first + 1);
     }
 
     pub(super) fn line(&mut self, s: impl AsRef<str>) {
@@ -1014,6 +1079,12 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
+            self.vba_at(match item {
+                Item::Stmt(s) => s.line,
+                Item::Proc(p) | Item::Event(p) => p.line,
+                Item::Enum { line, .. } | Item::Declare { line, .. } => *line,
+                Item::Type { from, .. } | Item::Todo { from, .. } => *from,
+            });
             match item {
                 Item::Stmt(s) => {
                     if s.blank_before && !first {
@@ -1222,7 +1293,9 @@ impl<'a> Emitter<'a> {
     pub(super) fn raw_block(&mut self, text: &str) {
         self.out.push("vba`".into());
         let lines: Vec<String> = text.lines().map(|l| self.generated_names(l)).collect();
-        self.out.extend(lines);
+        for line in lines {
+            self.out.push(line);
+        }
         self.out.push("`;".into());
     }
 
@@ -1466,7 +1539,7 @@ impl<'a> Emitter<'a> {
                 if matches!(self.target, Target::Class { .. }) {
                     let start = self.out.len();
                     self.var_decls(vars, s);
-                    for line in &mut self.out[start..] {
+                    for line in self.out.lines_mut(start) {
                         let indent = line.len() - line.trim_start().len();
                         if line[indent..].starts_with("let ") {
                             line.replace_range(
@@ -1532,7 +1605,7 @@ impl<'a> Emitter<'a> {
     /// Adds `export` to the `let` / `const` declarations written from line `start` on.
     pub(super) fn export_lines(&mut self, start: usize) {
         let outer = self.indent * 4;
-        for line in &mut self.out[start..] {
+        for line in self.out.lines_mut(start) {
             let indent = line.len() - line.trim_start().len();
             if indent == outer
                 && (line[indent..].starts_with("let ") || line[indent..].starts_with("const "))
@@ -2425,6 +2498,8 @@ impl<'a> Emitter<'a> {
             }
         }
         self.indent -= 1;
+        // (The end of the function is the `End Sub` of the VBA.)
+        self.vba_at(p.end);
         self.line("}");
         self.result = None;
     }

@@ -44,6 +44,10 @@ pub struct Converted {
     /// [`convert_running`] only: what could not be converted inside a procedure that was
     /// converted all the same.
     pub stubs: Vec<Stub>,
+    /// For each line of `text`, the line of the VBA it was converted from (1-based; 0 for a
+    /// line of no line of the VBA, such as an `import`): what maps the converted file back
+    /// to the VBA (the debug run of VBA, spec §14.10.12).
+    pub lines: Vec<usize>,
 }
 
 /// A statement of the VBA that [`convert_running`] could not convert: the converted procedure

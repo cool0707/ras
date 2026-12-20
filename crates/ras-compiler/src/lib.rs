@@ -50,6 +50,7 @@ mod userform;
 pub mod vba;
 pub mod vba2ras;
 mod vbacheck;
+pub mod vbalang;
 pub mod vbatext;
 
 use std::path::{Path, PathBuf};

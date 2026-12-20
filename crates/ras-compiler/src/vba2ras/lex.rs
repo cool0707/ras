@@ -39,6 +39,8 @@ pub(super) struct Line {
     pub(super) blank_before: bool,
     /// The line could not be read.
     pub(super) bad: bool,
+    /// Index of the physical line it starts on (0-based).
+    pub(super) first: usize,
 }
 
 pub(super) const OPS: &[&str] = &[
@@ -291,6 +293,7 @@ pub(super) fn logical_lines(code: &str) -> Vec<Line> {
     let mut i = 0;
     let mut blank = false;
     while i < physical.len() {
+        let first = i;
         let mut src = physical[i].to_string();
         let (mut code, mut comment) = split_comment(physical[i]);
         // ` _` at the end continues the statement on the next line.
@@ -340,6 +343,7 @@ pub(super) fn logical_lines(code: &str) -> Vec<Line> {
             label,
             blank_before: blank,
             bad,
+            first,
         });
         blank = false;
     }

@@ -103,6 +103,24 @@ export interface RunJob {
     filter?: string;
     /** `run`: the debug run, which pauses at the entry point's first statement while DevTools is open. */
     debug?: boolean;
+    /**
+     * Sources converted from others (the VBA of a workbook converted to RAS, spec §14.10.12):
+     * DevTools show the code they were converted from instead (`MappedSource`).
+     */
+    mapped?: MappedSource[];
+}
+
+/**
+ * A source file of the project (`path`, `src/Module1.ras`) converted from another (the VBA of a
+ * component, `text`): what the source maps of the debug build give of its line `n` (1-based) is
+ * given of the line `lines[n - 1]` of `text` instead, shown as `url`
+ * (`ras://VBAProject/Module1.bas`). A line of no line there (0) stays the converted file's.
+ */
+export interface MappedSource {
+    path: string;
+    url: string;
+    text: string;
+    lines: number[];
 }
 
 /** Where the files chosen in the program's file dialogs are (RAS on web, `FileHost`). */
@@ -355,7 +373,8 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
     const chosen = new Set<string>();
     const savedProject = { saved: false };
     const printed: PrintRequest[] = [];
-    const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs, held) }, loaded });
+    const mapped = new Map((job.mapped ?? []).map((m) => [path.join(ROOT, m.path), m]));
+    const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs, held) }, loaded, mapped });
     return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed };
 }
 

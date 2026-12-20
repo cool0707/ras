@@ -5,7 +5,7 @@
 
 import { Buffer } from "buffer";
 import * as pathModule from "path-browserify";
-import { SourceMapConsumer } from "source-map-js";
+import { SourceMapConsumer, SourceMapGenerator, type RawSourceMap } from "source-map-js";
 import { MemFs } from "./memfs";
 import { toPosix, toWin, win32Path } from "./winpath";
 import { t } from "../i18n";
@@ -78,6 +78,15 @@ export interface NodeOptions {
     extra: Record<string, unknown>;
     /** Called with each module of `fs` once it has loaded. */
     loaded?: (id: string, exports: unknown) => void;
+    /** Sources converted from others, by their paths in `fs`: DevTools show those (`inlineSourceMap`). */
+    mapped?: Map<string, Mapped>;
+}
+
+/** A source converted from another (`text`, shown as `url`): its line n is `lines[n - 1]` there (0: none). */
+export interface Mapped {
+    url: string;
+    text: string;
+    lines: number[];
 }
 
 /**
@@ -90,7 +99,7 @@ export interface NodeOptions {
  * `body` is the module without its `sourceMappingURL`; `sourceMap` the comment to end the
  * evaluated code with (empty when the module has no map).
  */
-export function inlineSourceMap(text: string, id: string, fs: MemFs): { body: string; sourceMap: string } {
+export function inlineSourceMap(text: string, id: string, fs: MemFs, mapped?: Map<string, Mapped>): { body: string; sourceMap: string } {
     const m = /\/\/# sourceMappingURL=([^\s]+)\s*$/.exec(text);
     if (!m || m[1].startsWith("data:")) return { body: text, sourceMap: "" };
     const body = text.slice(0, m.index);
@@ -114,8 +123,45 @@ export function inlineSourceMap(text: string, id: string, fs: MemFs): { body: st
         }
     });
     delete map.sourceRoot;
-    const data = Buffer.from(JSON.stringify(map), "utf8").toString("base64");
+    const out = mapped && files.some((f) => mapped.has(f)) ? remapped(map as RawSourceMap, files, mapped) : map;
+    const data = Buffer.from(JSON.stringify(out), "utf8").toString("base64");
     return { body, sourceMap: `\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,${data}` };
+}
+
+/**
+ * The source map `map` (its sources the `ras://` URLs of `files`, with their text) with what it
+ * gives of the sources converted from others (`mapped`) given of those instead: the line of a
+ * converted file is the line it was converted from (at its first character that is not a
+ * space), the source its `url` with its text. What is of no line there stays the converted
+ * file's.
+ */
+function remapped(map: RawSourceMap, files: string[], mapped: Map<string, Mapped>): RawSourceMap {
+    const consumer = new SourceMapConsumer(map);
+    const generator = new SourceMapGenerator({ file: map.file });
+    const byUrl = new Map(files.map((f, i) => [map.sources[i], mapped.get(f)]));
+    const used = new Set<string>();
+    const indent = (m: Mapped, line: number) => /^\s*/.exec(m.text.split("\n")[line - 1] ?? "")![0].length;
+    consumer.eachMapping((e) => {
+        const generated = { line: e.generatedLine, column: e.generatedColumn };
+        if (e.source === null || e.source === undefined || e.originalLine === null || e.originalColumn === null) return generator.addMapping({ generated });
+        const m = byUrl.get(e.source);
+        const line = m ? (m.lines[e.originalLine - 1] ?? 0) : 0;
+        if (m && line > 0) {
+            used.add(m.url);
+            generator.addMapping({ generated, source: m.url, original: { line, column: indent(m, line) }, name: e.name ?? undefined });
+        } else {
+            used.add(e.source);
+            generator.addMapping({ generated, source: e.source, original: { line: e.originalLine, column: e.originalColumn }, name: e.name ?? undefined });
+        }
+    });
+    const content = new Map<string, string | null>();
+    map.sources.forEach((s, i) => content.set(s, map.sourcesContent?.[i] ?? null));
+    for (const m of byUrl.values()) if (m) content.set(m.url, m.text);
+    for (const url of used) {
+        const text = content.get(url);
+        if (text !== null && text !== undefined) generator.setSourceContent(url, text);
+    }
+    return generator.toJSON();
 }
 
 /** A Node-like world: `run(file)` loads a module of `fs` as Node runs a script. */
@@ -292,7 +338,7 @@ export class NodeWorld {
                 });
                 // On one line with the module's first line, so that its lines and columns are
                 // the file's, as in Node (the stack traces are mapped back to the .ras files).
-                const { body, sourceMap } = inlineSourceMap(text.replace(/^#!.*/, ""), id, this.fs);
+                const { body, sourceMap } = inlineSourceMap(text.replace(/^#!.*/, ""), id, this.fs, this.opts.mapped);
                 const wrapper = (0, eval)(`(function (exports, require, module, __filename, __dirname, process, Buffer) {${body}\n})\n//# sourceURL=${id}${sourceMap}`);
                 wrapper.call(module.exports, module.exports, req, module, id, dir, this.process, Buffer);
             }

@@ -403,6 +403,150 @@ impl Analysis {
     }
 }
 
+/// A VBA project analysed for the code editor's VBA mode (spec §14.10.11): the completion, the
+/// hovers, the parameter information, the definitions and the spellings of its names, from
+/// `ras_compiler::vbalang`.
+#[wasm_bindgen]
+pub struct VbaAnalysis {
+    a: ras_compiler::vbalang::Analysis,
+}
+
+#[wasm_bindgen]
+impl VbaAnalysis {
+    /// Analyses the project `input`: JSON `{ workbook, modules: [{ name, kind, code, controls }] }`,
+    /// `kind` one of `standard`, `class`, `form`, `document`, `controls` `[[name, type]]` (a form's
+    /// controls, a sheet's ActiveX controls), `workbook` the code name of the workbook's module.
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: &str) -> Result<VbaAnalysis, JsError> {
+        use ras_compiler::vbalang::{ModuleInput, ModuleKind};
+        let v: Json = serde_json::from_str(input).map_err(|e| err(e.to_string()))?;
+        let modules: Vec<ModuleInput> = v["modules"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .map(|m| ModuleInput {
+                        name: m["name"].as_str().unwrap_or_default().to_string(),
+                        kind: match m["kind"].as_str() {
+                            Some("class") => ModuleKind::Class,
+                            Some("form") => ModuleKind::Form,
+                            Some("document") => ModuleKind::Document,
+                            _ => ModuleKind::Standard,
+                        },
+                        code: m["code"].as_str().unwrap_or_default().to_string(),
+                        controls: m["controls"]
+                            .as_array()
+                            .map(|c| {
+                                c.iter()
+                                    .filter_map(|x| {
+                                        Some((
+                                            x[0].as_str()?.to_string(),
+                                            x[1].as_str()?.to_string(),
+                                        ))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let workbook = v["workbook"].as_str().unwrap_or("ThisWorkbook");
+        Ok(VbaAnalysis {
+            a: ras_compiler::vbalang::Analysis::new(&modules, workbook),
+        })
+    }
+
+    /// The completion at a position of the module `module` (line and column from 0, the column in
+    /// UTF-16 code units). `auto`: asked while typing without a word (after a space, a `(`, a
+    /// `,`): only what follows there (names of arguments, members of an enum, words after a
+    /// keyword).
+    ///
+    /// Returns JSON: `[{ label, kind, detail, doc, sort, insert, snippet }]` (as
+    /// [`Analysis::completions`]).
+    pub fn completions(&self, module: &str, line: u32, col: u32, auto: bool) -> String {
+        let Some(m) = self.a.module_index(module) else {
+            return "[]".to_string();
+        };
+        let offset = self.a.offset(m, line as usize, col as usize);
+        let items: Vec<Json> = self
+            .a
+            .completions(m, offset, auto)
+            .into_iter()
+            .map(|c| {
+                let mut v = json!({ "label": c.label, "kind": c.kind, "detail": c.detail,
+                    "doc": c.doc, "sort": c.sort, "insert": c.insert });
+                if c.snippet {
+                    v["snippet"] = json!(true);
+                }
+                v
+            })
+            .collect();
+        Json::Array(items).to_string()
+    }
+
+    /// What the name at a position is. Returns JSON `{ markdown, line, col, endLine, endCol }`, or
+    /// `null` (as [`Analysis::hover`]).
+    pub fn hover(&self, module: &str, line: u32, col: u32) -> String {
+        let Some(m) = self.a.module_index(module) else {
+            return "null".to_string();
+        };
+        let Some(h) = self
+            .a
+            .hover(m, self.a.offset(m, line as usize, col as usize))
+        else {
+            return "null".to_string();
+        };
+        let (l, c) = self.a.position(m, h.from);
+        let (el, ec) = self.a.position(m, h.to);
+        json!({ "markdown": h.markdown, "line": l, "col": c, "endLine": el, "endCol": ec })
+            .to_string()
+    }
+
+    /// The parameters of the call whose arguments a position is in, with parentheses or (a
+    /// statement) without. Returns JSON as [`Analysis::signature_help`], or `null`.
+    #[wasm_bindgen(js_name = signatureHelp)]
+    pub fn signature_help(&self, module: &str, line: u32, col: u32) -> String {
+        let Some(m) = self.a.module_index(module) else {
+            return "null".to_string();
+        };
+        let offset = self.a.offset(m, line as usize, col as usize);
+        let Some((s, anchor)) = self.a.signature_help(m, offset) else {
+            return "null".to_string();
+        };
+        let (al, ac) = self.a.position(m, anchor);
+        let params: Vec<Json> = s
+            .params
+            .iter()
+            .map(|((from, to), doc)| json!({ "from": from, "to": to, "doc": doc }))
+            .collect();
+        json!({ "signatures": [{ "label": s.label, "doc": s.doc, "params": params, "active": s.active }],
+            "active": 0, "line": al, "col": ac })
+        .to_string()
+    }
+
+    /// Where the name at a position is declared, when it is the project's. Returns JSON
+    /// `{ module, line, col }`, or `null`.
+    pub fn definition(&self, module: &str, line: u32, col: u32) -> String {
+        let Some(m) = self.a.module_index(module) else {
+            return "null".to_string();
+        };
+        let Some(loc) = self
+            .a
+            .definition(m, self.a.offset(m, line as usize, col as usize))
+        else {
+            return "null".to_string();
+        };
+        let (l, c) = self.a.position(loc.module, loc.offset);
+        json!({ "module": self.a.name_of_module(loc.module), "line": l, "col": c }).to_string()
+    }
+
+    /// The spellings of the keywords and the names (lower-cased → as VBA writes them), with
+    /// which the editor re-cases a line as the VBE does. Returns JSON `{ lower: spelled }`.
+    pub fn spellings(&self) -> String {
+        json!(self.a.spellings()).to_string()
+    }
+}
+
 /// The skeleton of a test of the function `name` of the module `path` (spec §14.12.10), for its
 /// test file in the project `input` (as for [`compile`]).
 ///
@@ -697,7 +841,9 @@ pub fn ras_version() -> String {
 /// (`ras_form::vbarun`, spec §14.10.12), as JSON: `{ files, modules, skipped, errors, counts,
 /// messages }`. `files` (`{ path, text }`) is the project as [`read_web`] gives an embedded one;
 /// `modules` tells what became of each component (`{ name, path, procedures, partial: [{
-/// procedure, stubs: [{ line, reason, source, raises }] }], kept, notes, warnings }`); with
+/// procedure, stubs: [{ line, reason, source, raises }] }], kept, notes, warnings, lines }`,
+/// `lines`: for each line of the RAS file, the line of the component's code pane it was
+/// converted from, 1-based, 0 for none); with
 /// `errors` the project does not compile and nothing can run; `counts` is `{ procedures, partial,
 /// kept }`, and `messages` the lines that tell all this to a person. `{ error }` when the
 /// workbook cannot be read or has no VBA.
@@ -734,6 +880,7 @@ pub fn convert_vba(bytes: &[u8], name: &str, edits: &str) -> String {
                 "kept": m.kept,
                 "notes": m.notes.iter().map(|(line, message)| json!({ "line": line, "message": message })).collect::<Vec<_>>(),
                 "warnings": m.warnings,
+                "lines": m.lines,
             })
         })
         .collect();

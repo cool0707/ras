@@ -4181,13 +4181,30 @@ function userOps(host, call) {
         for (const h of list) call(h, []);
     };
     return {
-        start() {
-            host.user.open();
+        /**
+         * The program started on the workbook: `Workbook_Open`, unless `open` is false (RAS on
+         * web started the program again with the sources edited, on the workbook as it was:
+         * the workbook is not opened again).
+         */
+        start(m) {
+            if (!m || m.open !== false) host.user.open();
             // The macros the user can run (RAS on web's list of macros, Alt+F8).
             return { entries: entries() };
         },
-        /** A macro run from the list of macros (`Module.proc`, or a form's `<Form>.show`). */
-        run: (m) => findEntry(m.entry)(),
+        /**
+         * A macro run from the list of macros (`Module.proc`, or a form's `<Form>.show`).
+         * `debug`: the debug run, which pauses at its first statement while a debugger is
+         * attached (`run`'s `breakOnEntry`).
+         */
+        run(m) {
+            const f = findEntry(m.entry);
+            module.exports.breakOnEntry = m.debug === true;
+            try {
+                return f();
+            } finally {
+                module.exports.breakOnEntry = false;
+            }
+        },
         activate: (m) => host.user.activate(m.sheet),
         select: (m) => host.user.select(m.sheet, m.range, m.active),
         enter(m) {
