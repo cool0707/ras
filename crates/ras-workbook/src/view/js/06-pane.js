@@ -151,9 +151,9 @@
     // The row being renamed (its key), and the row focused, kept as the pane is drawn again.
     let listRenaming = null;
     let listFocus = null;
-    const EYE_OPEN = '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>';
+    const EYE_OPEN = '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2.25"/>';
     const EYE_SHUT = '<path d="M2 6.5c1.3 1.6 3.4 3 6 3s4.7-1.4 6-3"/><path d="m4 8.6-1.2 1.6M8 9.6v2M12 8.6l1.2 1.6"/>';
-    const listIcon = (path) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+    const listIcon = (path) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
     // The rows of the pane: `{ key, obj (the sheet's object, or the group a member is of),
     // member (one of a group: { id, name, el, hidden, items }), name, hidden, shut (hidden by a
     // group it is in), depth, parent (the key of its group's row), items (the rows of a group),
@@ -547,13 +547,18 @@
     // (文字, 塗りつぶしと線, 効果, サイズとプロパティ: 文字 before 塗りつぶし, as the pages of
     // セルの書式設定 are), their sections folded by their headings; each value is set as it is
     // changed.
+    // The icons of the pane's tabs (and of the other panes': セルの書式設定, ページ設定), as the
+    // ribbon's (Material Symbols, outlined, in the text's colour only) but on a 20 × 20 grid, as
+    // they are drawn (`paneTabSvg`): their lines 1 px wide on the half pixels. (The bar under
+    // 文字 and 塗りつぶし, the colour's, is 2 px: on the whole pixels.)
     const PANE_ICONS = {
-        fill: '<path d="m2.5 7.5 5-5 5 5-5 5z"/><path d="M4 9h7"/><path d="M13.3 9.5c.8 1.2 1.2 2 1.2 2.5a1.2 1.2 0 0 1-2.4 0c0-.5.4-1.3 1.2-2.5z"/><path d="M1.5 15h13" stroke-width="2"/>',
-        effects: '<path d="M8 1.8 14.2 6.3 11.8 13.5H4.2L1.8 6.3z"/>',
-        size: '<rect x="5" y="5" width="7" height="7"/><path d="M2.5 1.5v13M1.5 2.5h2M1.5 13.5h2M5 2.5h9M13 1.5v2M7.5 8.5h2M8.5 7.5v2"/>',
-        text: '<path d="M4 11.5 8 2l4 9.5M5.4 8.3h5.2"/><path d="M2 14.5h12" stroke-width="2"/>',
-        code: '<path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4M9.2 2.5l-2.4 11"/>',
+        fill: '<path d="m6.5 2 2 2"/><path d="M8.5 3.5 13.5 8.5 9.6 12.4a1.5 1.5 0 0 1-2.2 0L3.6 9.6a1.5 1.5 0 0 1 0-2.2z"/><path d="M3.5 8.5h10"/><path d="M16 9.5c.8 1.2 1.3 2 1.3 2.6a1.3 1.3 0 0 1-2.6 0c0-.6.5-1.4 1.3-2.6z" fill="currentColor"/><path d="M3 16h14" stroke-width="2" stroke-linecap="butt"/>',
+        effects: '<path d="m10 2.5 7.5 5.5-2.9 8.5H5.4L2.5 8z"/>',
+        size: '<rect x="7.5" y="7.5" width="9" height="9" rx="1"/><path d="M3.5 7.5v9M2.5 7.5h2M2.5 16.5h2M7.5 3.5h9M7.5 2.5v2M16.5 2.5v2"/>',
+        text: '<path d="m5.5 13.5 4.5-11 4.5 11M7.2 9.5h5.6"/><path d="M3 16h14" stroke-width="2" stroke-linecap="butt"/>',
+        code: '<path d="M7 6 3 10l4 4M13 6l4 4-4 4M11.5 4l-3 12"/>',
     };
+    const paneTabSvg = (body) => `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
     const PANE_PAGES = [
         ["text", T("文字", "Text")],
         ["fill", T("塗りつぶしと線", "Fill & Line")],
@@ -877,7 +882,7 @@
                 tb.title = label;
                 tb.setAttribute("role", "tab");
                 tb.setAttribute("aria-label", label);
-                tb.innerHTML = `<svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[key]}</svg>`;
+                tb.innerHTML = paneTabSvg(icons[key]);
                 tb.addEventListener("click", () => {
                     remember({ [savedKey]: key });
                     show(key);
@@ -1543,10 +1548,10 @@
         ["props", T("プロパティ", "Properties")],
     ];
     const CELL_ICONS = {
-        number: '<path d="M6.2 2.5 4.6 13.5M11.4 2.5 9.8 13.5M2.5 5.8h11.5M2 10.2h11.5"/>',
+        number: '<path d="M8.5 3.5 7 16.5M13.5 3.5 12 16.5M3.5 7.5h13M3 12.5h13"/>',
         font: PANE_ICONS.text,
         fill: PANE_ICONS.fill,
-        props: '<rect x="2.5" y="1.5" width="11" height="13" rx="1"/><path d="M5 5h1M5 8h1M5 11h1M8 5h3M8 8h3M8 11h3"/>',
+        props: '<rect x="4.5" y="2.5" width="11" height="15" rx="1.5"/><path d="M7 6.5h1M7 10.5h1M7 14.5h1M10 6.5h3M10 10.5h3M10 14.5h3"/>',
     };
     const H_ALIGNS = [
         ["general", T("標準", "General")],

@@ -598,11 +598,12 @@
         ["header", T("ヘッダー/フッター", "Header/Footer")],
         ["sheet", T("シート", "Sheet")],
     ];
+    // (On the 20 × 20 grid of the panes' tabs: PANE_ICONS in 06-pane.js.)
     const PAGE_ICONS = {
-        page: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>',
-        margins: '<rect x="2.5" y="1.5" width="11" height="13"/><path d="M2.5 4h11M2.5 12h11M5 1.5v13M11 1.5v13" stroke-dasharray="1.5 1.5"/>',
-        header: '<rect x="2.5" y="1.5" width="11" height="13"/><path d="M4.5 4h7M4.5 12h7" stroke-width="2"/>',
-        sheet: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13M1.5 9.5h13M5.5 2.5v11"/>',
+        page: '<path d="M4.5 3.5a1 1 0 0 1 1-1h6l4 4v10a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M11.5 2.5v3a1 1 0 0 0 1 1h3"/>',
+        margins: '<rect x="4.5" y="2.5" width="11" height="15" rx="1.5"/><path d="M7.5 2.5v15M12.5 2.5v15M4.5 5.5h11M4.5 14.5h11" stroke-linecap="butt" stroke-dasharray="1 1.5"/>',
+        header: '<rect x="4.5" y="2.5" width="11" height="15" rx="1.5"/><path d="M7 5h6M7 14h6" stroke-width="2" stroke-linecap="butt"/>',
+        sheet: '<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="M2.5 7.5h15M2.5 12.5h15M7.5 3.5v13"/>',
     };
     // The key of what the pane shows: drawn again when the sheet's page setup changes.
     const pageSetupKey = (sheet) => `page:${sheet.name}:${JSON.stringify(pageOf(sheet))}:${sheet.printArea || ""}`;

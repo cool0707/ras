@@ -790,6 +790,7 @@ body.run-mode .obj.control.pressed { filter: brightness(.9); }
 #ribbon .rsplit.large > .rbtn.large { height: 56px; }
 #ribbon .rsplit.large > .rbtn.more { justify-content: center; }
 #ribbon .rsplit.large > .rbtn.more { height: 20px; }
+#ribbon .rsplit.large > .rbtn.more .lbl { font-size: 12px; line-height: 1.2; }
 #ribbon select, #ribbon input.fontname { height: 24px; margin: 0; padding: 0 4px; border: 1px solid var(--input); border-radius: var(--r-sm); background-color: var(--surface); color: var(--fg); font: inherit; outline: 0; }
 #ribbon select { padding-right: 24px; background-position: right 4px center; }
 #ribbon select:focus-visible, #ribbon input.fontname:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
@@ -1241,6 +1242,8 @@ body.panesizing { cursor: col-resize; user-select: none; }
 /* オブジェクトの選択と表示: its buttons, then the objects (those of a group under it). */
 #pane .plisttools { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
 #pane .plisttools .pgap { flex: 1; }
+/* (すべて非表示 on one line: the buttons keep the width of their words.) */
+#pane .plisttools .pnew { flex: none; padding: 0 8px; white-space: nowrap; }
 #pane .plisttools .pnew:disabled { color: var(--muted-fg); cursor: default; }
 #pane .plisttools .pnew:disabled:hover { background: var(--surface); }
 #pane .plisttools .porder:disabled { box-shadow: none; cursor: default; }

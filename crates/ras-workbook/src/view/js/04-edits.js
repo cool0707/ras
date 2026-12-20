@@ -1030,8 +1030,8 @@
     const cellKey = (r, c) => `${view.sheet.name}!${address(r, c)}`;
     const THREAD_ICONS = {
         resolve: '<path d="m3 8.5 3 3 7-7"/>',
-        reopen: '<path d="M4 6h6.5a3 3 0 0 1 0 6H7.5"/><path d="M6.5 3.5 4 6l2.5 2.5"/>',
-        trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/>',
+        reopen: '<path d="M4 6.5h6.5a3 3 0 0 1 0 6H7.5"/><path d="M6.5 4 4 6.5 6.5 9"/>',
+        trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.5 7v4M9.5 7v4"/>',
         edit: '<path d="m10.5 2.5 3 3-7.5 7.5H3v-3z"/><path d="m9 4 3 3"/>',
         send: '<path d="M2.5 7.8 13.5 2.5l-3.2 11-2.6-4.4z"/><path d="m7.7 9.1 5.8-6.6"/>',
         close: '<path d="m4 4 8 8M12 4l-8 8"/>',
@@ -1041,7 +1041,7 @@
         b.type = "button";
         b.title = title;
         b.setAttribute("aria-label", title);
-        b.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${THREAD_ICONS[name]}</svg>`;
+        b.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${THREAD_ICONS[name]}</svg>`;
         b.addEventListener("click", act);
         return b;
     }

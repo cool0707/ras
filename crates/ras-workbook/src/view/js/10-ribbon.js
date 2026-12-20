@@ -488,6 +488,8 @@
     // only (what is emphasized is filled, not coloured). Where two shapes would cross, one is
     // cut short instead of being painted over. The lines are on the half pixels, so that they
     // are sharp; the line is 1 px wide at both sizes (`ribbonSvg`). No `stroke-width` of their own.
+    // What is filled keeps its outline, on the half pixels too (a fill alone, without it, has
+    // its edges on the half pixels of the large icons, and is blurred there).
     // A sheet's grid open at its top right (挿入, 削除: the badge there), and at its bottom right.
     const GRID_TR = '<path d="M7.5 2.5h-4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-4"/><path d="M2.5 8.5h11M7.5 2.5v11"/>';
     const GRID_BR = '<path d="M13.5 6.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/><path d="M2.5 6.5h11M2.5 10h4M6.5 6.5v7"/>';
@@ -539,7 +541,7 @@
         nameManager: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 5.5h13M4 8.5h1.5M7.5 8.5h4.5M4 11h1.5M7.5 11h4.5"/>',
         defineName: '<path d="M2.5 4.5h8l3 3-3 3h-8a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"/><path d="M4 7.5h4.5"/>',
         zoom: '<circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4.5 4.5M4.5 6.5h4M6.5 4.5v4"/>',
-        zoom100: '<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M3.5 6.5l1.5-1v5"/><rect x="6.5" y="5.5" width="2.5" height="5" rx="1.25"/><rect x="10.5" y="5.5" width="2.5" height="5" rx="1.25"/>',
+        zoom100: '<path d="M1.5 5.5l2-1.5v8"/><rect x="5.5" y="4" width="3.5" height="8" rx="1.75"/><rect x="11" y="4" width="3.5" height="8" rx="1.75"/>',
         zoomSel: '<path d="M1.5 5V3a1.5 1.5 0 0 1 1.5-1.5h2M11 1.5h2A1.5 1.5 0 0 1 14.5 3v2M14.5 11v2a1.5 1.5 0 0 1-1.5 1.5h-2M5 14.5H3A1.5 1.5 0 0 1 1.5 13v-2"/><rect x="4.5" y="4.5" width="7" height="7" rx="1"/>',
         freeze: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M1.5 5.5h13M5.5 1.5v13"/><path d="M1.5 3A1.5 1.5 0 0 1 3 1.5h2.5v4h-4z" fill="currentColor"/>',
         split: '<rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="9.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/>',
@@ -547,7 +549,7 @@
         code: '<path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9.5 2.5l-3 11"/>',
         macros: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 5.5h13"/><path d="M6.5 7.5v4l3.5-2z" fill="currentColor"/>',
         gotoCell: '<path d="M1.5 7.5h9M7 4l3.5 3.5L7 11"/><path d="M13.5 2.5v10"/>',
-        table: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 4a1.5 1.5 0 0 1 1.5-1.5h10A1.5 1.5 0 0 1 14.5 4v2h-13z" fill="currentColor"/><path d="M1.5 9.5h13M5.5 6v7.5M10.5 6v7.5"/>',
+        table: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 4a1.5 1.5 0 0 1 1.5-1.5h10A1.5 1.5 0 0 1 14.5 4v2.5h-13z" fill="currentColor"/><path d="M1.5 10h13M5.5 6.5v7M10.5 6.5v7"/>',
         pivot: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M1.5 5.5h13M5.5 1.5v13"/><path d="M8.5 12.5v-2a2 2 0 0 1 2-2h2"/><path d="m11 7 1.5 1.5L11 10M7 11l1.5 1.5L10 11"/>',
         link: '<path d="M6.5 11H5a3.5 3.5 0 0 1 0-7h1.5M9.5 4H11a3.5 3.5 0 0 1 0 7H9.5M5.5 7.5h5"/>',
         note: '<path d="M9.5 13.5h-6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6z"/><path d="M9.5 13.5v-3a1 1 0 0 1 1-1h3"/><path d="M5 5.5h6M5 8h3.5"/>',
@@ -570,10 +572,10 @@
         alignBottom: '<path d="M1.5 13.5h13"/><rect x="3.5" y="2.5" width="3" height="9" rx="1"/><rect x="9.5" y="5.5" width="3" height="6" rx="1"/>',
         spreadH: '<path d="M1.5 1.5v13M14.5 1.5v13"/><rect x="6.5" y="4.5" width="3" height="7" rx="1"/>',
         spreadV: '<path d="M1.5 1.5h13M1.5 14.5h13"/><rect x="4.5" y="6.5" width="7" height="3" rx="1"/>',
-        snapGrid: '<path d="M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13M10.5 1.5v13"/><rect x="5.5" y="5.5" width="5" height="5" fill="currentColor"/>',
+        snapGrid: '<path d="M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13M10.5 1.5v13"/><path d="M6.5 6.5h3v3h-3z" fill="currentColor"/>',
         height: '<path d="M8 2.5v11M6 4.5l2-2 2 2M6 11.5l2 2 2-2M3.5 1.5h9M3.5 14.5h9"/>',
         width: '<path d="M2.5 8h11M4.5 6l-2 2 2 2M11.5 6l2 2-2 2M1.5 3.5v9M14.5 3.5v9"/>',
-        condFormat: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13"/><rect x="7.5" y="3" width="5" height="1" rx=".5" fill="currentColor"/><rect x="7.5" y="7.5" width="2.5" height="1" rx=".5" fill="currentColor"/><rect x="7.5" y="12" width="4" height="1" rx=".5" fill="currentColor"/>',
+        condFormat: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13"/><path d="M7.5 3.5h5M7.5 8.5h2.5M7.5 12.5h4"/>',
         removeDuplicates: `${GRID_BR}<path d="m9.5 9.5 4 4M13.5 9.5l-4 4"/>`,
         normalView: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13M10.5 1.5v13"/>',
         pageBreakView: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M9.5 1.5v13M1.5 9.5h13" stroke-linecap="butt" stroke-dasharray="2 1.5"/>',
@@ -581,7 +583,7 @@
         margins: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><path d="M5.5 1.5v13M10.5 1.5v13M2.5 4.5h11M2.5 11.5h11" stroke-linecap="butt" stroke-dasharray="1 1.5"/>',
         orientation: '<path d="M4.5 13.5h-2a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5"/><rect x="5.5" y="8.5" width="9" height="6" rx="1"/>',
         paperSize: '<path d="M3.5 2.5a1 1 0 0 1 1-1h5l3 3v9a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 11.5h5M6.5 10.5l-1 1 1 1M9.5 10.5l1 1-1 1"/>',
-        printTitles: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><path d="M2.5 3A1.5 1.5 0 0 1 4 1.5h8A1.5 1.5 0 0 1 13.5 3v1.5H5v10H4A1.5 1.5 0 0 1 2.5 13z" fill="currentColor"/><path d="M7.5 7.5h4M7.5 10h4M7.5 12.5h2.5"/>',
+        printTitles: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><path d="M2.5 3A1.5 1.5 0 0 1 4 1.5h8A1.5 1.5 0 0 1 13.5 3v1.5h-8v10H4A1.5 1.5 0 0 1 2.5 13z" fill="currentColor"/><path d="M7.5 7.5h4M7.5 9.5h4M7.5 11.5h2.5"/>',
         printPreview: '<path d="M4.5 5.5v-4h7v4"/><path d="M4.5 11.5h-2a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-2"/><rect x="4.5" y="9.5" width="7" height="5" rx=".5"/><circle cx="12" cy="7.5" r=".5" fill="currentColor"/>',
         comment: `${BUBBLE}<path d="M8 4.5v5M5.5 7h5"/>`,
         commentPrev: `${BUBBLE}<path d="M9 5 7 7l2 2"/>`,
@@ -592,10 +594,10 @@
         protectBook: '<path d="M7.5 13.5H4a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 4 1.5h6.5a1 1 0 0 1 1 1V6"/><path d="M5.5 1.5v12"/>' + LOCK,
         printArea: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><rect x="4.5" y="3.5" width="7" height="6" stroke-linecap="butt" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
         pageBreaks: '<path d="M3.5 6.5v-4a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v4M3.5 10.5v3a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3"/><path d="M1.5 8.5h13" stroke-linecap="butt" stroke-dasharray="2 1.5"/>',
-        chart: '<path d="M1.5 1.5V13A1.5 1.5 0 0 0 3 14.5h11.5"/><path d="M4 8h2v4H4zM8 3h2v9H8zM12 6h2v6h-2z" fill="currentColor" stroke="none"/>',
+        chart: '<path d="M1.5 1.5V13A1.5 1.5 0 0 0 3 14.5h11.5"/><path d="M4.5 8.5h1v4h-1zM8.5 3.5h1v9h-1zM12.5 6.5h1v6h-1z" fill="currentColor"/>',
         chartData: '<rect x="1.5" y="2.5" width="8" height="11" rx="1"/><path d="M1.5 6h8M1.5 9.5h8M5.5 2.5v11"/><path d="M11.5 5.5h3M11.5 8h3M11.5 10.5h3"/>',
-        chartTitle: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><rect x="4.5" y="4" width="7" height="1" rx=".5" fill="currentColor"/><path d="M4.5 12V9.5M7 12V8M9.5 12v-2M12 12V9"/>',
-        chartLegend: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 11.5v-3M7 11.5v-6M9.5 11.5v-4"/><rect x="11.5" y="4.5" width="1.5" height="1.5" rx=".25" fill="currentColor"/><rect x="11.5" y="8" width="1.5" height="1.5" rx=".25" fill="currentColor"/>',
+        chartTitle: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 4.5h7"/><path d="M4.5 12V9.5M7 12V8M9.5 12v-2M12 12V9"/>',
+        chartLegend: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 11.5v-3M7 11.5v-6M9.5 11.5v-4"/><path d="M11.5 4.5h1v1h-1zM11.5 8.5h1v1h-1z" fill="currentColor"/>',
         textToColumns: '<rect x="1.5" y="2.5" width="5" height="11" rx="1"/><path d="M1.5 6h5M1.5 9.5h5"/><path d="M8 8h2.5M9.3 6.6 10.7 8 9.3 9.4"/><rect x="11.5" y="2.5" width="3" height="11" rx="1"/><path d="M11.5 6h3M11.5 9.5h3"/>',
         group: '<path d="M6.5 3.5h8M6.5 6.5h8M6.5 9.5h8M6.5 12.5h8"/><path d="M4 6.5H2.5v6H4"/><path d="M1 3h3M2.5 1.5v3"/>',
         ungroup: '<path d="M6.5 3.5h8M6.5 6.5h8M6.5 9.5h8M6.5 12.5h8"/><path d="M4 6.5H2.5v6H4"/><path d="M1 3h3"/>',
@@ -764,6 +766,13 @@
             else b.addEventListener("click", () => run(b, o.act, o.edits, o.keepEntry || (o.chars && charTarget())));
             if (o.split) {
                 const more = wrap.appendChild(el("button", "rbtn more"));
+                // A large one's label of two lines (データの\n入力規則): its last line on the lower
+                // half, before the ▾, as Excel's (the upper half has room for one line only).
+                const lines = o.large && lbl ? o.label.split("\n") : [];
+                if (lines.length > 1) {
+                    lbl.textContent = lines.slice(0, -1).join("\n");
+                    more.appendChild(el("span", "lbl", lines[lines.length - 1]));
+                }
                 more.appendChild(el("span", "chev"));
                 more.type = "button";
                 more.title = o.moreTitle || o.title || (o.label || "").replace(/\n/g, "");
