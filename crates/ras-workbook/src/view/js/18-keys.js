@@ -615,6 +615,18 @@
     $("grid").addEventListener("scroll", liftSelection, { passive: true });
     $("grid").addEventListener("scroll", followOutline, { passive: true });
     window.addEventListener("resize", more);
+    // Drawn before the page was laid out (RAS on web: its frame not given its size yet), every
+    // place read as 0: the rows and columns as far as the window shows, the text that runs over
+    // empty cells, the frozen rows, the objects, the selection. Drawn again once it has its size.
+    function drawLaidOut() {
+        const g = $("grid");
+        if (!view || !view.unlaid || !g.clientWidth) return;
+        const at = [g.scrollLeft, g.scrollTop];
+        draw(view.sheet);
+        scrollTo(at[0], at[1]);
+        afterDrawn(view.sheet);
+    }
+    if (typeof ResizeObserver === "function") new ResizeObserver(drawLaidOut).observe($("grid"));
 
     // Columns added after text that runs over them: their gridlines too.
     function refreshOverflow(v, from) {

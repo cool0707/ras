@@ -1622,6 +1622,8 @@
         }
         overflow(v);
         v.drawn = true;
+        // (The page not laid out yet: drawn again once it is, `drawLaidOut`.)
+        v.unlaid = !grid.clientWidth;
         placeObjects(v);
         placeFrozenLines(v);
         placePages(v);
