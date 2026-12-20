@@ -279,6 +279,8 @@ pub struct Obj {
     pub id: Option<u32>,
     /// The objects of a group (`members_of`), for オブジェクトの選択と表示.
     pub members: Option<serde_json::Value>,
+    /// An Excel canvas (`canvas_spec`): the page of its HTML and the cells bound to it.
+    pub canvas: Option<serde_json::Value>,
 }
 
 impl Obj {
@@ -315,6 +317,7 @@ impl Obj {
             hidden: false,
             id: None,
             members: None,
+            canvas: None,
         }
     }
 }
@@ -593,6 +596,32 @@ fn anchor_object(
         out.push(o);
         return;
     }
+    // An Excel canvas (挿入 > キャンバス): newer Excel puts it in mc:Choice, with an empty chart
+    // as the fallback for those that cannot show it.
+    if let Some((frame, canvas)) = a
+        .find("Choice")
+        .and_then(|c| c.find("graphicFrame"))
+        .and_then(|frame| Some((frame, canvas_spec(ctx, frame, env)?)))
+    {
+        // (Its name and id are those of the frame chosen, not of the fallback's.)
+        let nv = frame.find("cNvPr");
+        let mut o = Obj::plain(
+            anchor,
+            "<div class=\"canvasbox\"></div>".into(),
+            nv.and_then(|c| c.attr("name")).unwrap_or(&name).to_string(),
+            macro_name,
+            "chart",
+            "graphicFrame",
+        );
+        o.id = nv
+            .and_then(|c| c.attr("id"))
+            .and_then(|v| v.parse::<u32>().ok())
+            .or(id);
+        o.props = Some(props_of(a, obj));
+        o.canvas = Some(canvas);
+        out.push(o);
+        return;
+    }
     if obj.name() == "graphicFrame" {
         let size = (env.size)(&anchor);
         // SmartArt: the shapes Excel keeps drawn.
@@ -621,6 +650,7 @@ fn anchor_object(
                 hidden: false,
                 id,
                 members: None,
+                canvas: None,
             });
             return;
         }
@@ -651,6 +681,7 @@ fn anchor_object(
                 hidden: false,
                 id,
                 members: None,
+                canvas: None,
             });
         }
         return;
@@ -708,6 +739,7 @@ fn anchor_object(
             hidden: false,
             id,
             members: (obj.name() == "grpSp").then(|| members_of(obj)),
+            canvas: None,
         });
     }
 }
@@ -914,6 +946,62 @@ fn chart_html(
         esc(&title)
     );
     (html, None)
+}
+
+/// An Excel canvas: a chartEx part (`cx:chartSpace`) holding a dashboard (`cx:dashboard`), an
+/// HTML page whose script reads the cells bound to it by name (`getDataBindingValue`). What the
+/// page draws of it: `{ html, bindings: [{ name, ref, values }] }`, `html` the page (the artifact
+/// named by the dashboard's `entrypoint`), `values` the cells of each binding's reference by rows,
+/// a number as a number and anything else as its text (empty: ""). None for other graphics.
+pub(crate) fn canvas_spec(ctx: &Ctx, frame: Element<'_>, env: &Env) -> Option<serde_json::Value> {
+    let data = frame.find("graphicData")?;
+    let id = data
+        .elements()
+        .find(|c| c.name() == "chart")
+        .and_then(|c| c.attr("id"))?;
+    let (_, part) = ctx.rels.get(id)?;
+    let tree = ctx.parts.xml(part)?;
+    let top = tree.top()?;
+    let dashboard = top.find("dashboard")?;
+    let entry = dashboard.attr("entrypoint").unwrap_or("index");
+    let artifacts = dashboard.find_all("artifact");
+    let page = artifacts
+        .iter()
+        .find(|a| a.attr("name") == Some(entry))
+        .or_else(|| artifacts.iter().find(|a| a.attr("type") == Some("html")))?;
+    let html = page.all_text();
+    let chart_data = top.find("chartData");
+    let bindings: Vec<serde_json::Value> = dashboard
+        .find_all("binding")
+        .into_iter()
+        .filter_map(|b| {
+            let name = b.attr("name")?;
+            // The reference of the binding: that of the dimension of its type in the data of
+            // its id (a name Excel defines for it, `_xlchart.v7.0`, or a range).
+            let dims = chart_data?
+                .children("data")
+                .find(|d| d.attr("id") == b.attr("id"))?;
+            let dim = dims
+                .elements()
+                .find(|d| d.attr("type").is_some() && d.attr("type") == b.attr("type"))
+                .or_else(|| dims.elements().next())?;
+            let reference = dim.child("f").map(|f| f.text().trim().to_string())?;
+            let values: Vec<serde_json::Value> = (env.range)(&reference)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|p| match p.number {
+                            Some(n) => serde_json::json!(n),
+                            None => serde_json::json!(p.text),
+                        })
+                        .collect()
+                })
+                .collect();
+            Some(serde_json::json!({ "name": name, "ref": reference, "values": values }))
+        })
+        .collect();
+    Some(serde_json::json!({ "html": html, "bindings": bindings }))
 }
 
 /// SmartArt (a graphic frame of a diagram) as the shapes Excel keeps drawn for it (the drawing

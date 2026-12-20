@@ -1149,3 +1149,120 @@ fn the_shapes_the_stand_in_lists() {
         )
     );
 }
+
+/// A workbook with an Excel canvas on a chart sheet: its page reads `Sheet1!A1:B3` (by the name
+/// Excel defines for it) as the binding `sales`; the chart sheet's fallback is an empty chart.
+fn with_canvas() -> Vec<u8> {
+    let page = "<!doctype html><html><head><title>t</title></head><body><script>getDataBindingValue('sales')</script></body></html>";
+    let escaped = page
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let parts: Vec<(&str, String)> = vec![
+        (
+            "[Content_Types].xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/chartsheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/><Override PartName="/xl/charts/chartEx1.xml" ContentType="application/vnd.ms-office.chartex+xml"/><Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>"#.into(),
+        ),
+        (
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/><sheet name="Canvas" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlchart.v7.0" hidden="1">Sheet1!$A$1:$B$3</definedName></definedNames></workbook>"#.into(),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c><c r="B1" t="inlineStr"><is><t>Sales</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>North</t></is></c><c r="B2"><v>5000</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>South</t></is></c><c r="B3"><v>7500.5</v></c></row></sheetData></worksheet>"#.into(),
+        ),
+        (
+            "xl/chartsheets/sheet1.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr/><sheetViews><sheetView workbookViewId="0" zoomToFit="1"/></sheetViews><drawing r:id="rId1"/></chartsheet>"#.into(),
+        ),
+        (
+            "xl/chartsheets/_rels/sheet1.xml.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/drawings/drawing1.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="8667750" cy="6296025"/><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:cx7="http://schemas.microsoft.com/office/drawing/2016/5/13/chartex" Requires="cx7"><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="0" name=""/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId2"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Fallback></mc:AlternateContent><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#.into(),
+        ),
+        (
+            "xl/drawings/_rels/drawing1.xml.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="../charts/chartEx1.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/charts/chart1.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#.into(),
+        ),
+        (
+            "xl/charts/chartEx1.xml",
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cx:chartSpace xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:f>_xlchart.v7.0</cx:f></cx:strDim></cx:data></cx:chartData><cx:dashboard entrypoint="index"><cx:bindings><cx:binding name="sales" id="0" type="cat" /></cx:bindings><cx:artifacts><cx:artifact name="index" type="html">{escaped}</cx:artifact></cx:artifacts></cx:dashboard></cx:chartSpace>"#
+            ),
+        ),
+    ];
+    zip_of(
+        parts
+            .into_iter()
+            .map(|(n, d)| (n.to_string(), d.into_bytes()))
+            .collect(),
+    )
+}
+
+/// An Excel canvas: its page, with the cells bound to it as they are now (those of the name
+/// Excel defines for the binding), in place of the empty chart Excel keeps for others.
+#[test]
+fn a_canvas() {
+    let bytes = with_canvas();
+    let _ = std::fs::write(std::env::temp_dir().join("ras-view-canvas.xlsx"), &bytes);
+    let mut book = Book::open_bytes(&bytes).unwrap();
+    let canvas_of = |book: &mut Book| {
+        let data = super::data(book, "Canvas.xlsx", None, None).unwrap();
+        let objects = data["sheets"][1]["objects"].as_array().unwrap().clone();
+        assert_eq!(objects.len(), 1, "{objects:?}");
+        objects[0].clone()
+    };
+    let obj = canvas_of(&mut book);
+    assert_eq!(obj["kind"], "chart");
+    assert_eq!(obj["name"], "Chart 1");
+    assert!(obj.get("chart").is_none());
+    let canvas = &obj["canvas"];
+    assert!(
+        canvas["html"]
+            .as_str()
+            .unwrap()
+            .starts_with("<!doctype html><html><head>")
+    );
+    assert_eq!(canvas["bindings"][0]["name"], "sales");
+    assert_eq!(canvas["bindings"][0]["ref"], "_xlchart.v7.0");
+    assert_eq!(
+        canvas["bindings"][0]["values"],
+        json!([["Region", "Sales"], ["North", 5000.0], ["South", 7500.5]])
+    );
+    // What a run changed in the cells, the canvas is given.
+    book.set_values(
+        0,
+        crate::RangeRef::parse("B2").unwrap(),
+        &[vec![crate::book::Val::Num(42.0)]],
+    )
+    .unwrap();
+    assert_eq!(
+        canvas_of(&mut book)["canvas"]["bindings"][0]["values"][1],
+        json!(["North", 42.0])
+    );
+}

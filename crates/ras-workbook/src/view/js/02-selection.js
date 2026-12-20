@@ -177,16 +177,93 @@
             t.style.clipPath = `inset(${top} ${right} ${bottom} ${left})`;
         }
     }
+    // ---- Excel canvases (挿入 > キャンバス): an HTML page of the workbook, drawn in a frame of
+    // its own (sandboxed: no access to this page, no network), whose script reads the cells
+    // bound to it with `getDataBindingValue(name)` (the cells as JSON, rows of values) and is
+    // told when they change by the event `dataBindingKeyChanged` ({ detail: { key: name } }).
+
+    // A sheet that is nothing but a canvas (a chart sheet of one): the canvas fills the window,
+    // without the grid, as Excel shows it.
+    const canvasSheet = (sheet) => {
+        const shown = (sheet.objects || []).filter((o) => !o.hidden);
+        return shown.length === 1 && !!shown[0].canvas && !shown[0].from && !(sheet.cells || []).length;
+    };
+    // The values of the bindings of a canvas: { name: the JSON of its cells }.
+    const canvasValues = (canvas) => Object.fromEntries((canvas.bindings || []).map((b) => [b.name, JSON.stringify(b.values || [])]));
+    // The page of a canvas: its HTML, with what it reads the bindings with put first.
+    function canvasPage(html, values) {
+        const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:">`;
+        const boot =
+            "<script>(function(){var v=" +
+            JSON.stringify(values).replace(/</g, "\\u003c") +
+            ";var own=function(k){return Object.prototype.hasOwnProperty.call(v,k)};" +
+            "window.getDataBindingValue=function(k){return own(k)?Promise.resolve(v[k]):Promise.reject(new Error('No data binding named '+k))};" +
+            "window.addEventListener('message',function(e){var d=e.data;if(e.source!==parent||!d||d.rasCanvas!=='data')return;var keys=[];" +
+            "for(var k in d.values)if(Object.prototype.hasOwnProperty.call(d.values,k)&&v[k]!==d.values[k]){v[k]=d.values[k];keys.push(k)}" +
+            "keys.forEach(function(k){window.dispatchEvent(new CustomEvent('dataBindingKeyChanged',{detail:{key:k}}))})})})();<\/script>";
+        const head = /<head\b[^>]*>/i.exec(html) || /<!doctype[^>]*>/i.exec(html);
+        const at = head ? head.index + head[0].length : 0;
+        return html.slice(0, at) + csp + boot + html.slice(at);
+    }
+    // The canvases drawn of the view `v` before, by what they are (kept while they stay the
+    // same: the frame is not loaded again, and keeps what was chosen in it).
+    function takeCanvases(v) {
+        const kept = new Map();
+        for (const box of v.canvases || []) kept.set(box.rasCanvas.key, box);
+        v.canvases = [];
+        return kept;
+    }
+    // The canvas `obj` in the box `[x, y, x2, y2]` of the sheet (filling the window on a sheet
+    // that is nothing else): the one drawn before if it is the same, given the cells as they
+    // are now.
+    function placeCanvas(v, obj, kept, [x, y, x2, y2]) {
+        const full = canvasSheet(v.sheet);
+        const key = `${full ? 1 : 0}\n${obj.name}\n${obj.canvas.html}`;
+        const values = canvasValues(obj.canvas);
+        let box = kept.get(key);
+        kept.delete(key);
+        if (box) {
+            const c = box.rasCanvas;
+            c.values = values;
+            if (c.loaded) sendCanvas(c);
+        } else {
+            box = el("div", `obj chart canvas${full ? " full" : ""}`);
+            const frame = box.appendChild(el("iframe"));
+            frame.setAttribute("sandbox", "allow-scripts");
+            frame.title = obj.name || T("キャンバス", "Canvas");
+            const c = (box.rasCanvas = { key, frame, values, sent: values, loaded: false });
+            frame.addEventListener("load", () => {
+                c.loaded = true;
+                sendCanvas(c);
+            });
+            frame.srcdoc = canvasPage(obj.canvas.html, values);
+            (full ? $("grid") : v.layer).appendChild(box);
+        }
+        if (!full) Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${x2 - x}px`, height: `${y2 - y}px` });
+        if (obj.name) box.title = obj.name;
+        obj.box = box;
+        v.canvases.push(box);
+    }
+    // Tells a canvas's page the cells that changed since it was given them.
+    function sendCanvas(c) {
+        const changed = Object.fromEntries(Object.entries(c.values).filter(([k, x]) => c.sent[k] !== x));
+        if (!Object.keys(changed).length || !c.frame.contentWindow) return;
+        c.sent = c.values;
+        c.frame.contentWindow.postMessage({ rasCanvas: "data", values: changed }, "*");
+    }
+
     function placeObjects(v) {
         undrag = null;
         const objects = v.sheet.objects || [];
         const layer = v.layer;
+        const kept = takeCanvases(v);
         // (None now: those drawn before go.)
         if (!objects.length) {
             if (layer.children.length) layer.textContent = "";
+            for (const box of kept.values()) box.remove();
             return;
         }
-        layer.textContent = "";
+        for (const x of [...layer.children]) if (!x.rasCanvas) x.remove();
         // (Drawn again as they are now, a sheet's objects are others: those selected stay so,
         // a control by its shape, another object by its name.)
         const same = (x, o) => x.kind === o.kind && (o.shapeId !== undefined ? x.shapeId === o.shapeId : !!o.name && x.name === o.name);
@@ -211,6 +288,10 @@
             if ((r >= 45 && r < 135) || (r >= 225 && r < 315)) {
                 const [cx, cy, hw, hh] = [(x + x2) / 2, (y + y2) / 2, (x2 - x) / 2, (y2 - y) / 2];
                 [x, y, x2, y2] = [cx - hh, cy - hw, cx + hh, cy + hw];
+            }
+            if (obj.canvas) {
+                placeCanvas(v, obj, kept, [x, y, x2, y2]);
+                continue;
             }
             const box = layer.appendChild(el("div", `obj ${obj.kind}`));
             Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${x2 - x}px`, height: `${y2 - y}px` });
@@ -305,6 +386,8 @@
             if (selectedObj === obj) selected = box;
             if (selectedObj === obj || others.includes(obj)) mark(box, obj);
         }
+        // (Those no longer drawn go.)
+        for (const box of kept.values()) box.remove();
         for (const img of layer.querySelectorAll("img[data-img]")) {
             const src = (data.images || [])[+img.dataset.img];
             if (src) img.src = src;

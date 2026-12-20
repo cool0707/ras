@@ -777,6 +777,8 @@
         remember({ sheet: sheet.name });
         const grid = $("grid");
         grid.textContent = "";
+        // (A sheet that is nothing but a canvas: the canvas fills the window, `placeCanvas`.)
+        grid.classList.toggle("canvas-sheet", canvasSheet(sheet));
         // (From its first cell: the box typed into, left where the active cell was, would keep
         // the grid scrolled that far, and every row down to there would be drawn with its cells.)
         Object.assign(ed.style, { left: "0px", top: "0px" });

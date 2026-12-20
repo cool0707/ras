@@ -113,15 +113,17 @@ A workbook carries the version of `ras` that wrote it. The site keeps a page for
 - Hand-written VBA does not run. What the Excel stand-in does not have is an error, as with `ras run` ([stand-in coverage](standin.md)).
 - Saving on the web removes the VBA signature. Formats the stand-in does not handle (theme colors and the like) may be lost.
 - A large sheet is shown up to 100,000 rows × 1,000 columns.
+- A chart sheet (one of nothing but a canvas too) becomes a worksheet when the workbook is saved on the web (the chart or canvas stays on it).
 - Only sheets are printed (`Worksheet.PrintOut`): `Range.PrintOut` and `Workbook.PrintOut` are errors.
 
 ## Safety
 
 It runs the macros of other people's workbooks, so RAS on web:
 
-- runs only what this page compiles from the RAS sources embedded in the workbook. Neither the VBA nor any JavaScript in the workbook is run (a workbook with VBA and without an embedding has its VBA converted as it is opened: the page converts the VBA to RAS and runs what it compiles from that; this is experimental: §14.10.12 of the specification).
+- runs as macros only what this page compiles from the RAS sources embedded in the workbook. The VBA in the workbook is not run (a workbook with VBA and without an embedding has its VBA converted as it is opened: the page converts the VBA to RAS and runs what it compiles from that; this is experimental: §14.10.12 of the specification).
 - runs the macros in a Web Worker that has no network (the content of the workbook cannot be sent anywhere).
 - keeps JavaScript itself (`constructor` and the like) out of the macros' reach.
+- shows an Excel canvas (an interactive page made of HTML) by running the script of its page, as Excel does. The page runs in a frame of its own that reaches neither the network, nor this page, nor the macros, nor other cells: all it can read is the values of the cells bound to the canvas.
 - keeps nothing in the browser but the hashes of the workbooks it does not ask about.
 
 The specification is in §14.9.7 (embedding) and §14.10.11 (RAS on web) of the [language specification](spec.md).
