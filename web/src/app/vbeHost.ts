@@ -15,7 +15,7 @@ export interface VbeHooks {
     edit(book: number, files: VbeFile[]): void;
     /** The VBA edited (the code of its components, by name). */
     vba(book: number, modules: Record<string, string>): void;
-    run(book: number, entry: string): void;
+    run(book: number, entry: string, debug: boolean): void;
     macros(): void;
     apply(book: number): void;
     save(as: boolean): void;
@@ -221,7 +221,7 @@ export class VbeHost {
                 this.hooks.vba(m.book, m.modules);
                 return;
             case "run":
-                this.hooks.run(m.book, m.entry);
+                this.hooks.run(m.book, m.entry, m.debug === true);
                 return;
             case "macros":
                 this.hooks.macros();

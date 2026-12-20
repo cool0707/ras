@@ -59,6 +59,11 @@ export class FormPanels {
         });
     }
 
+    /** How many forms are shown. */
+    get shown(): number {
+        return this.panels.size;
+    }
+
     /** A message of the run (`show`, `update`, ...). */
     receive(msg: RuntimeMessage): void {
         switch (msg.t) {

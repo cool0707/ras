@@ -8,14 +8,13 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
-import { indentOnInput, StreamLanguage } from "@codemirror/language";
-import { vb } from "@codemirror/legacy-modes/mode/vb";
+import { indentOnInput } from "@codemirror/language";
 import { type Diagnostic as LintDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap } from "@codemirror/view";
 import "@vscode/codicons/dist/codicon.css";
-import init, { Analysis, compile, format, newFormSpec, set_language as setLanguage } from "../../pkg/ras_wasm.js";
+import init, { Analysis, compile, format, newFormSpec, set_language as setLanguage, VbaAnalysis } from "../../pkg/ras_wasm.js";
 import { newModuleSource } from "../../../editors/vscode/src/moduleNames";
 import { type Ask, type Item, rasCompletions } from "../complete";
 import { codeBehindPath, type DesignerHooks, FormDesigner } from "../designer";
@@ -27,6 +26,7 @@ import { lang, t, translatePage } from "../i18n";
 import { rasIcons } from "../icons";
 import { closeMenu, showMenu, type MenuItem } from "../menu";
 import { $, el, pick } from "../ui";
+import { vbaHighlighting, vbaLanguage, type VbaAsks, type VbaLocation } from "../vba";
 import { versioned } from "../versioned";
 import type { FromVbe, ToVbe, VbaConversion, VbaProject, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
 
@@ -241,17 +241,28 @@ function gone() {
 function setState(s: VbeState) {
     state = s;
     const label = $("vbe-state");
+    // (The edits are taken at once, as Excel takes those of the VBE: but not while a macro runs or
+    // a form is shown, nor while they have errors.)
+    const behind = s.stale && s.macros !== "off" && (s.waiting === "busy" || s.waiting === "errors");
     label.textContent =
         s.macros === "running"
-            ? s.stale
-                ? t("マクロ実行中（編集前のソース）", "Macros running (sources before the edits)")
+            ? behind
+                ? s.waiting === "busy"
+                    ? t("マクロ実行中（終わると編集を反映）", "Macros running (the edits are taken when done)")
+                    : t("マクロ実行中（エラーのため編集前のソース）", "Macros running (sources before the edits: errors)")
                 : t("マクロ実行中", "Macros running")
             : s.macros === "stopped"
               ? t("マクロ停止中", "Macros stopped")
               : t("マクロ無効", "Macros disabled");
-    label.className = `vbe-state ${s.macros}${s.stale ? " stale" : ""}`;
-    label.title = s.stale ? t("ソースを編集しました。［マクロを再起動］で、編集したソースで動かします。", "The sources were edited. Restart Macros runs the sources edited.") : "";
-    $<HTMLButtonElement>("vbe-apply").classList.toggle("primary", s.stale && s.macros !== "off");
+    label.className = `vbe-state ${s.macros}${behind ? " stale" : ""}`;
+    label.title = behind
+        ? s.waiting === "busy"
+            ? t("実行中のマクロか表示中のフォームがあります。それが終わると、編集したソースをすぐに反映します。", "A macro runs or a form is shown. Once it is done, the sources edited are taken at once.")
+            : t("ソースにエラーがあるため、編集前のソースで動いています。［問題］のエラーを直すと反映します。", "The sources have errors: the macros run the sources before the edits. Fixing the errors in Problems takes the edits.")
+        : s.macros === "running"
+          ? t("編集はすぐにマクロに反映します（Workbook_Open は動きません。モジュールの変数は初期化されます）。", "Edits are taken by the macros at once (Workbook_Open does not run again; the variables of the modules start over).")
+          : "";
+    $<HTMLButtonElement>("vbe-apply").classList.toggle("primary", behind);
     const edit = connected && readOnly === null;
     $<HTMLButtonElement>("vbe-run").disabled = !connected;
     $<HTMLButtonElement>("vbe-run-more").disabled = !connected;
@@ -290,13 +301,17 @@ function printed(text: string, stream: "stdout" | "stderr") {
     let last = 0;
     for (const m of text.matchAll(/((?:src|objects|forms|types)\/[^\s:()（）]+\.ras):(\d+)/g)) {
         span.append(text.slice(last, m.index));
-        const a = el("a", "vbe-link", m[0]);
+        // (Of a source converted from the VBA: the line of the VBA it was converted from.)
+        const vba = vbaProject ? vbaPlace(m[1], Number(m[2])) : null;
+        const a = el("a", "vbe-link", vba ? `${vbaName(vba.path)}:${vba.line}` : m[0]);
+        if (vba) a.title = `${m[0]} (RAS)`;
         a.href = "#";
-        const path = m[1];
-        const line = Number(m[2]);
+        const path = vba?.path ?? m[1];
+        const line = vba?.line ?? Number(m[2]);
         a.onclick = (e) => {
             e.preventDefault();
-            if (!files.some((f) => f.path === path)) return;
+            if (!fileOf(path)) return;
+            if (vba && mode !== "vba") setMode("vba");
             active = "";
             openFile(path, { line: Math.max(0, line - 1), col: 0 });
         };
@@ -321,7 +336,7 @@ function showBottom(name: string) {
 
 function language(path: string): Extension {
     if (path.endsWith(".toml")) return [];
-    if (isVba(path)) return StreamLanguage.define(vb);
+    if (isVba(path)) return vbaLanguage(vbaAsks, gotoVba);
     if (path.endsWith(".json")) return javascript();
     return [rasLanguage(rasCompletions(asks.completions)), rasHints(asks)];
 }
@@ -664,6 +679,52 @@ function analysis(): Analysis {
     return analysed.analysis;
 }
 
+/** The VBA project as `VbaAnalysis` takes it: its modules as edited, the controls of its forms and sheets. */
+function vbaInput(): string {
+    const sheets = (Array.isArray(sheetControls) ? sheetControls : []) as { name: string; controls: { name: string; type: string }[] }[];
+    const modules = vbaFiles.map((f) => {
+        const name = vbaName(f.path);
+        const m = vbaProject?.modules.find((x) => x.name.toLowerCase() === name.toLowerCase());
+        const kind = m?.kind ?? (f.path.endsWith(".bas") ? "standard" : "class");
+        const controls = kind === "form" ? (m?.controls ?? []) : kind === "document" ? (sheets.find((x) => x.name.toLowerCase() === name.toLowerCase())?.controls.map((c) => [c.name, c.type]) ?? []) : [];
+        return { name, kind, code: f.text, controls };
+    });
+    return JSON.stringify({ workbook: vbaProject?.workbook ?? "ThisWorkbook", modules });
+}
+
+let vbaAnalysed: { input: string; analysis: VbaAnalysis; spellings?: Record<string, string> } | null = null;
+function vbaAnalysis(): VbaAnalysis {
+    const input = vbaInput();
+    if (vbaAnalysed?.input !== input) {
+        vbaAnalysed?.analysis.free();
+        vbaAnalysed = null;
+        vbaAnalysed = { input, analysis: new VbaAnalysis(input) };
+    }
+    return vbaAnalysed.analysis;
+}
+
+const vbaAsks: VbaAsks = {
+    completions: (line, col, auto) => JSON.parse(vbaAnalysis().completions(vbaName(active), line, col, auto)) as Item[],
+    hover: (line, col) => JSON.parse(vbaAnalysis().hover(vbaName(active), line, col)) as HoverInfo | null,
+    signature: (line, col) => JSON.parse(vbaAnalysis().signatureHelp(vbaName(active), line, col)) as SignatureInfo | null,
+    definition: (line, col) => JSON.parse(vbaAnalysis().definition(vbaName(active), line, col)) as VbaLocation | null,
+    spellings: () => {
+        try {
+            const a = vbaAnalysis();
+            vbaAnalysed!.spellings ??= JSON.parse(a.spellings()) as Record<string, string>;
+            return vbaAnalysed!.spellings;
+        } catch {
+            return null;
+        }
+    },
+};
+
+/** Opens where a name of the VBA project is declared. */
+function gotoVba(at: VbaLocation) {
+    const f = vbaFiles.find((x) => vbaName(x.path).toLowerCase() === at.module.toLowerCase());
+    if (f) openFile(f.path, { line: at.line, col: at.col });
+}
+
 const asks: Asks & { completions: Ask } = {
     completions: (line, col, namedOnly) => JSON.parse(analysis().completions(active, line, col, namedOnly)) as Item[],
     hover: (line, col) => JSON.parse(analysis().hover(active, line, col)) as HoverInfo | null,
@@ -749,6 +810,19 @@ function convertedPath(): string | null {
     return conversion?.modules?.find((m) => m.name.toLowerCase() === name)?.path ?? "";
 }
 
+/**
+ * The place in the VBA that the line `line` (1-based) of the RAS file `path` was converted from
+ * (the line before it that has one, for a line the conversion added), null when `path` is not
+ * converted from the VBA.
+ */
+function vbaPlace(path: string, line: number): { path: string; line: number } | null {
+    const m = conversion?.modules?.find((x) => x.path === path);
+    const f = m && vbaFiles.find((x) => vbaName(x.path).toLowerCase() === m.name.toLowerCase());
+    if (!m?.lines?.length || !f) return null;
+    for (let i = Math.min(line, m.lines.length) - 1; i >= 0; i--) if (m.lines[i] > 0) return { path: f.path, line: m.lines[i] };
+    return { path: f.path, line: 1 };
+}
+
 /** The panel under the editor named for what it shows: the RAS of the VBA open, else the VBA of the RAS. */
 function renameBottom() {
     const tab = document.querySelector<HTMLButtonElement>('.vbe-bottom [data-tab="vba"]')!;
@@ -761,7 +835,7 @@ function renameBottom() {
 function showBottomText(text: string, ras: boolean) {
     if (bottomIsRas !== ras) {
         bottomIsRas = ras;
-        vbaView.dispatch({ effects: bottomLanguage.reconfigure(ras ? rasLanguage(rasCompletions(() => [])) : StreamLanguage.define(vb)) });
+        vbaView.dispatch({ effects: bottomLanguage.reconfigure(ras ? rasLanguage(rasCompletions(() => [])) : vbaHighlighting()) });
     }
     if (vbaView.state.doc.toString() !== text) vbaView.dispatch({ changes: { from: 0, to: vbaView.state.doc.length, insert: text } });
 }
@@ -807,9 +881,29 @@ function procedureAt(text: string, line: number): { name: string; line: number; 
 function followVba() {
     if (!isVba(active) || $("editor").hidden || $<HTMLElement>("vba").closest<HTMLElement>(".tab-body")!.hidden) return;
     const doc = editor.state.doc;
-    const p = procedureAt(doc.toString(), doc.lineAt(editor.state.selection.main.head).number - 1);
-    if (!p) return;
+    const at = doc.lineAt(editor.state.selection.main.head).number;
     const ras = vbaView.state.doc;
+    // (The lines the line of the VBA at the cursor became, when the conversion tells them.)
+    const lines = conversion?.modules?.find((m) => m.path === convertedPath())?.lines;
+    const first = lines ? lines.indexOf(at) : -1;
+    if (lines && first >= 0 && first < ras.lines) {
+        let last = first;
+        while (last + 1 < lines.length && last + 1 < ras.lines && (lines[last + 1] === at || lines[last + 1] === 0)) last++;
+        while (last > first && lines[last] === 0) last--;
+        const from = ras.line(first + 1);
+        const to = ras.line(last + 1);
+        const p = procedureAt(doc.toString(), at - 1);
+        // (Scrolled to the function it is in, if it fits.)
+        let top = first + 1;
+        if (p) {
+            const head = lines.findIndex((l) => l === p.line + 1);
+            if (head >= 0 && first - head < 12) top = head + 1;
+        }
+        vbaView.dispatch({ selection: { anchor: from.from, head: to.to }, effects: EditorView.scrollIntoView(ras.line(Math.max(1, top)).from, { y: "start", yMargin: 20 }) });
+        return;
+    }
+    const p = procedureAt(doc.toString(), at - 1);
+    if (!p) return;
     const name = p.name.replace(/[$]/g, "");
     const re = new RegExp(`\\b(?:function|get|set)\\s+${name}\\b`, "i");
     for (let i = 1; i <= ras.lines; i++) {
@@ -889,16 +983,23 @@ function setConversion(c: VbaConversion | null) {
             const from = declared(p.procedure);
             for (const stub of p.stubs) {
                 const want = stub.source.trim().toLowerCase();
-                const at = lines.findIndex((l, i) => i >= from && l.trim().toLowerCase() === want);
+                // (The line the conversion tells, else the line of the same text.)
+                const mapped = m.lines?.[stub.line - 1] ?? 0;
+                const at = mapped > 0 ? mapped - 1 : lines.findIndex((l, i) => i >= from && l.trim().toLowerCase() === want);
                 const msg = stub.raises ? t(`\`${stub.source.trim()}\` は動きません（ここでエラーになります）: ${stub.reason}`, `\`${stub.source.trim()}\` cannot run (it raises an error there): ${stub.reason}`) : stub.reason;
                 out.push(diag(f?.path ?? m.path, at < 0 ? from : at, "warning", msg));
             }
         }
-        for (const n of m.notes) out.push(diag(m.path, Math.max(n.line - 1, 0), "info", n.message));
+        for (const n of m.notes) {
+            const vba = vbaPlace(m.path, n.line);
+            out.push(vba ? diag(vba.path, vba.line - 1, "info", n.message) : diag(m.path, Math.max(n.line - 1, 0), "info", n.message));
+        }
     }
     for (const e of c?.errors ?? []) {
         const m = /^([^:\s]+\.ras):(\d+):\s*(.*)$/.exec(e);
-        out.push(m ? diag(m[1], Number(m[2]) - 1, "error", m[3]) : diag(null, 0, "error", e));
+        // (On the line of the VBA it was converted from.)
+        const vba = m ? vbaPlace(m[1], Number(m[2])) : null;
+        out.push(vba ? diag(vba.path, vba.line - 1, "error", m![3]) : m ? diag(m[1], Number(m[2]) - 1, "error", m[3]) : diag(null, 0, "error", e));
     }
     for (const sk of c?.skipped ?? []) out.push(diag(null, 0, "info", sk));
     conversionDiags = out;
@@ -921,8 +1022,8 @@ function entryAtCursor(): string | null {
     return here[0]?.name ?? null;
 }
 
-/** F5: the function at the cursor run, else one chosen. */
-async function runHere(choose = false) {
+/** F5: the function at the cursor run, else one chosen; `debug`: the debug run (the browser's developer tools). */
+async function runHere(choose = false, debug = false) {
     if (!connected) return;
     runCompile();
     if (compiled?.diagnostics.some((d) => d.severity === "error")) {
@@ -938,7 +1039,13 @@ async function runHere(choose = false) {
         entry = list[i].name;
     }
     flush();
-    post({ type: "run", book, entry });
+    if (debug)
+        toast(
+            mode === "vba"
+                ? t("ブラウザーの開発者ツール（F12）が開いていれば、プロシージャの最初の行で一時停止します（ソースの VBAProject/ に VBA が出ます）", "With the browser's developer tools (F12) open, it pauses at the first line of the procedure (the VBA is under VBAProject/ in Sources)")
+                : t("ブラウザーの開発者ツール（F12）が開いていれば、関数の最初の行で一時停止します", "With the browser's developer tools (F12) open, it pauses at the first line of the function"),
+        );
+    post({ type: "run", book, entry, debug });
 }
 
 function restartMacros() {
@@ -1103,7 +1210,7 @@ async function main() {
     editor = new EditorView({ parent: $("editor") });
     vbaView = new EditorView({
         parent: $("vba"),
-        state: EditorState.create({ doc: "", extensions: [common, bottomLanguage.of(StreamLanguage.define(vb)), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
+        state: EditorState.create({ doc: "", extensions: [common, bottomLanguage.of(vbaHighlighting()), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
     });
     explorer = new Explorer($("tree"), {
         files: () => (mode === "vba" ? vbaFiles : files).map((f) => f.path),
@@ -1165,6 +1272,7 @@ async function main() {
         const items: MenuItem[] = [
             { label: t("カーソルのある関数を実行", "Run the Function at the Cursor"), icon: "play", key: "F5", run: () => void runHere() },
             { label: t("実行するマクロを選ぶ…", "Choose a Macro to Run…"), icon: "list-selection", run: () => void runHere(true) },
+            { label: t("デバッグ実行（開発者ツール）", "Debug Run (Developer Tools)"), icon: "debug-alt", key: "F8", run: () => void runHere(false, true) },
             { label: t("ブックの［マクロ］…", "The Workbook's Macros…"), icon: "list-flat", key: "Alt+F8", run: () => post({ type: "macros" }) },
         ];
         showMenu(r.left, r.bottom + 2, [...items, "-", { label: t("マクロを再起動", "Restart Macros"), icon: "debug-restart", key: `${MOD}Shift+F5`, run: restartMacros }], { closed: () => b.setAttribute("aria-expanded", "false") });
@@ -1193,6 +1301,10 @@ async function main() {
                 e.preventDefault();
                 if (mod && e.shiftKey) restartMacros();
                 else if (!mod) void runHere();
+            } else if (e.key === "F8" && !e.altKey && !mod && !e.shiftKey) {
+                // (As the VBE's F8 steps into the macro: the debug run.)
+                e.preventDefault();
+                void runHere(false, true);
             } else if (e.key === "F11" && e.altKey) {
                 e.preventDefault();
                 post({ type: "workbook" });

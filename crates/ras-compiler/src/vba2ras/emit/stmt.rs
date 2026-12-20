@@ -40,6 +40,7 @@ impl Emitter<'_> {
     }
 
     pub(super) fn stmt(&mut self, s: &Stmt) {
+        self.vba_at(s.line);
         if self.try_stmt(s) {
             return;
         }

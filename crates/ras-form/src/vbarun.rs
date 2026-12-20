@@ -73,6 +73,9 @@ pub struct Module {
     pub notes: Vec<(usize, String)>,
     /// What the design of a form could not carry over.
     pub warnings: Vec<String>,
+    /// For each line of the RAS file, the line of the component's code pane it was converted
+    /// from (1-based; 0 for none): the debug run of the VBA maps the RAS back to it.
+    pub lines: Vec<usize>,
 }
 
 /// Result of [`convert`].
@@ -201,6 +204,49 @@ impl Unit {
     }
 }
 
+/// The lines of the VBA (`lines`, one for each line of `text`) of the lines of `text` once
+/// `fixes` are applied to it as [`ras_compiler::apply_fixes`] applies them: a line of a
+/// replacement is of the line the replaced text starts on.
+fn fixed_lines(text: &str, fixes: &[&ras_compiler::Fix], lines: &[usize]) -> Vec<usize> {
+    let mut sorted: Vec<&ras_compiler::Fix> = fixes.to_vec();
+    sorted.sort_by_key(|f| u32::from(f.span.start()));
+    let of = |line: usize| lines.get(line).copied().unwrap_or(0);
+    let bytes = text.as_bytes();
+    let mut out = vec![of(0)];
+    // The line of `text` at `pos`.
+    let mut line = 0usize;
+    let mut pos = 0usize;
+    for f in sorted {
+        let (start, end) = (
+            u32::from(f.span.start()) as usize,
+            u32::from(f.span.end()) as usize,
+        );
+        if start < pos || end > text.len() {
+            continue;
+        }
+        for b in &bytes[pos..start] {
+            if *b == b'\n' {
+                line += 1;
+                out.push(of(line));
+            }
+        }
+        out.extend(f.replacement.matches('\n').map(|_| of(line)));
+        line += bytes[start..end].iter().filter(|b| **b == b'\n').count();
+        pos = end;
+    }
+    for b in &bytes[pos..] {
+        if *b == b'\n' {
+            line += 1;
+            out.push(of(line));
+        }
+    }
+    // (`text` ends with a line end: no line after it.)
+    if text.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
 fn code_pane(code: &str) -> String {
     code.replace("\r\n", "\n")
         .lines()
@@ -247,6 +293,12 @@ fn project_toml(source: &Source) -> String {
         toml_string(source.file_name),
         source.codepage
     )
+}
+
+/// The controls of a form of a workbook as the compiler takes them (for the code editor's
+/// completion of `Me.`), or `None` when its designer cannot be read.
+pub fn form_decl(form: &UserForm, codepage: u16) -> Option<FormDecl> {
+    design(form, codepage).ok().map(|d| d.1)
 }
 
 /// The design of a form in memory: its `.form.json`, and the form as the compiler takes it.
@@ -481,6 +533,7 @@ pub fn convert(source: &Source) -> Converted {
                 }
                 let fixed = ras_compiler::apply_fixes(&md.text, &fixes);
                 if fixed != *md.text {
+                    unit.converted.lines = fixed_lines(&md.text, &fixes, &unit.converted.lines);
                     unit.converted.text = fixed;
                     changed = true;
                 }
@@ -613,6 +666,7 @@ pub fn convert(source: &Source) -> Converted {
             kept,
             notes,
             warnings: u.warnings,
+            lines: u.converted.lines.clone(),
         });
         files.push(File {
             path: u.path,

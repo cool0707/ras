@@ -190,3 +190,29 @@ fn undeclared_names_in_a_handler_procedure() {
     assert_eq!(c.errors, Vec::<String>::new(), "{ras}");
     assert!(ras.contains("let testName: any;"), "{ras}");
 }
+
+/// Each line of a converted file names the line of the code pane it comes from, the
+/// corrections the checker made included (the debug run of the VBA, spec §14.10.12).
+#[test]
+fn the_lines_of_a_converted_file_name_the_lines_of_the_code_pane() {
+    let c = run(&[module(
+        "Main",
+        ModuleKind::Standard,
+        "Option Explicit\n\nSub Go()\n    Dim n As Long\n    n = 3\n    If n Then\n        Debug.Print Range(\"A1\") + 1\n    End If\nEnd Sub\n",
+    )]);
+    assert_eq!(c.errors, Vec::<String>::new());
+    let ras = text(&c, "src/Main.ras");
+    let m = &c.modules[0];
+    let lines: Vec<&str> = ras.lines().collect();
+    assert_eq!(m.lines.len(), lines.len(), "{ras}\n{:?}", m.lines);
+    let line_of = |want: &str| {
+        m.lines[lines
+            .iter()
+            .position(|l| l.contains(want))
+            .unwrap_or_else(|| panic!("no `{want}` in\n{ras}"))]
+    };
+    assert_eq!(line_of("function Go()"), 3);
+    assert_eq!(line_of("n = 3;"), 5);
+    assert_eq!(line_of("if ("), 6);
+    assert_eq!(line_of("vbaDebugPrint("), 7);
+}

@@ -1126,3 +1126,29 @@ fn a_type_with_a_fixed_size_array_is_a_struct() {
     assert!(out.contains("    cells(1 To 3, 0 To 1) As Long\n"), "{out}");
     assert!(out.contains("    ax(0 To 3) As Integer\n"), "{out}");
 }
+
+/// Each line of the converted file names the line of the VBA it was converted from (the
+/// debug run of VBA maps the RAS back to it, spec §14.10.12): a statement continued on the next
+/// line is the line it starts on, and the end of a procedure is its `End Sub`.
+#[test]
+fn the_lines_of_the_conversion_name_the_lines_of_the_vba() {
+    let vba = "Option Explicit\n\nPublic Sub Main()\n    Dim n As Long\n    n = 1 + _\n        2\n    If n > 2 Then\n        Debug.Print n\n    End If\nEnd Sub\n";
+    let m = ras_compiler::vba2ras::convert_running(vba, &Target::Standard, &[], &[], &[]);
+    let text: Vec<&str> = m.text.lines().collect();
+    assert_eq!(m.lines.len(), text.len(), "{}", m.text);
+    let line_of = |want: &str| {
+        let i = text
+            .iter()
+            .position(|l| l.contains(want))
+            .unwrap_or_else(|| panic!("no `{want}` in\n{}", m.text));
+        m.lines[i]
+    };
+    assert_eq!(line_of("export function Main()"), 3);
+    assert_eq!(line_of("let n: int"), 4);
+    assert_eq!(line_of("n = 1 + 2;"), 5);
+    assert_eq!(line_of("if (n > 2)"), 7);
+    assert_eq!(line_of("vbaDebugPrint([n]"), 8);
+    assert_eq!(*m.lines.last().unwrap(), 10, "{}\n{:?}", m.text, m.lines);
+    // (The `import` the conversion adds is no line of the VBA.)
+    assert_eq!(line_of("import {"), 0);
+}

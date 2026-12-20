@@ -14,7 +14,7 @@ import init, { Book, compile, convertVba, vbaModules, writeVba, packBook, debugF
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
-import type { ChosenFolder, PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
+import type { ChosenFolder, MappedSource, PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
 import { toWin } from "../runtime/winpath";
 import { $, answer, download, el, pick, showDialog } from "../ui";
 import { versioned } from "../versioned";
@@ -145,7 +145,8 @@ let wasmModule: WebAssembly.Module;
 let book: OpenBook | null = null;
 let bookIds = 0;
 /** The macros of the open workbook: compiled (enabled) or not. */
-let program: { js: { path: string; text: string }[]; entries: string[] } | null = null;
+/** The program of the macros: compiled, its entries, and its sources converted from the VBA (`mappedSources`). */
+let program: { js: { path: string; text: string }[]; entries: string[]; mapped: MappedSource[] } | null = null;
 let session: Session | null = null;
 let sessionIds = 0;
 let formPanels: FormPanels | null = null;
@@ -859,6 +860,7 @@ function reconvert(b: OpenBook) {
         b.web = { ...b.web, embedded: true, files: out.files, ras: rasVersion(), converted: convertedLines(out, false) };
         // (The worker made ready compiled the sources before the edit.)
         dropSpare();
+        if (program) reloadSoon();
         if (!before) {
             // (Converted the first time: the editor takes the sources as read-only ones.)
             showTrustBar();
@@ -868,6 +870,23 @@ function reconvert(b: OpenBook) {
         vbe.state();
     }
     vbe.converted(b, out);
+}
+
+/**
+ * The sources of `b` converted from its VBA, each with the VBA it was converted from and the line
+ * of the VBA of each of its lines: the browser's developer tools show the VBA (and its
+ * breakpoints are set there) when the program is debugged (spec §14.10.12).
+ */
+function mappedSources(b: OpenBook): MappedSource[] {
+    const v = b.web.converted ? vbaOf(b) : null;
+    const out: MappedSource[] = [];
+    for (const m of v?.conversion?.modules ?? []) {
+        const base = v!.base.find((x) => x.name.toLowerCase() === m.name.toLowerCase());
+        if (!base || !m.lines?.length) continue;
+        const ext = base.kind === "standard" ? "bas" : base.kind === "form" ? "frm" : "cls";
+        out.push({ path: m.path, url: `ras://VBAProject/${base.name}.${ext}`, text: v!.edits[base.name] ?? base.code, lines: m.lines });
+    }
+    return out;
 }
 
 /** The workbook's file `bytes` with the VBA edited in the editor written into it. */
@@ -944,7 +963,7 @@ async function enableMacros(remember: boolean) {
         return;
     }
     if (remember && web.sha256) trust(web.sha256);
-    program = { js: out.js, entries: out.entries };
+    program = { js: out.js, entries: out.entries, mapped: mappedSources(of) };
     programSources = sourcesKey(of);
     const warnings = freshnessLines(web);
     notice(warnings.length ? warnings.join("\n") : null);
@@ -1006,6 +1025,15 @@ const digitsOf: Record<string, unknown> = {};
 function prepareMacros() {
     const b = book;
     if (!b || session || program || spare?.of === b || !b.web.embedded || !b.web.files || !crossOriginIsolated) return;
+    makeSpare(b, true);
+}
+
+/**
+ * The worker of the macros of `b` made ready (`spare`): the workbook's file read and drawn as
+ * the page shows it, the sources compiled too with `compile` (else `compiled` is null, they
+ * are compiled by the page).
+ */
+function makeSpare(b: OpenBook, compile: boolean) {
     dropSpare();
     const worker = new Worker(versioned("app/worker.js"), { type: "module" });
     let done: (out: string | null) => void = () => {};
@@ -1017,7 +1045,7 @@ function prepareMacros() {
     // (Typed into since it was read: the macros run on another file, which this one is only read for.)
     let input: Record<string, unknown> | undefined;
     try {
-        input = b.typed ? undefined : compileInput(b, b.bytes);
+        input = b.typed || !compile ? undefined : compileInput(b, b.bytes);
     } catch {
         input = undefined;
     }
@@ -1049,8 +1077,12 @@ function takeSpare(of: OpenBook): Worker | null {
     return null;
 }
 
-/** The program started on the workbook as it is now (`ras-main.js --serve`). */
-async function startSession() {
+/**
+ * The program started on the workbook as it is now (`ras-main.js --serve`). `quiet`: started
+ * again with the sources edited (`reloadMacros`): the workbook is not opened again
+ * (`Workbook_Open` is not raised), and the mode (run or design) stays.
+ */
+async function startSession(quiet = false) {
     if (ending) await ending;
     if (!book || !program || session) return;
     const opened = book;
@@ -1130,7 +1162,7 @@ async function startSession() {
     });
     // (`view`: the worker gives what the page draws of the workbook as the program has it, and
     // its file only when it is asked for.)
-    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: program.js, files: runFiles(opened), target: "" }, shared, forms, lang, files: true, view: { name: opened.name, excel: true, run: true, drawings: opened.bytes, shown: kept ? { print: kept.print, sheet: kept.sheet } : undefined } } satisfies ToWorker);
+    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: program.js, files: runFiles(opened), target: "", mapped: program.mapped }, open: !quiet, shared, forms, lang, files: true, view: { name: opened.name, excel: true, run: quiet ? running : true, drawings: opened.bytes, shown: kept ? { print: kept.print, sheet: kept.sheet } : undefined } } satisfies ToWorker);
     let r: Extract<FromWorker, { type: "reply" }>;
     try {
         r = await started;
@@ -1154,7 +1186,7 @@ async function startSession() {
     const entries = (r.reply as ServeReply & { entries?: unknown }).entries;
     if (Array.isArray(entries) && program) program.entries = entries.filter((x): x is string => typeof x === "string");
     session = s;
-    running = true;
+    if (!quiet) running = true;
     const view = r.snapshot?.view;
     if (kept && view && !view.full && drawn && drawn.frame === kept.frame && pageShown(drawn, false)) {
         // (The program's worker had the workbook as the page shows it: the page stays.)
@@ -1256,6 +1288,8 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
         toast(errors.join("\n"));
     }
     if (session === s) flushPrints();
+    // (Edits not taken while the program was busy: taken now that it is done.)
+    if (notReloaded === "busy" && session === s) reloadSoon(50);
     return redraw;
 }
 
@@ -1481,8 +1515,8 @@ async function runMacro() {
     await runEntry(entries[i]);
 }
 
-/** A macro run by its name (`Module.name`), the program started first when it is not running. */
-async function runEntry(entry: string) {
+/** A macro run by its name (`Module.name`), the program started first when it is not running; `debug`: the debug run. */
+async function runEntry(entry: string, debug = false) {
     if (!program) return;
     if (!program.entries.includes(entry)) {
         toast(t(`${entry} は実行できるマクロではありません。`, `${entry} is not a macro that can be run.`));
@@ -1491,7 +1525,7 @@ async function runEntry(entry: string) {
     if (!session) await startSession();
     const s = session;
     if (!s) return;
-    const r = await busyLater(request(s, { op: "run", entry }));
+    const r = await busyLater(request(s, debug ? { op: "run", entry, debug } : { op: "run", entry }));
     if (session !== s) return;
     if (r.exited) {
         endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
@@ -2771,7 +2805,8 @@ function sourcesKey(b: OpenBook): string {
 }
 
 function vbeState(): VbeState {
-    return { macros: session ? "running" : program ? "stopped" : "off", stale: !!book && !!program && programSources !== sourcesKey(book), dirty };
+    const stale = !!book && !!program && programSources !== sourcesKey(book);
+    return { macros: session ? "running" : program ? "stopped" : "off", stale, dirty, waiting: stale ? (reloading ? "reloading" : notReloaded) : null };
 }
 
 /** The workbook open, as the editor loads it: its sources, and why they cannot be edited. */
@@ -2820,6 +2855,7 @@ function vbeEdit(id: number, files: VbeFile[]) {
     // (The worker made ready compiled the sources before the edit.)
     dropSpare();
     setDirty(true);
+    if (program) reloadSoon();
 }
 
 /** The macros started again with the sources as they are now (`Workbook_Open` is raised again). */
@@ -2835,16 +2871,118 @@ async function restartMacros(id: number): Promise<boolean> {
     if (book !== b) return false;
     program = null;
     programSources = null;
+    notReloaded = null;
+    clearTimeout(reloadTimer);
     await enableMacros(false);
     return !!program && !!session && book === b;
 }
 
-/** A macro run from the editor (F5): with the sources edited, the macros are started again first. */
-async function vbeRun(id: number, entry: string) {
+/**
+ * Why the program does not run the sources edited yet (`reloadMacros`): `busy`, it runs a macro
+ * or shows a form (they are taken once it is done); `errors`, they do not compile. Null: it
+ * runs them, or there is no program.
+ */
+let notReloaded: "busy" | "errors" | null = null;
+/** `reloadMacros` at work. */
+let reloading: Promise<boolean> | null = null;
+let reloadTimer = 0;
+
+/** The sources edited taken by the program soon (after the edits stop for a moment). */
+function reloadSoon(delay = 700) {
+    clearTimeout(reloadTimer);
+    reloadTimer = window.setTimeout(() => void reloadMacros(), delay);
+}
+
+/** Whether the program is in the middle of something: a request (a macro, an event) not answered, or a form shown. */
+function programBusy(s: Session): boolean {
+    return s.waiting.size > 0 || (formPanels?.shown ?? 0) > 0;
+}
+
+/**
+ * The sources edited taken by the program as Excel takes the VBA edited in the VBE: at once,
+ * without `Workbook_Open` and with the workbook as it is (the program is started again on it,
+ * `startSession(true)`; what its variables held is lost, as when the VBE resets the project).
+ * Not while it runs a macro or shows a form (`notReloaded` "busy": taken when it is done), nor
+ * while the sources have errors ("errors": the program goes on with the sources before the
+ * edits). True when the program runs the sources as they are now. `quiet`: without telling why
+ * it did not.
+ */
+function reloadMacros(quiet = true): Promise<boolean> {
+    clearTimeout(reloadTimer);
+    if (reloading) return reloading.then(() => (vbeState().stale ? reloadMacros(quiet) : true));
+    const b = book;
+    if (!b || !program || !b.web.embedded || !textFiles(b.web).length || !vbeState().stale) {
+        notReloaded = null;
+        vbe?.state();
+        return Promise.resolve(!!program && !vbeState().stale);
+    }
+    const s = session;
+    if (s && programBusy(s)) {
+        notReloaded = "busy";
+        vbe?.state();
+        if (!quiet) toast(t("実行中のマクロ（表示中のフォーム）があるため、編集はその後で反映します。", "A macro is running (or a form is shown): the edits are taken once it is done."));
+        return Promise.resolve(false);
+    }
+    const work = (async () => {
+        const key = sourcesKey(b);
+        let out: { diagnostics: { severity: string }[]; js: { path: string; text: string }[] | null; entries: string[] };
+        try {
+            out = JSON.parse(compile(JSON.stringify({ ...compileInput(b, b.bytes), sheetControls: JSON.parse(sheetControls(b.bytes)) ?? undefined, js: true })));
+        } catch {
+            out = { diagnostics: [{ severity: "error" }], js: null, entries: [] };
+        }
+        if (book !== b) return false;
+        if (out.diagnostics.some((d) => d.severity === "error") || !out.js) {
+            notReloaded = "errors";
+            vbe?.state();
+            if (!quiet) toast(t("ソースにエラーがあるため、編集前のソースのまま動いています。［問題］を見てください。", "The sources have errors: the macros run the sources before the edits. See Problems."));
+            return false;
+        }
+        // (Something began meanwhile: taken once it is done.)
+        if (session && programBusy(session)) {
+            notReloaded = "busy";
+            vbe?.state();
+            return false;
+        }
+        if (session) await endSession(null, false);
+        if (book !== b) return false;
+        program = { js: out.js, entries: out.entries, mapped: mappedSources(b) };
+        programSources = key;
+        notReloaded = null;
+        if (s) {
+            // (The page stays as it is when the new worker drew the workbook as it shows it.)
+            makeSpare(b, false);
+            try {
+                await startSession(true);
+            } catch (e) {
+                notice(t(`マクロを開始できませんでした: ${String((e as Error).message || e)}`, `Could not start the macros: ${String((e as Error).message || e)}`), "error");
+                showOutput(true);
+            }
+        }
+        renderTitle();
+        // (Edited again meanwhile: those edits too.)
+        if (book === b && sourcesKey(b) !== key) reloadSoon(0);
+        return programSources === sourcesKey(b) && (!s || !!session);
+    })();
+    reloading = work;
+    void work.finally(() => {
+        if (reloading === work) reloading = null;
+        vbe?.state();
+    });
+    return work;
+}
+
+/**
+ * A macro run from the editor (F5): with the sources edited, the program takes them first
+ * (`reloadMacros`). `debug`: the debug run (it pauses at the macro's first line while the
+ * browser's developer tools are open, in the VBA for a workbook whose VBA is converted).
+ */
+async function vbeRun(id: number, entry: string, debug = false) {
     const b = book;
     if (!b || b.id !== id) return;
-    if ((!program || vbeState().stale) && !(await restartMacros(id))) return;
-    await runEntry(entry);
+    if (!program && !(await restartMacros(id))) return;
+    if (vbeState().stale && !(await reloadMacros(false))) return;
+    await runEntry(entry, debug);
 }
 
 /** The errors of the sources of `b` (as `path:line: message`), which keep them from being saved. */
@@ -2887,7 +3025,7 @@ const vbeHooks = {
     state: vbeState,
     edit: vbeEdit,
     vba: vbaEdit,
-    run: (id: number, entry: string) => void vbeRun(id, entry),
+    run: (id: number, entry: string, debug: boolean) => void vbeRun(id, entry, debug),
     macros: () => void runMacro(),
     apply: (id: number) => void restartMacros(id),
     save: (as: boolean) => void saveBook(as),

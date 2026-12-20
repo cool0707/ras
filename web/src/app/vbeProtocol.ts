@@ -13,6 +13,8 @@ export interface VbaModule {
     name: string;
     kind: "standard" | "class" | "form" | "document";
     code: string;
+    /** A form's controls: [name, type]. */
+    controls?: [string, string][];
 }
 
 /** What became of a component converted to RAS (`convertVba`'s `modules`). */
@@ -27,6 +29,8 @@ export interface VbaConverted {
     kept: string[];
     /** What could not be converted outside the procedures: `line` of the RAS file. */
     notes: { line: number; message: string }[];
+    /** For each line of the RAS file, the line of the VBA it was converted from (1-based; 0: none). */
+    lines?: number[];
 }
 
 /** The VBA converted to RAS (spec §14.10.12): what the editor tells of it. */
@@ -67,6 +71,12 @@ export interface VbeState {
     stale: boolean;
     /** The workbook has changes not saved. */
     dirty: boolean;
+    /**
+     * Why the program does not run the sources edited yet (with `stale`): `reloading`, it is
+     * started again with them; `busy`, it runs a macro or shows a form (they are taken once it
+     * is done); `errors`, they do not compile.
+     */
+    waiting?: "reloading" | "busy" | "errors" | null;
 }
 
 export type ToVbe =
@@ -105,7 +115,8 @@ export type FromVbe =
     | { type: "edit"; book: number; files: VbeFile[] }
     /** The VBA edited: the code of each component (by name). */
     | { type: "vba"; book: number; modules: Record<string, string> }
-    | { type: "run"; book: number; entry: string }
+    /** `debug`: the debug run, which pauses at the procedure's first line while the browser's developer tools are open. */
+    | { type: "run"; book: number; entry: string; debug?: boolean }
     | { type: "macros" }
     | { type: "apply"; book: number }
     | { type: "save"; as: boolean }

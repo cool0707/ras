@@ -23,7 +23,8 @@ export type ToWorker =
      * view mode): `name` the workbook's, `drawings` the file its drawings are read from, `run`
      * whether its page is in the run mode.
      */
-    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string; files?: boolean; view?: ServeView & { drawings: Uint8Array } }
+    /** `open: false`: the program is started without opening the workbook (`Workbook_Open` is not raised: RAS on web started it again with the sources edited). */
+    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string; files?: boolean; view?: ServeView & { drawings: Uint8Array }; open?: boolean }
     /**
      * What was done on the sheet in run mode (`$rt.serve`'s requests). `file`: a workbook put
      * where the program reads it first (`ServeSession.put`), its path given to the request as
@@ -313,7 +314,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             const files = m.files && m.shared ? fileHost(m.shared) : undefined;
             session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined, files, m.view);
             session.onTime = (r, snapshot) => post({ type: "onTime", reply: r, snapshot }, snapshot ? [snapshot.bytes.buffer] : []);
-            reply(0, { op: "start" });
+            reply(0, { op: "start", open: m.open !== false });
         } catch (err) {
             post({ type: "failed", message: String((err && (err as Error).stack) || err) });
         }

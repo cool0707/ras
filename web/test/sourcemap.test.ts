@@ -77,3 +77,22 @@ test("modules with an inlined map still load and run", () => {
     }
     assert.equal(out, "日本語\n");
 });
+
+test("the lines of a file converted from VBA are mapped to the VBA", async () => {
+    const fs = project();
+    const vba = "Sub Run()\n    Debug.Print \"日本語\"\nEnd Sub\n";
+    // src/main.ras line 2 (`debugger;`) and 3 came from VBA lines 1 and 2; line 1 from none (it
+    // stays on the RAS).
+    const mapped = new Map([["/project/src/main.ras", { url: "ras://VBAProject/Module1.bas", text: vba, lines: [0, 1, 2, 3] }]]);
+    const text = fs.readFileSync("/project/build/debug/main.js", "utf8") as string;
+    const { sourceMap } = inlineSourceMap(text, "/project/build/debug/main.js", fs, mapped);
+    const map = decode(sourceMap);
+    assert.deepEqual(map.sources, ["ras://project/src/main.ras", "ras://VBAProject/Module1.bas"]);
+    assert.deepEqual(map.sourcesContent, [SRC, vba]);
+    const { SourceMapConsumer } = await import("source-map-js");
+    const consumer = new SourceMapConsumer(map);
+    // The generated lines 5 and 6 (`debugger;`, `console.log`) are of the VBA's lines 1 and 2,
+    // at their indentation.
+    assert.deepEqual(consumer.originalPositionFor({ line: 5, column: 4 }), { source: "ras://VBAProject/Module1.bas", line: 1, column: 0, name: null });
+    assert.deepEqual(consumer.originalPositionFor({ line: 6, column: 4 }), { source: "ras://VBAProject/Module1.bas", line: 2, column: 4, name: null });
+});
