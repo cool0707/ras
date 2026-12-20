@@ -2,6 +2,64 @@
 
 リリースごとの変更です。各リリースのファイルは [Releases](https://github.com/cool0707/ras/releases) からダウンロードできます。
 
+## 0.4.0
+
+Excel の無いブラウザーでマクロ付きのブックを開いて動かす RAS on web と、RAS のソースを持たないブックの VBA を変換して動かす機能を加え、Excel 互換レイヤーのブックと計算を spreadsheet-core に一本化して大きなブックを速くしたリリースです。言語仕様: [docs/RAS_Language_Specification.md](https://github.com/cool0707/ras/blob/v0.4.0/docs/RAS_Language_Specification.md)
+
+### 不具合の修正
+
+- Excel でコンパイル・実行できない VBA を出していたのを直した: `line` を予約された名前にした（`line_`）、宣言と手続きを両方持つ `vba` ブロックを最初の手続きの前で分ける（手続きの後ろの `Declare` を出さない）、Excel の `Constants` 列挙を `Long` で宣言する、Excel・Office・VBA の型や VBA の関数と同じ名前の標準モジュールに `_` を付ける
+- シートプレビューの罫線・改ページ・セル内改行・図形の文字を Excel に合わせ、グリッドの罫線を目盛り線の上に描き、はみ出した文字の下には描かない。「はみ出す文字を表示しない」図形の文字が消えるのを直した
+- `ras pack --web` が書かなかったドキュメント モジュール（`ThisWorkbook`・シート）と RAS のフォームを、手書きの VBA と誤って知らせていたのを直した
+- `ras unpack --web` の `ras.toml` の `workbook` を、取り出したフォルダーからの相対パスにした
+
+### RAS on web
+
+- `ras pack --web` で RAS のソースをブックに埋め込み、Excel の無いパソコン・タブレットのブラウザーでブックを開いてマクロを動かす（§14.9.7、§14.10.11）。編集・リボン・キー操作・ファイルの保存・印刷・PWA、タイトルバーと Excel 風のホーム画面
+- RAS on web の［コード］（Alt+F11）: 埋め込まれたソースを、プレイグラウンドのエディターで編集する。ブックの左に並べるか、別のタブで開くかを切り替えられる。［実行］（F5）・［マクロを再起動］で編集したソースを動かし、［保存］で VBA に変換してブックに書き込む。VBA を変換したソースは読み取り専用で、フォームはデザイナーで表示する。マクロが VBA のブックでは、［VBA］で VBA のプロジェクトを表示して編集でき、編集すると RAS に変換し直して（下の［RAS］に表示）そのまま実行でき、保存すると VBA をブックに書き込む（§14.10.11）。VBA のブックは開いたときに確かめずに RAS に変換し、通知バーに「RAS に変換して動かします」と出す
+- 2 つのブックの比較（ファイル > ほかのブックと比較…）。VS Code の「ブックを比較」と `ras book diff` も同じ比較を使う（下）
+- ユーザーフォームをタイトル バーで動かせる。フォームを表示している間も、ボタンのコードが変えたシートをすぐ描き直す
+- Excel の Interactive canvas（chartEx の `cx:dashboard`）を、ネットワークを遮断した iframe で表示する。チャートシートはチャートシートのまま保存する
+- プログラムのパスを Excel と同じ Windows のパスで扱い、ユーザーのフォルダーと別の Excel のブックを開く
+- 大きなブックを速く開き・描き・編集する: 先に見える行から描く、必要な部分だけ描き直す、ファイル全体を読み直さずに編集する（グループ化・条件付き書式・グラフ・テーブルなども）、マクロをその場で有効にする、多くの数式の再計算で見えている所から先に出す。LibreOffice・ibisOffice との速さの比較（`docs/performance-comparison.md`）
+
+### VBA の変換と実行
+
+- `ras run --vba <ブック>` と RAS on web の［VBA を変換する］: RAS のソースを持たないブックの VBA を変換して、Excel なしで動かす（試験的。変換できない文は、その文だけが実行時エラーになる。§14.10.12）
+- VBA の変換: 前のラベルへ飛ぶ `GoTo` を繰り返しに、繰り返しの最後のラベルへ飛ぶ `GoTo` を `continue` に、`Resume <ラベル>` で後始末に戻るエラー処理を `try` / `catch` にする。`Debug.Print a; b`、日付リテラル、`Stop`、`TypeOf … Is`、`x!Name`、`LSet` / `RSet`、`Option Base 1`、標準モジュールの大きさを指定した配列を変換する。`Exit Sub` の無い `On Error GoTo`（ラベルの後ろがエラーの無いときにも動く形）で、ラベルの後ろの文が `catch` の中にだけ入っていた誤りを直した
+- `ras run --vba` / ［VBA を変換する］: ブロックに書けない流れ（ブロックの中へ飛ぶ `GoTo`、`GoSub` / `Return`、`On … GoTo`、`Resume` / `Resume Next`、任意の位置の `On Error`）を状態機械にして動かす。条件付きコンパイルは 64 ビットの Windows 版 Excel として決める（§14.10.12）
+- `ras run --vba` を Excel と突き合わせる仕組み（`tools/standin-check/vba`、`Check-StandIn.ps1 -Only vba`）と、その期待値と比べるテスト。見つかった違いを直した: `Resume`・ハンドラからの `Exit Sub`・`On Error` で `Err` が消えるようにした、`Option Base 1` の `Array(…)` を 1 始まりにした
+- JavaScript での実行で、`catch` で捕まえたエラーと `catch { resume; }` の中で失敗した文のエラーを `err.number` / `err.description` が返すようにした
+- JavaScript での実行で、型のある配列への `redim`（`ReDim a(1 To n)`）が VBA と同じ添字の範囲と初期値を持つようにした
+- `ras run --vba`: ローカル変数だけが持つオブジェクトの `Class_Terminate` を、VBA と同じところ（`Set x = Nothing`・別の `New` の代入・手続きの終わり・`With New` の `End With`）で呼ぶ
+- Excel と、実際のブックと、LibreOffice のテストで、ブックの VBA を Excel と同じに動かすことを確かめた
+
+### Excel 互換レイヤー
+
+- ブックと計算を spreadsheet-core（umya-spreadsheet のフォークと計算エンジン）に一本化した。Excel 2021 で確かめた数式・範囲のハイパーリンク・表示フォントでの列幅と行の高さ。検索・条件の関数、共有数式、動く範囲をコピーせずに読む
+- LibreOffice・ONLYOFFICE・ibisOffice の数式のテストを動かす仕組み（`tools/compat-tests`、`docs/compatibility-tests.md`）と、見つかった Excel との違いを直した（日本語の Excel の日付・和暦など）
+- 互換レイヤーが変えた図形・コントロール（グループ・ActiveX の表示と値）をブックに保存し、実行中の表示にも出す
+- 循環参照を Excel と同じに知らせる（ステータス バーと `Worksheet.CircularReference`）。`Application.Iteration` をブックに残す
+- ふりがな（Excel 2021 の保存のしかた）と `Phonetics`・`Phonetic`・`SetPhonetic`・`GetPhonetic`、`PHONETIC` 関数
+- ピボットテーブル（作成・新しいシートへの作成・フィールドの配置・更新のタイミング）
+- セルの数式から `@udf` の関数を呼ぶ
+- `Workbook.IsAddin`、`Workbook.FileFormat` を拡張子で返す
+
+### シートプレビュー・`ras book edit`
+
+（多くは RAS on web と互換レイヤーにも入れた）
+
+- 大きなブックをその場で編集する（入力・書式・貼り付け・サイズ・行と列とシートの全体）。マクロの実行中の編集もその場で行い、編集を記録して `ras book replay` で再生する
+- 数式バー: 角丸、複数行の表示、カッコの色分けと対応の強調、引数と戻り値を表示するデバッグ、関数の説明。読めない数式は入力した内容のまま編集に戻る。条件付き書式・入力規則・名前の定義でも同じ数式の入力欄を使う
+- 図形とグラフのメニューを Excel に合わせ、図形を増やした。フリーフォーム（ペンでの描画・頂点の編集・頂点の種類・スナップ・頂点の整列）、オブジェクトの選択と表示（Selection Pane）、サイズ変更中も実際の形で描く
+- シートの設定とページ設定を右のペインに、グラデーションの分岐点のドラッグ
+- 選択範囲の網掛け、固定したウィンドウ枠の上の図形を動かさない、どのズームでも線の幅を保つ、ズームのダイアログ
+- ピボットテーブル（フィールドの一覧・空のときの案内・新しいシートへの作成）、ふりがなの表示・編集・設定、スレッド形式のコメントのメンション
+- 図形の文字の切り方と収め方を Excel 2021 に合わせた
+- エラーとお知らせのバーをリボンの下に出し、対象のセルを示して自動で閉じる
+- リボンと作業ウィンドウのアイコンを Material Symbols に倣った 1px の線にした
+- 2 つのブックの比較: 行と列の挿入・削除を対応付け、GitHub のような行の差分、`ras book diff --format csv | markdown | html` と書き出し
+
 ## 0.3.0
 
 シートプレビュー・`ras book edit`・Excel 互換レイヤーに Excel の機能を大きく足し、VBA の取り込みとリボン・プロジェクトの間の共有を加えたリリースです。言語仕様: [docs/RAS_Language_Specification.md](https://github.com/cool0707/ras/blob/v0.3.0/docs/RAS_Language_Specification.md)
@@ -28,13 +86,6 @@
 
 - VBA の取り込み、`vba/` の書き戻しと `ras sync --pull`、`ras setup`、`ras pack --via-excel`
 - `ras typegen`: タイプライブラリから型定義を作る（`@progId`）
-- RAS on web の［コード］（Alt+F11）: 埋め込まれたソースを、プレイグラウンドのエディターで編集する。ブックの左に並べるか、別のタブで開くかを切り替えられる。［実行］（F5）・［マクロを再起動］で編集したソースを動かし、［保存］で VBA に変換してブックに書き込む。VBA を変換したソースは読み取り専用で、フォームはデザイナーで表示する。マクロが VBA のブックでは、［VBA］で VBA のプロジェクトを表示して編集でき、編集すると RAS に変換し直して（下の［RAS］に表示）そのまま実行でき、保存すると VBA をブックに書き込む（§14.10.11）。VBA のブックは開いたときに確かめずに RAS に変換し、通知バーに「RAS に変換して動かします」と出す
-- `ras run --vba <ブック>` と RAS on web の［VBA を変換する］: RAS のソースを持たないブックの VBA を変換して、Excel なしで動かす（試験的。変換できない文は、その文だけが実行時エラーになる。§14.10.12）
-- VBA の変換: 前のラベルへ飛ぶ `GoTo` を繰り返しに、繰り返しの最後のラベルへ飛ぶ `GoTo` を `continue` に、`Resume <ラベル>` で後始末に戻るエラー処理を `try` / `catch` にする。`Debug.Print a; b`、日付リテラル、`Stop`、`TypeOf … Is`、`x!Name`、`LSet` / `RSet`、`Option Base 1`、標準モジュールの大きさを指定した配列を変換する。`Exit Sub` の無い `On Error GoTo`（ラベルの後ろがエラーの無いときにも動く形）で、ラベルの後ろの文が `catch` の中にだけ入っていた誤りを直した
-- `ras run --vba` / ［VBA を変換する］: ブロックに書けない流れ（ブロックの中へ飛ぶ `GoTo`、`GoSub` / `Return`、`On … GoTo`、`Resume` / `Resume Next`、任意の位置の `On Error`）を状態機械にして動かす。条件付きコンパイルは 64 ビットの Windows 版 Excel として決める（§14.10.12）
-- `ras run --vba` を Excel と突き合わせる仕組み（`tools/standin-check/vba`、`Check-StandIn.ps1 -Only vba`）と、その期待値と比べるテスト。見つかった違いを直した: `Resume`・ハンドラからの `Exit Sub`・`On Error` で `Err` が消えるようにした、`Option Base 1` の `Array(…)` を 1 始まりにした
-- JavaScript での実行で、`catch` で捕まえたエラーと `catch { resume; }` の中で失敗した文のエラーを `err.number` / `err.description` が返すようにした
-- JavaScript での実行で、型のある配列への `redim`（`ReDim a(1 To n)`）が VBA と同じ添字の範囲と初期値を持つようにした
 - リボン（`ribbon.xml` と `@ribbon` のコールバック、`ribbonUI()`）
 - プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`）
 - `ras project rename`（プロジェクトの名前の変更）、`ras book grep`（全シートの検索）
