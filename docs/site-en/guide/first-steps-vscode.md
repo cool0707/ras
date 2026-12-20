@@ -44,7 +44,7 @@ Enter a name for the new workbook and press Enter (the default is the folder nam
 
 When the project is created, `src/main.ras` containing a sample macro and the workbook's sheet preview open. The sample has already been written to the workbook.
 
-<figure class="shot"><img src="../images/vscode/project-created.png" alt="The created project. The Explorer on the left, src/main.ras in the center, and the workbook's sheet preview on the right" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/project-created.png" alt="The created project. The Explorer on the left, src/main.ras in the center, and the workbook's sheet preview on the right" width="1440" height="900" loading="lazy"></figure>
 
 | File | Contents |
 |---|---|
@@ -73,7 +73,7 @@ export function squares() {
 
 When you type `.` as in `Sheet1.cells(i, 3).`, Excel members appear as suggestions. The type is shown to the right of the selected suggestion.
 
-<figure class="shot"><img src="../images/vscode/completion.png" alt="After typing Sheet1.cells(i, 3)., suggestions such as activate, address, and autoFill appear" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/completion.png" alt="After typing Sheet1.cells(i, 3)., suggestions such as activate, address, and autoFill appear" width="1440" height="900" loading="lazy"></figure>
 
 - Sheets are referenced by their code name (`Sheet1`).
 - Excel members and globals are written in camelCase (`cells`, `value`, `msgBox`).
@@ -83,21 +83,21 @@ When you type `.` as in `Sheet1.cells(i, 3).`, Excel members appear as suggestio
 
 Type checking runs as you type, and errors get a squiggly underline. They are listed in the **Problems** panel (Ctrl+Shift+M); click one to jump to its location. The example below calls a function `squre` that does not exist anywhere.
 
-<figure class="shot"><img src="../images/vscode/problems.png" alt="A red squiggle under squre. The Problems panel shows &quot;Name squre not found ras(E0201)&quot;" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/problems.png" alt="A red squiggle under squre. The Problems panel shows &quot;Name squre not found ras(E0201)&quot;" width="1440" height="900" loading="lazy"></figure>
 
 ## Debug
 
 Click **Debug** above a function to run it. If you place a breakpoint first by clicking the left edge of a line or pressing F9 on it, execution stops there.
 
-<figure class="shot"><img src="../images/vscode/codelens.png" alt="Above squares: &quot;Debug | Generate test&quot;. A red-dot breakpoint to the left of line 5" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/codelens.png" alt="Above squares: &quot;Run (Excel stand-in) | Debug | Generate test&quot;. A red-dot breakpoint to the left of line 5" width="1440" height="900" loading="lazy"></figure>
 
 When execution stops at a breakpoint, the **Variables** view on the left shows values such as `i`, and the sheet preview on the right shows the sheet at that moment. Cells that changed since the last stop are highlighted with a border and listed under **Changed cells**. F5 (Continue) runs to the next stop, and F10 / F11 step one line at a time.
 
-<figure class="shot"><img src="../images/vscode/breakpoint.png" alt="Stopped on line 5. Variable i = 3. The sheet preview shows A1 to A3 and B1 to B2 written, with the changed cells B2 and A3 highlighted" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/breakpoint.png" alt="Stopped on line 5. Variable i = 3. The sheet preview shows A1 to A3 and B1 to B2 written, with the changed cells B2 and A3 highlighted" width="1440" height="900" loading="lazy"></figure>
 
 When the run finishes, the **Debug Console** shows the `msgBox` message and where the resulting workbook was saved.
 
-<figure class="shot"><img src="../images/vscode/debug-finished.png" alt="After the run finished. A1:B10 of the sheet preview shows 1 to 10 and their squares. The Debug Console shows [MsgBox] Written" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/debug-finished.png" alt="After the run finished. A1:B10 of the sheet preview shows 1 to 10 and their squares. The Debug Console shows [MsgBox] Written" width="1440" height="900" loading="lazy"></figure>
 
 Where debugging runs depends on your environment (see [Debugging](debug.md) for details).
 
@@ -112,7 +112,7 @@ On Windows, **Run in Excel** also appears above functions. It syncs to the workb
 
 **When the workbook is not open** (including on Mac and Linux), the **Sync with Workbook** button on the folder-name row in the Explorer ("RAS: Sync with Workbook" in the Command Palette) writes directly to the workbook file without launching Excel.
 
-<figure class="shot"><img src="../images/vscode/sync-now.png" alt="After running &quot;RAS: Sync with Workbook&quot;. A notification at the lower right: &quot;RAS: Wrote to …/myproject.xlsm&quot;" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/sync-now.png" alt="After running &quot;RAS: Sync with Workbook&quot;. A notification at the lower right: &quot;RAS: Wrote to …/myproject.xlsm&quot;" width="1440" height="900" loading="lazy"></figure>
 
 After writing, open the workbook in Excel and run `squares` from **Developer** → **Macros**. On Windows you can also choose a macro from the list with "RAS: Run Macro" in the Command Palette and run it in Excel. If a module was edited in the VBE on the Excel side, you are asked whether to overwrite it ([Syncing with Excel](sync.md)).
 
