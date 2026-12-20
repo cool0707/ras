@@ -8,14 +8,13 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
-import { indentOnInput, StreamLanguage } from "@codemirror/language";
-import { vb } from "@codemirror/legacy-modes/mode/vb";
+import { indentOnInput } from "@codemirror/language";
 import { type Diagnostic as LintDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap } from "@codemirror/view";
 import "@vscode/codicons/dist/codicon.css";
-import init, { Analysis, compile, format, newFormSpec, set_language as setLanguage } from "../../pkg/ras_wasm.js";
+import init, { Analysis, compile, format, newFormSpec, set_language as setLanguage, VbaAnalysis } from "../../pkg/ras_wasm.js";
 import { newModuleSource } from "../../../editors/vscode/src/moduleNames";
 import { type Ask, type Item, rasCompletions } from "../complete";
 import { codeBehindPath, type DesignerHooks, FormDesigner } from "../designer";
@@ -27,6 +26,7 @@ import { lang, t, translatePage } from "../i18n";
 import { rasIcons } from "../icons";
 import { closeMenu, showMenu, type MenuItem } from "../menu";
 import { $, el, pick } from "../ui";
+import { vbaHighlighting, vbaLanguage, type VbaAsks, type VbaLocation } from "../vba";
 import { versioned } from "../versioned";
 import type { FromVbe, ToVbe, VbaConversion, VbaProject, VbeFile, VbeLayout, VbeState, VbeView } from "./vbeProtocol";
 
@@ -336,7 +336,7 @@ function showBottom(name: string) {
 
 function language(path: string): Extension {
     if (path.endsWith(".toml")) return [];
-    if (isVba(path)) return StreamLanguage.define(vb);
+    if (isVba(path)) return vbaLanguage(vbaAsks, gotoVba);
     if (path.endsWith(".json")) return javascript();
     return [rasLanguage(rasCompletions(asks.completions)), rasHints(asks)];
 }
@@ -679,6 +679,52 @@ function analysis(): Analysis {
     return analysed.analysis;
 }
 
+/** The VBA project as `VbaAnalysis` takes it: its modules as edited, the controls of its forms and sheets. */
+function vbaInput(): string {
+    const sheets = (Array.isArray(sheetControls) ? sheetControls : []) as { name: string; controls: { name: string; type: string }[] }[];
+    const modules = vbaFiles.map((f) => {
+        const name = vbaName(f.path);
+        const m = vbaProject?.modules.find((x) => x.name.toLowerCase() === name.toLowerCase());
+        const kind = m?.kind ?? (f.path.endsWith(".bas") ? "standard" : "class");
+        const controls = kind === "form" ? (m?.controls ?? []) : kind === "document" ? (sheets.find((x) => x.name.toLowerCase() === name.toLowerCase())?.controls.map((c) => [c.name, c.type]) ?? []) : [];
+        return { name, kind, code: f.text, controls };
+    });
+    return JSON.stringify({ workbook: vbaProject?.workbook ?? "ThisWorkbook", modules });
+}
+
+let vbaAnalysed: { input: string; analysis: VbaAnalysis; spellings?: Record<string, string> } | null = null;
+function vbaAnalysis(): VbaAnalysis {
+    const input = vbaInput();
+    if (vbaAnalysed?.input !== input) {
+        vbaAnalysed?.analysis.free();
+        vbaAnalysed = null;
+        vbaAnalysed = { input, analysis: new VbaAnalysis(input) };
+    }
+    return vbaAnalysed.analysis;
+}
+
+const vbaAsks: VbaAsks = {
+    completions: (line, col, auto) => JSON.parse(vbaAnalysis().completions(vbaName(active), line, col, auto)) as Item[],
+    hover: (line, col) => JSON.parse(vbaAnalysis().hover(vbaName(active), line, col)) as HoverInfo | null,
+    signature: (line, col) => JSON.parse(vbaAnalysis().signatureHelp(vbaName(active), line, col)) as SignatureInfo | null,
+    definition: (line, col) => JSON.parse(vbaAnalysis().definition(vbaName(active), line, col)) as VbaLocation | null,
+    spellings: () => {
+        try {
+            const a = vbaAnalysis();
+            vbaAnalysed!.spellings ??= JSON.parse(a.spellings()) as Record<string, string>;
+            return vbaAnalysed!.spellings;
+        } catch {
+            return null;
+        }
+    },
+};
+
+/** Opens where a name of the VBA project is declared. */
+function gotoVba(at: VbaLocation) {
+    const f = vbaFiles.find((x) => vbaName(x.path).toLowerCase() === at.module.toLowerCase());
+    if (f) openFile(f.path, { line: at.line, col: at.col });
+}
+
 const asks: Asks & { completions: Ask } = {
     completions: (line, col, namedOnly) => JSON.parse(analysis().completions(active, line, col, namedOnly)) as Item[],
     hover: (line, col) => JSON.parse(analysis().hover(active, line, col)) as HoverInfo | null,
@@ -789,7 +835,7 @@ function renameBottom() {
 function showBottomText(text: string, ras: boolean) {
     if (bottomIsRas !== ras) {
         bottomIsRas = ras;
-        vbaView.dispatch({ effects: bottomLanguage.reconfigure(ras ? rasLanguage(rasCompletions(() => [])) : StreamLanguage.define(vb)) });
+        vbaView.dispatch({ effects: bottomLanguage.reconfigure(ras ? rasLanguage(rasCompletions(() => [])) : vbaHighlighting()) });
     }
     if (vbaView.state.doc.toString() !== text) vbaView.dispatch({ changes: { from: 0, to: vbaView.state.doc.length, insert: text } });
 }
@@ -1164,7 +1210,7 @@ async function main() {
     editor = new EditorView({ parent: $("editor") });
     vbaView = new EditorView({
         parent: $("vba"),
-        state: EditorState.create({ doc: "", extensions: [common, bottomLanguage.of(StreamLanguage.define(vb)), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
+        state: EditorState.create({ doc: "", extensions: [common, bottomLanguage.of(vbaHighlighting()), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
     });
     explorer = new Explorer($("tree"), {
         files: () => (mode === "vba" ? vbaFiles : files).map((f) => f.path),

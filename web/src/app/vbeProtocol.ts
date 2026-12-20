@@ -13,6 +13,8 @@ export interface VbaModule {
     name: string;
     kind: "standard" | "class" | "form" | "document";
     code: string;
+    /** A form's controls: [name, type]. */
+    controls?: [string, string][];
 }
 
 /** What became of a component converted to RAS (`convertVba`'s `modules`). */

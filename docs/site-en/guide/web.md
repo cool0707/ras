@@ -68,7 +68,8 @@ As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the
 
 - The editor is shown left of the workbook, or in a tab of its own. Switch with the button at the top right of the editor: it opens that way from then on (drag the border to change its width beside the workbook).
 - It is the playground's editor, with completion, hovers, problems and the form designer. “Immediate” below shows the output of `debug.print` and the errors (click the `src/…:line` of an error to go to the line). “VBA” shows the VBA written into the workbook when it is saved.
-- “Run” (F5) runs the function at the cursor (outside a function, choose one from the list). After an edit, the macros are started again with the sources edited before it runs. “Restart Macros” (Ctrl+Shift+F5) starts them again without running anything (`Workbook_Open` runs again too).
+- “Run” (F5) runs the function at the cursor (outside a function, choose one from the list). “Debug Run (Developer Tools)” (F8) under the ▼ of “Run” pauses at the first line of the function when the browser's developer tools (F12) are open (step through it and set breakpoints from there).
+- As in Excel's VBE, an edit takes effect at once (while the macros are enabled: they are started again with the sources edited; `Workbook_Open` does not run, and the variables of the modules start again from their first values). While a form is shown or a macro is running, it takes effect when they are done. While the sources have errors, the macros as before keep running. “Restart Macros” (Ctrl+Shift+F5) runs them again from `Workbook_Open`.
 - “Save” (Ctrl+S) compiles the sources to VBA, writes it into the workbook and embeds the sources again, as `ras pack --web` does. The workbook saved runs the macros as edited in Excel too. It is not saved while the sources have errors.
 - In a workbook without RAS macros (a blank one and the like), “Create Macros” starts writing macros. A `.xlsx` is saved as a `.xlsm`.
 - Tests (`test/`) are not embedded in the workbook, so they cannot be made here. The sources converted from VBA are shown read-only (forms in the designer). Develop as before in VS Code with the project's folder, and write the workbook with `ras pack --web` (the sources edited here are taken out with `ras unpack --web`).
@@ -77,9 +78,12 @@ As in Excel's VBE, the RAS sources embedded in the workbook can be edited on the
 
 In a workbook whose macros are VBA (one not written with `ras pack --web`), “VBA” above the project shows the workbook's VBA project as the VBE does, and it is edited there (“RAS” shows the RAS sources it converts to).
 
-- As the VBA is edited, it is converted to RAS again. “RAS” below shows what the module open converts to (with the part of the procedure at the cursor selected).
+- It is written as in the VBE. A `.` after `Cells(1, 2)`, `ws.Range("A1")` or in a `With` completes the members of the object before it (the type of a variable is that of its `Dim … As`, else of what was `Set` into it, else of the elements of what its `For Each` goes over; `CreateObject("Scripting.Dictionary")` is known too). While a name is typed, the variables, procedures, constants and keywords usable there are offered; after `As`, the types; in arguments and after `=`, the values of the enum (`vbYesNo`, `xlUp` and the like).
+- Pointing at a name shows its declaration and description. While the arguments of a call are written, its parameters are shown (also without parentheses: `MsgBox "a", `). F12 (or Ctrl+click) goes to where a procedure or a variable of the project is declared.
+- Enter on a line `Sub Main` adds `()` and `End Sub` (and the end of a block not closed: `If … Then`, `For`, `Do`, `With`, `Select Case` and the like). Lines are indented as in the VBE, and when the cursor leaves a line, its keywords and names are spelled as VBA spells them (as declared). Procedures and blocks can be folded.
+- As the VBA is edited, it is converted to RAS again, and the macros take it at once (after the form shown or the macro running, if any). “RAS” below shows what the module open converts to (with the part of the procedure at the cursor selected).
 - Statements and procedures that cannot be converted are warnings on their lines of the VBA (and in Problems).
-- “Run” (F5) runs the procedure at the cursor, as converted.
+- “Run” (F5) runs the procedure at the cursor, as converted. With “Debug Run (Developer Tools)” (F8), the Sources of the developer tools show the VBA modules (`VBAProject/Module1.bas` and the like): it pauses on the line of the VBA, and stepping and breakpoints are on the lines of the VBA too.
 - “Save” (Ctrl+S) writes the VBA edited into the workbook. Excel then runs the VBA edited too.
 - Modules cannot be added, renamed or deleted here (use Excel's VBE).
 

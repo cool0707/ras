@@ -5,8 +5,7 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
-import { indentOnInput, StreamLanguage } from "@codemirror/language";
-import { vb } from "@codemirror/legacy-modes/mode/vb";
+import { indentOnInput } from "@codemirror/language";
 import { type Diagnostic as LintDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
@@ -31,6 +30,7 @@ import type { FromWorker, ToWorker } from "./worker";
 import { otherExcels } from "./excels";
 import { versioned } from "./versioned";
 import { $, answer, download, el, pick, showDialog } from "./ui";
+import { vbaHighlighting } from "./vba";
 import { contentLanguage, lang, t, translatePage } from "./i18n";
 import { gutterTests, showTestGutter, testGutter, type TestNode, type TestOutcome } from "./testGutter";
 import { type CodeLens, codeLenses, showCodeLenses } from "./codeLens";
@@ -2235,7 +2235,7 @@ async function main() {
     formPanels = new FormPanels(() => undefined);
     vbaView = new EditorView({
         parent: $("vba"),
-        state: EditorState.create({ doc: "", extensions: [common, StreamLanguage.define(vb), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
+        state: EditorState.create({ doc: "", extensions: [common, vbaHighlighting(), EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
     });
     const first = active;
     active = "";

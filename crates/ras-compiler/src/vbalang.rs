@@ -2555,7 +2555,7 @@ impl Analysis {
             out.push(Item {
                 label: m.name.clone(),
                 kind: kind::ENUM_MEMBER,
-                detail: format!("{} = {}", m.name, m.value),
+                detail: format!("= {} ({})", m.value, d.name),
                 doc: clean_doc(m.doc.as_deref()),
                 sort,
                 insert: None,
@@ -2601,10 +2601,7 @@ impl Analysis {
                 Item {
                     label: d.members[i].name.clone(),
                     kind: kind::ENUM_MEMBER,
-                    detail: format!(
-                        "{} = {} ({})",
-                        d.members[i].name, d.members[i].value, d.name
-                    ),
+                    detail: format!("= {} ({})", d.members[i].value, d.name),
                     doc: None,
                     sort,
                     insert: None,
@@ -2674,7 +2671,8 @@ impl Analysis {
                 // (A `(` after a name or a member is a call; alone, an expression in parentheses.)
                 if j > stmt
                     && m.toks[j - 1].k == K::Ident
-                    && !is_keyword(&m.tx(&m.toks[j - 1]).to_lowercase())
+                    && (!is_keyword(&m.tx(&m.toks[j - 1]).to_lowercase())
+                        || j >= stmt + 2 && m.op(j - 2, "."))
                 {
                     i = j;
                     continue;
@@ -2686,25 +2684,19 @@ impl Analysis {
                 continue;
             }
             if t.k == K::Ident {
-                // (Two names in a row: the chain starts at the second.)
-                let before = i - 1;
-                if before > stmt
-                    && m.toks[before - 1].k == K::Ident
-                    && !(m.op(before.saturating_sub(1), ".") || m.op(before.saturating_sub(1), "!"))
-                {
-                    return if is_keyword(&txt.to_lowercase())
-                        && !matches!(txt.to_lowercase().as_str(), "me")
-                    {
-                        i
-                    } else {
-                        before
-                    };
+                // A member (after `.` or `!`) goes on to what is before it; a name not after one
+                // starts the chain, unless it is a keyword (`If`, `=`… are not in it).
+                let member = i >= stmt + 2 && (m.op(i - 2, ".") || m.op(i - 2, "!"));
+                if member {
+                    i -= 1;
+                    continue;
                 }
-                if is_keyword(&txt.to_lowercase()) && !matches!(txt.to_lowercase().as_str(), "me") {
-                    return i;
-                }
-                i -= 1;
-                continue;
+                let lower = txt.to_lowercase();
+                return if is_keyword(&lower) && lower != "me" {
+                    i
+                } else {
+                    i - 1
+                };
             }
             break;
         }
@@ -3023,7 +3015,12 @@ impl Analysis {
         // In the arguments of a call: the names of its parameters (`ReadOnly:=`), and the members
         // of the enum the argument is of.
         if let Some((sig_target, active, used)) = self.call_at(mi, ws) {
-            self.argument_items(&sig_target, active, &used, &mut out);
+            self.argument_items(
+                &sig_target,
+                active,
+                if auto { None } else { Some(&used) },
+                &mut out,
+            );
         }
         // After `=` / `<>` (or `Case`) of what is of an enum: its members.
         if let Some(l) = last.filter(|&l| m.op(l, "=") || m.op(l, "<>") || m.is_kw(l, "case")) {
@@ -3160,7 +3157,9 @@ impl Analysis {
         Some((r, active, used))
     }
 
-    fn argument_items(&self, r: &Res, active: usize, used: &[String], out: &mut Vec<Item>) {
+    /// The items of an argument: the members of the enum the parameter is of, and the names of the
+    /// parameters not given yet (`used`: the names given; `None`: no names, as while typing).
+    fn argument_items(&self, r: &Res, active: usize, used: Option<&[String]>, out: &mut Vec<Item>) {
         let prog = self.prog();
         let params: Vec<(String, Ty)> = match &r.what {
             What::HostFn(f) => prog.fns[*f]
@@ -3184,6 +3183,9 @@ impl Analysis {
         if let Some((_, t)) = params.get(active) {
             self.enum_items_of(t, out);
         }
+        let Some(used) = used else {
+            return;
+        };
         for (name, _) in &params {
             if used.iter().any(|u| u.eq_ignore_ascii_case(name)) {
                 continue;
@@ -3918,10 +3920,15 @@ mod tests {
 
     /// The labels of the completion at the `|` of `code`.
     fn complete(code: &str) -> Vec<String> {
+        complete_as(code, false)
+    }
+
+    /// The same, asked while typing (`auto`).
+    fn complete_as(code: &str, auto: bool) -> Vec<String> {
         let at = code.find('|').expect("no |");
         let text = code.replacen('|', "", 1);
         let a = project(&text);
-        a.completions(0, at, false)
+        a.completions(0, at, auto)
             .into_iter()
             .map(|i| i.label)
             .collect()
@@ -3996,13 +4003,16 @@ mod tests {
         );
         has(&complete("Sub A()\n    Exit |\nEnd Sub\n"), &["Sub", "For"]);
         has(
-            &complete("Sub A()\n    Application.Calculation = |\nEnd Sub\n"),
+            &complete_as("Sub A()\n    Application.Calculation = |\nEnd Sub\n", true),
             &["xlCalculationManual"],
         );
         has(
             &complete("Sub A()\n    MsgBox \"a\", |\nEnd Sub\n"),
             &["vbYesNo", "Title:="],
         );
+        let auto = complete_as("Sub A()\n    MsgBox \"a\", |\nEnd Sub\n", true);
+        has(&auto, &["vbYesNo"]);
+        assert!(!auto.iter().any(|l| l == "Title:="));
         assert!(complete("Sub A()\n    ' Cells(1, 2).|\nEnd Sub\n").is_empty());
     }
 
@@ -4023,8 +4033,12 @@ mod tests {
         has(&complete("Sub A()\n    Cells.|\nEnd Sub\n"), &["Value"]);
         has(&complete("Sub A()\n    Dim v As Variant\n    v = Range(\"A1\").CurrentRegion\n    Debug.|\nEnd Sub\n"), &["Print"]);
         has(
-            &complete("Sub A()\n    Range(\"A1\").End(|\nEnd Sub\n"),
+            &complete_as("Sub A()\n    Range(\"A1\").End(|\nEnd Sub\n", true),
             &["xlUp"],
+        );
+        has(
+            &complete("Sub A()\n    Range(\"A1\").End(xlUp).|\nEnd Sub\n"),
+            &["Row"],
         );
         has(
             &complete("Sub A()\n    Range(\"A1\").Copy |\nEnd Sub\n"),

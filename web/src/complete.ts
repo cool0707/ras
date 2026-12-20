@@ -99,7 +99,8 @@ export function renderDoc(markdown: string, document: Document): HTMLElement {
     return root;
 }
 
-function option(item: Item, doc: Text): Completion {
+/** A completion of CodeMirror for an item of the compiler. */
+export function completionOption(item: Item, doc: Text): Completion {
     const text = item.insert ?? item.label;
     const c: Completion = {
         label: item.label,
@@ -166,7 +167,7 @@ export function rasCompletions(ask: Ask): CompletionSource {
         const start = items.reduce((p, i) => (i.range ? Math.min(p, offset(doc, i.range.line, i.range.col)) : p), from);
         return {
             from: start,
-            options: items.map((i) => option(i, doc)),
+            options: items.map((i) => completionOption(i, doc)),
             // The names of the arguments give way to everything at the next keystroke.
             validFor: namedOnly ? undefined : start === from ? /^[\p{L}\p{N}_$]*$/u : /^[\p{L}\p{N}_$.]*$/u,
         };

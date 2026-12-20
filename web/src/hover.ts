@@ -30,6 +30,9 @@ export interface Signature {
 export interface SignatureInfo {
     signatures: Signature[];
     active: number;
+    /** Where the tooltip goes (the call's `(`, or the name called without parentheses), when the answer says. */
+    line?: number;
+    col?: number;
 }
 
 /** The compiler's answers at a position of the file being edited (line and column from 0). */
@@ -116,7 +119,14 @@ const signatureField = StateField.define<Tooltip | null>({
 /** What opens the parameter information when typed: `(` (which the editor closes: `()`) or `,`. */
 const TRIGGER = /^\(|[(,]$/;
 
-function parameterHints(asks: Asks): Extension {
+/** How the parameter information is found: the position the call's tooltip is at (or -1: not
+ * in a call, the compiler is not asked), and what opens it when typed. */
+export interface HintOptions {
+    anchor: (state: EditorState, pos: number) => number;
+    trigger: RegExp;
+}
+
+function parameterHints(asks: Asks, opts: HintOptions): Extension {
     const plugin = ViewPlugin.fromClass(
         class {
             /** Whether the tooltip follows the cursor (since a `(` or `,` was typed, until the
@@ -131,7 +141,7 @@ function parameterHints(asks: Asks): Extension {
                 for (const tr of u.transactions) {
                     if (!tr.docChanged || !(tr.isUserEvent("input.type") || tr.isUserEvent("input.complete"))) continue;
                     tr.changes.iterChanges((_a, _b, _c, _d, inserted) => {
-                        if (TRIGGER.test(inserted.toString())) typed = true;
+                        if (opts.trigger.test(inserted.toString())) typed = true;
                     });
                 }
                 if (typed) this.open = true;
@@ -162,7 +172,7 @@ function parameterHints(asks: Asks): Extension {
                 if (!this.open) return;
                 const state = this.view.state;
                 const pos = state.selection.main.head;
-                const paren = state.selection.main.empty ? openParen(state, pos) : -1;
+                const paren = state.selection.main.empty ? opts.anchor(state, pos) : -1;
                 let info: SignatureInfo | null = null;
                 if (paren >= 0) {
                     try {
@@ -177,9 +187,10 @@ function parameterHints(asks: Asks): Extension {
                     return;
                 }
                 const found = info;
+                const at = found.line === undefined || found.col === undefined ? paren : offset(state.doc, found.line, found.col);
                 this.view.dispatch({
                     effects: setSignature.of({
-                        pos: paren,
+                        pos: at,
                         above: true,
                         create: () => ({ dom: renderSignatures(found, document) }),
                     }),
@@ -205,6 +216,11 @@ function parameterHints(asks: Asks): Extension {
 
 /** The hovers and the parameter information of a .ras file, from the compiler's answers. */
 export function rasHints(asks: Asks): Extension {
+    return hints(asks, { anchor: openParen, trigger: TRIGGER });
+}
+
+/** The hovers and the parameter information of a file, from the compiler's answers. */
+export function hints(asks: Asks, opts: HintOptions): Extension {
     const hover = hoverTooltip((view, pos) => {
         let info: HoverInfo | null;
         try {
@@ -226,5 +242,5 @@ export function rasHints(asks: Asks): Extension {
             },
         };
     });
-    return [hover, parameterHints(asks)];
+    return [hover, parameterHints(asks, opts)];
 }

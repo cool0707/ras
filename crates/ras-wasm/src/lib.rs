@@ -909,9 +909,10 @@ fn vba_edits(edits: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 /// The components of the VBA project of the workbook `bytes`, as RAS on web's editor shows them
-/// (spec §14.10.11), as JSON: `{ workbook, codepage, modules: [{ name, kind, code }] }` (`kind`:
+/// (spec §14.10.11), as JSON: `{ workbook, codepage, modules: [{ name, kind, code, controls }] }` (`kind`:
 /// `standard`, `class`, `form` or `document`; `code`: the code pane, without the `Attribute`
-/// lines at its top), in the order of the project. `{ error }` when the workbook cannot be read,
+/// lines at its top; `controls`, of a form: `[[name, type]]` of its controls), in the order of
+/// the project. `{ error }` when the workbook cannot be read,
 /// has no VBA project or its project is protected.
 #[wasm_bindgen(js_name = vbaModules)]
 pub fn vba_modules(bytes: &[u8]) -> String {
@@ -921,6 +922,16 @@ pub fn vba_modules(bytes: &[u8]) -> String {
     };
     let Some(project) = &unpacked.project else {
         return json!({ "error": tr!("このブックに VBA プロジェクトはありません", "The workbook has no VBA project") }).to_string();
+    };
+    // The controls of the forms (for the completion of `Me.` in their code).
+    let forms = if project
+        .modules
+        .iter()
+        .any(|m| m.kind == ras_ovba::ModuleKind::Form)
+    {
+        ras_ovba::unpack_user_forms_bytes(bytes.to_vec()).unwrap_or_default()
+    } else {
+        Vec::new()
     };
     let modules: Vec<Json> = project
         .modules
@@ -940,7 +951,19 @@ pub fn vba_modules(bytes: &[u8]) -> String {
                 .split_inclusive('\n')
                 .skip_while(|l| l.starts_with("Attribute ") || l.starts_with("VERSION "))
                 .collect();
-            Some(json!({ "name": m.name, "kind": kind, "code": code }))
+            let mut v = json!({ "name": m.name, "kind": kind, "code": code });
+            if let Some(decl) = forms
+                .iter()
+                .find(|f| f.name.eq_ignore_ascii_case(&m.name))
+                .and_then(|f| ras_form::vbarun::form_decl(f, project.codepage))
+            {
+                v["controls"] = decl
+                    .controls
+                    .iter()
+                    .map(|c| json!([c.name, c.control_type]))
+                    .collect();
+            }
+            Some(v)
         })
         .collect();
     json!({ "workbook": unpacked.code_names.workbook, "codepage": project.codepage, "modules": modules }).to_string()

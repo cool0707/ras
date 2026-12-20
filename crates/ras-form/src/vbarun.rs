@@ -295,6 +295,12 @@ fn project_toml(source: &Source) -> String {
     )
 }
 
+/// The controls of a form of a workbook as the compiler takes them (for the code editor's
+/// completion of `Me.`), or `None` when its designer cannot be read.
+pub fn form_decl(form: &UserForm, codepage: u16) -> Option<FormDecl> {
+    design(form, codepage).ok().map(|d| d.1)
+}
+
 /// The design of a form in memory: its `.form.json`, and the form as the compiler takes it.
 /// The pictures of the form are left out (there are no files to keep them in).
 fn design(form: &UserForm, codepage: u16) -> Result<(String, FormDecl, Vec<String>), String> {
