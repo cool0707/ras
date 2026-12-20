@@ -666,7 +666,7 @@
                 const [dx, dy] = y1 === y2 ? [0, 1.2] : [1.2, 0];
                 return `<path d="M${x1 - dx} ${y1 - dy}L${x2 - dx} ${y2 - dy}M${x1 + dx} ${y1 + dy}L${x2 + dx} ${y2 + dy}" stroke-width="1"/>`;
             }
-            return `<path d="M${x1} ${y1}L${x2} ${y2}" stroke-width="${v === "t" ? 2.2 : 1.2}"/>`;
+            return `<path d="M${x1} ${y1}L${x2} ${y2}" stroke-width="${v === "t" ? 2 : 1}"/>`;
         };
         const span = el("span", "ico bico");
         span.innerHTML =

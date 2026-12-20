@@ -61,11 +61,10 @@
             vscode.postMessage({ type: "ribbon", action: { callback, id: idOf(c.node), tag: attr(c.node, "tag") || "", args }, state: changed });
             focusGrid();
         };
-        const ICON = '<rect x="2" y="2" width="12" height="12" rx="2"/><path d="m6.5 5 4 3-4 3z"/>';
+        const ICON = '<rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M6.5 5v6l4.5-3z"/>';
         const glyph = (large) => {
             const span = el("span", "ico");
-            const s = large ? 30 : 16;
-            span.innerHTML = `<svg viewBox="0 0 16 16" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${large ? 1 : 1.2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON}</svg>`;
+            span.innerHTML = ribbonSvg(ICON, large);
             return span;
         };
         // The look common to the controls: shown or hidden, on or off, the tip.
