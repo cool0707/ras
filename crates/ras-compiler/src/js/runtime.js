@@ -4244,6 +4244,19 @@ function serve(dir) {
         errors.push({ handler: `${h.target}.${h.event}`, code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 });
         console.error(`[ras] ${h.target}.${h.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : ""}`);
     };
+    // While a form waits for the user (`Show` in a request), what its code changed is told as
+    // the macros of `OnTime` are (a reply that answers no request), so that the page draws the
+    // sheets at once and not when the form is closed. (The errors of the request's handlers
+    // are told by its own reply.)
+    hooks.formWaiting = () => {
+        const kept = errors;
+        errors = [];
+        try {
+            answer(finish({ id: 0, ok: true, onTime: true }));
+        } finally {
+            errors = kept;
+        }
+    };
     const ops = userOps(host, (h, args) => {
         try {
             h.fn((args || []).map((v) => ({ v })));

@@ -1610,6 +1610,9 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
     function pump(cond) {
         while (cond()) {
             for (const f of loaded) f.$flush();
+            // What the form's code did to the workbook meanwhile is drawn before the user acts
+            // again, as Excel draws the sheets behind a form (the run mode's `formWaiting`).
+            if (!held.length && rt.hooks && typeof rt.hooks.formWaiting === "function") rt.hooks.formWaiting();
             const msg = held.length ? held.shift() : host().receive();
             if (!msg) continue;
             if (!handle(msg)) return;

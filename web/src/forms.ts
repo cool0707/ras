@@ -15,6 +15,10 @@ interface Panel {
     state: FormState;
     ready: boolean;
     pending: PanelMessage[];
+    /** Where the user moved it from where the page puts it (pixels). */
+    at: { x: number; y: number };
+    /** Where it was when the user began to move it by its title bar. */
+    from: { x: number; y: number } | null;
 }
 
 export class FormPanels {
@@ -39,10 +43,12 @@ export class FormPanels {
         window.addEventListener("message", (e) => {
             const panel = [...this.panels.entries()].find(([, p]) => p.frame.contentWindow === e.source);
             if (!panel) return;
-            const m = e.data && (e.data as { rasFrame?: { type?: string; action?: UserAction } }).rasFrame;
+            const m = e.data && (e.data as { rasFrame?: { type?: string; action?: UserAction; phase?: string; dx?: number; dy?: number } }).rasFrame;
             if (!m) return;
             const [id, p] = panel;
-            if (m.type === "ready") {
+            if (m.type === "drag") {
+                this.drag(p, m.phase, m.dx, m.dy);
+            } else if (m.type === "ready") {
                 p.ready = true;
                 for (const x of p.pending) p.frame.contentWindow?.postMessage(x, "*");
                 p.pending = [];
@@ -129,14 +135,47 @@ export class FormPanels {
         box.append(frame);
         // Forms shown later are on top of the earlier ones, a little to the lower right.
         const n = this.panels.size;
-        box.style.transform = `translate(${n * 24}px, ${n * 24}px)`;
         this.layer.append(box);
         this.layer.hidden = false;
         // The languages first: the frame's texts (display) and the defaults of the form (content).
         const language: PanelMessage = { type: "language", language: lang, contentLanguage: contentLanguage(this.rasToml()) };
-        const p: Panel = { frame, box, state, ready: false, pending: [language, { type: "state", state }] };
+        const p: Panel = { frame, box, state, ready: false, pending: [language, { type: "state", state }], at: { x: n * 24, y: n * 24 }, from: null };
+        this.place(p);
         this.panels.set(id, p);
         this.layout(p);
+    }
+
+    /**
+     * The user moves the form by its title bar (runner.html tells how far the pointer went):
+     * the frame follows, its title bar kept on the page so that it can be moved back.
+     */
+    private drag(p: Panel, phase: string | undefined, dx: number | undefined, dy: number | undefined): void {
+        if (phase === "start") {
+            p.from = { ...p.at };
+        } else if (phase === "move" && p.from && typeof dx === "number" && typeof dy === "number") {
+            p.at = { x: p.from.x + dx, y: p.from.y + dy };
+            this.place(p);
+        } else if (phase === "end") {
+            p.from = null;
+        }
+    }
+
+    /** The frame where the user put it (`at`), its title bar kept within the page. */
+    private place(p: Panel): void {
+        p.box.style.transform = `translate(${p.at.x}px, ${p.at.y}px)`;
+        const r = p.box.getBoundingClientRect();
+        if (!r.width) return;
+        const keep = 48;
+        let x = p.at.x;
+        let y = p.at.y;
+        if (r.right < keep) x += keep - r.right;
+        if (r.left > window.innerWidth - keep) x -= r.left - (window.innerWidth - keep);
+        if (r.top < 0) y -= r.top;
+        if (r.top > window.innerHeight - 32) y -= r.top - (window.innerHeight - 32);
+        if (x !== p.at.x || y !== p.at.y) {
+            p.at = { x, y };
+            p.box.style.transform = `translate(${x}px, ${y}px)`;
+        }
     }
 
     /** The frame is the form's window: its size (points) with the border and the title bar. */
