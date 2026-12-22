@@ -495,8 +495,12 @@
         // The other areas stay while they are added to (`keep`), or as they were kept (`areas`).
         if (s.areas) areas = s.areas;
         else if (!s.keep) areas = [];
-        sels[sheet.name] = { kind, nr, nc, fr, fc, areas };
-        remember({ sels });
+        // (Not that of a sheet still to be read, whose grid is one cell: the one it had, or the
+        // file's, is taken once it is.)
+        if (!sheet.pending) {
+            sels[sheet.name] = { kind, nr, nc, fr, fc, areas };
+            remember({ sels });
+        }
         paint(scroll);
         if (runMode) runSelectSoon();
     }

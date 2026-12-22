@@ -340,6 +340,8 @@
         }
         return null;
     }
+    // Where `goTo` went on a sheet still to be read: gone to once it is (`afterDrawn`).
+    let placeLater = null;
     // Selects what a reference points at (on its sheet): false when it points at nothing.
     function goTo(text) {
         if (!view) return false;
@@ -347,6 +349,8 @@
         if (!ref) return false;
         if (entry) commit(null);
         if (ref.sheet !== view.sheet) draw(ref.sheet);
+        placeLater = ref.sheet.pending ? { sheet: ref.sheet.name, text } : null;
+        if (placeLater) return true;
         if (ref.kind === "rows") setSel({ kind: "rows", nr: ref.r1, nc: 0, fr: ref.r2, fc: 0 }, false);
         else if (ref.kind === "cols") setSel({ kind: "cols", nr: 0, nc: ref.c1, fr: 0, fc: ref.c2 }, false);
         else setSel(areaSel(ref.r1, ref.c1, ref.r2, ref.c2), false);

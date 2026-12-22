@@ -139,6 +139,10 @@
             onKeys = new Set(Array.isArray(m.keys) ? m.keys : []);
         } else if (m && m.type === "runDone") {
             runDone(m);
+        } else if (m && m.type === "goto") {
+            // (A link of another workbook to a place in this one: RAS on web.)
+            follow({ to: String(m.to) });
+            focusGrid();
         } else if (m && m.type === "fonts") {
             if (Array.isArray(m.names)) takeFonts(m.names);
         } else if (m && m.type === "idle") {

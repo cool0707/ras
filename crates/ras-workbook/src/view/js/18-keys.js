@@ -1248,6 +1248,11 @@
     }
     // What the page does once the sheet is drawn, the first time or again (after an edit).
     function afterDrawn(first) {
+        if (placeLater && !first.pending) {
+            const { sheet, text } = placeLater;
+            placeLater = null;
+            if (sheet === first.name) goTo(text);
+        }
         if (view && !runMode) pickObject(view);
         focusGrid();
         // The box of find and replace, open again after a replacement.

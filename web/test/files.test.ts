@@ -175,4 +175,90 @@ if (!isMainThread) {
         const text = new TextDecoder().decode(r.reply.files![0].bytes);
         assert.match(text, /done/);
     });
+
+    test("RAS on web: the workbooks the program left open are told of, once and when a macro changed them", async () => {
+        const web = join(fileURLToPath(import.meta.url), "..", "..");
+        const { Book, compile, initSync } = await import("../pkg/ras_wasm.js");
+        const { ServeSession } = await import("../src/runtime/run");
+        initSync({ module: readFileSync(join(web, "pkg", "ras_wasm_bg.wasm")) });
+        const toml = '[project]\nname = "Opens"\nworkbook = "Opens.xlsx"\n';
+        const text = [
+            'const REPORT = "C:\\\\files\\\\r.xlsx";',
+            "export function choose() {",
+            "    application.getOpenFilename();",
+            "}",
+            "export function look() {",
+            "    workbooks.open(REPORT);",
+            "}",
+            "export function note() {",
+            '    workbooks.open(REPORT).worksheets(1).range("A1").value = "noted";',
+            "}",
+            "export function close() {",
+            "    workbooks.open(REPORT).close(false);",
+            "}",
+            "export function idle() {}",
+            "export function say() {",
+            '    console.log("A1=" + cStr(workbooks.ensureOpen(REPORT).worksheets(1).range("A1").value) + ";");',
+            "}",
+        ].join("\n");
+        const files = [{ path: "src/main.ras", text }];
+        const out = JSON.parse(compile(JSON.stringify({ toml, files, js: true })));
+        const report = Book.create().toBytes();
+        const own = Book.create().toBytes();
+        let chosen = { data: report, stamp: "1" };
+        const host = {
+            open: () => [{ name: "r.xlsx", size: chosen.data.length, id: 0, stamp: chosen.stamp }],
+            read: (_id: number, offset: number) => chosen.data.slice(offset),
+            saveAs: () => false as const,
+        };
+        const printed: string[] = [];
+        const job = { kind: "serve" as const, js: out.js, files: [{ path: "src/main.ras", data: text }, { path: "Opens.xlsx", data: own }], target: "" };
+        const session = new ServeSession(Book as never, job, (_s, t) => printed.push(t), undefined, undefined, host, { name: "Opens.xlsx", excel: false, run: true, drawings: own } as never);
+        assert.equal(session.request({ op: "start" }).reply.opened, undefined, printed.join(""));
+        const run = (entry: string) => {
+            const { reply } = session.request({ op: "run", entry });
+            assert.equal(reply.ok, true, `${JSON.stringify(reply)}\n${printed.join("")}`);
+            return reply.opened?.map((o) => [o.path, o.bytes !== null, o.unsaved]);
+        };
+        assert.equal(run("Main.choose"), undefined, "chosen, not opened");
+        assert.deepEqual(run("Main.look"), [["/files/r.xlsx", false, false]]);
+        assert.equal(run("Main.idle"), undefined, "nothing new");
+        assert.deepEqual(run("Main.look"), [["/files/r.xlsx", false, false]], "opened (activated) again");
+        const { reply: noted } = session.request({ op: "run", entry: "Main.note" });
+        assert.deepEqual(noted.opened?.map((o) => [o.path, o.bytes !== null, o.unsaved]), [["/files/r.xlsx", true, true]]);
+        const changed = noted.opened![0].bytes!.slice();
+        assert.equal(run("Main.close"), undefined);
+        assert.deepEqual(run("Main.look"), [["/files/r.xlsx", false, false]], "opened again");
+
+        // What the program has of the report is replaced by what the page gives again.
+        const said = () => {
+            printed.length = 0;
+            run("Main.say");
+            return printed.join("").match(/A1=(.*?);/)?.[1];
+        };
+        const renew = (data: Uint8Array, stamp: string | null, unsaved = false) => session.renew([{ path: "/files/r.xlsx", bytes: data.slice(), stamp, unsaved }]);
+        assert.equal(said(), "");
+        assert.deepEqual(renew(changed, null, true), ["/files/r.xlsx"], "as its tab has it, not saved");
+        assert.equal(said(), "noted");
+        assert.deepEqual(renew(report, null), ["/files/r.xlsx"], "again: the program changed nothing since");
+        assert.equal(said(), "");
+
+        // The same file chosen again: as it is open; one that changed: read again.
+        renew(changed, null, true);
+        run("Main.choose");
+        assert.equal(said(), "noted", "the same file keeps what its tab has");
+        chosen = { data: report, stamp: "2" };
+        run("Main.choose");
+        assert.equal(said(), "", "it changed");
+        chosen = { data: changed, stamp: "3" };
+        run("Main.choose");
+        assert.equal(said(), "noted", "changed again");
+
+        // Not over what the program changed and did not save.
+        chosen = { data: report, stamp: "4" };
+        run("Main.choose");
+        run("Main.note");
+        assert.deepEqual(renew(report, "5"), []);
+        assert.equal(said(), "noted");
+    });
 }

@@ -108,12 +108,12 @@ type Permissions = {
     requestPermission?(d: { mode: "read" }): Promise<Permission>;
 };
 
-/** Whether the page may read the file again (asked: it has to be right after a click). */
-export async function mayRead(handle: FileSystemFileHandle): Promise<boolean> {
+/** Whether the page may read the file or the folder again (`ask`: asked, which has to be right after a click). */
+export async function mayRead(handle: FileSystemHandle, ask = true): Promise<boolean> {
     const h = handle as unknown as Permissions;
     if (typeof h.queryPermission !== "function") return true;
     if ((await h.queryPermission({ mode: "read" })) === "granted") return true;
-    if (typeof h.requestPermission !== "function") return false;
+    if (!ask || typeof h.requestPermission !== "function") return false;
     return (await h.requestPermission({ mode: "read" })) === "granted";
 }
 

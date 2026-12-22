@@ -7,6 +7,7 @@ import * as path from "path-browserify";
 import { MemFs } from "./memfs";
 import { lang, t } from "../i18n";
 import { NodeWorld, formatConsole } from "./node";
+import { STARTS } from "./starts";
 import { toWin } from "./winpath";
 import { Caller, Hub, type LineBuffers } from "./channel";
 import { fsHandler, SharedFs } from "./sharedfs";
@@ -132,6 +133,37 @@ export interface ChosenFile {
     name: string;
     size: number;
     id: number;
+    /** What the file was when it was chosen: chosen again as it was, a workbook the program has open stays. */
+    stamp?: string;
+}
+
+/** A file the program was given that changed since (RAS on web, `ServeSession.renew`). */
+export interface RenewedFile {
+    /** Its path (POSIX). */
+    path: string;
+    bytes: Uint8Array;
+    /** What the file is now (`ChosenFile.stamp`); null: it is not of the file but of the tab that shows the workbook. */
+    stamp: string | null;
+    /** It has changes not saved (made in its tab). */
+    unsaved?: boolean;
+}
+
+/** The workbooks read again as their files changed, by their paths (in lower case), until the page is told: `tab`: the page has them so. */
+type Renewed = Map<string, { rev: number; tab: boolean }>;
+/**
+ * What the program was given of the user's files: `stamps` what the files were then, `tabbed`
+ * those given last as the tab that shows them has them, by their paths (in lower case).
+ */
+interface GivenBooks {
+    hooks: BookHooks;
+    stamps: Map<string, string>;
+    tabbed: Set<string>;
+    renewed: Renewed;
+}
+/** The run time's hooks for the workbooks open (excel.js). */
+interface BookHooks {
+    bookOpen?(file: string): boolean;
+    renewBook?(file: string, rev: number | null, unsaved: boolean): number | false | null;
 }
 
 /**
@@ -215,15 +247,17 @@ function baseName(name: string): string {
 /**
  * The program's file dialogs answered by `host` (RAS on web): the files chosen are read into
  * `FILES_DIR`; their paths are the answers (an array when several can be chosen). `chosen`:
- * the paths given to save as.
+ * the paths given to save as. `books`: what the files were when they were given (one chosen
+ * again after it changed is read again where the program has it open).
  */
-function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, chosen: Set<string>) {
+function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, chosen: Set<string>, books: GivenBooks) {
     const text = (v: unknown) => (v === undefined || v === null || v === "" ? null : String(v));
     /** The bytes of the file `id`, read from the page as the program reads them. */
-    const load = (id: number, size: number) => () => {
+    const load = (id: number) => () => {
         const parts: Uint8Array[] = [];
         let got = 0;
-        while (got < size) {
+        // (To its end: it may have grown since it was chosen.)
+        for (;;) {
             const part = host.read(id, got);
             if (part.length === 0) break;
             parts.push(part);
@@ -238,7 +272,18 @@ function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, ch
         return bytes;
     };
     /** A file of the user's put at `file` (POSIX), read when it is read. */
-    const put = (file: string, f: ChosenFile) => fs.putLazy(file, f.size, load(f.id, f.size));
+    const put = (file: string, f: ChosenFile) => {
+        const { bookOpen, renewBook } = hooks as BookHooks;
+        const key = file.toLowerCase();
+        const open = !!bookOpen?.(toWin(file));
+        // (The same file: the workbook open of it stays, the program's or its tab's, with what was changed in it.)
+        if (f.stamp !== undefined && books.stamps.get(key) === f.stamp && (open || books.tabbed.has(key))) return;
+        fs.putLazy(file, f.size, load(f.id));
+        books.tabbed.delete(key);
+        if (f.stamp !== undefined) books.stamps.set(key, f.stamp);
+        const rev = open ? renewBook?.(toWin(file), null, false) : null;
+        if (typeof rev === "number") books.renewed.set(key, { rev, tab: false });
+    };
     const open = (filter: unknown, _index: unknown, title: unknown, _button: unknown, multiSelect: unknown, kind: unknown) => {
         const folder = kind === "folder";
         const picked = host.open({ title: text(title), filter: text(filter), multiSelect: !!multiSelect, folder });
@@ -356,7 +401,8 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         const hooks = (exports as { hooks: Record<string, unknown> }).hooks;
         if (ask) askingHooks(hooks, ask, (text) => out("stdout", `${text}\n`));
         if (forms) hooks.formHost = forms;
-        if (files) fileHooks(hooks, files, fs, chosen);
+        books.hooks = hooks as BookHooks;
+        if (files) fileHooks(hooks, files, fs, chosen, books);
         // A sheet of the project's workbook printed (`PrintOut`, `PrintPreview`): the page prints it (RAS on web).
         if (files)
             hooks.printSheet = (p: PrintRequest) => {
@@ -371,11 +417,12 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         anotherExcels(hooks, fs, job.js);
     };
     const chosen = new Set<string>();
+    const books: GivenBooks = { hooks: {}, stamps: new Map(), tabbed: new Set(), renewed: new Map() };
     const savedProject = { saved: false };
     const printed: PrintRequest[] = [];
     const mapped = new Map((job.mapped ?? []).map((m) => [path.join(ROOT, m.path), m]));
     const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs, held) }, loaded, mapped });
-    return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed };
+    return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed, books };
 }
 
 // ---------------------------------------------------------------------------- another Excel
@@ -520,6 +567,10 @@ export interface ServeReply {
     files?: WrittenFile[];
     /** The program saved the project's workbook (`ThisWorkbook.Save`; RAS on web). */
     saved?: boolean;
+    /** The other workbooks the program left open, opened or changed since they were last told of (RAS on web). */
+    opened?: OpenedBook[];
+    /** The files given again with the request (`ServeSession.renew`) that the program has so now, by their paths. */
+    renewed?: string[];
     /** The keys `Application.OnKey` was asked for (`ctrl+shift+A`): the `key` request presses one. */
     keys?: string[];
     /** The revision of the workbook's ribbon: its callbacks are to be called again when it changes (`IRibbonUI.Invalidate`). */
@@ -530,6 +581,29 @@ export interface ServeReply {
     values?: Record<string, unknown>;
     /** The sheets of the project's workbook the program printed meanwhile (`PrintOut`, `PrintPreview`; RAS on web). */
     prints?: PrintRequest[];
+}
+
+/**
+ * A workbook the program left open: its path (POSIX), its file as the program changed it (null:
+ * as its file is, or `same`: as the page was told last), and whether the program did not save that.
+ */
+export interface OpenedBook {
+    path: string;
+    bytes: Uint8Array | null;
+    unsaved: boolean;
+    same?: boolean;
+}
+
+/** A workbook the program has open, as the run time lists it (`snapshot.json`). */
+interface ListedBook {
+    file: string;
+    project: boolean;
+    rev: number;
+    /** How many times the program activated it. */
+    shows: number;
+    source: string | null;
+    visible: boolean;
+    dirty: boolean;
 }
 
 /** A sheet printed: `how` "print" (`PrintOut`) or "preview" (`PrintPreview`, `PrintOut Preview:=True`), `pages` its pages `from` to `to` (1-based; `to` null: to the end). */
@@ -621,6 +695,14 @@ export class ServeSession {
     private readonly view: ServeView | null;
     /** The workbooks of the program, by the names the run time lists them under (`snapshot.json`). */
     private readonly held = new Map<string, WasmBook>();
+    /** The other workbooks the page was told of (`opened`), and their revisions then. */
+    private readonly told = new WeakMap<WasmBook, number>();
+    /** The revisions at which they are as their files are (0 as they are opened; `renew`). */
+    private readonly asFile = new WeakMap<WasmBook, number>();
+    /** How many times the program had activated them, by their paths. */
+    private readonly shows = new Map<string, number>();
+    /** The run time's hooks for the workbooks open, and those read again. */
+    private readonly books: GivenBooks;
     /** The workbook the page has the drawing of, and the sheet active then. */
     private viewed: WasmBook | null = null;
     private sheet: string | null = null;
@@ -639,6 +721,7 @@ export class ServeSession {
         this.chosen = p.chosen;
         this.savedProject = p.savedProject;
         this.printed = p.printed;
+        this.books = p.books;
         this.fs.written = new Set();
         const input = this.input;
         const stdin = {
@@ -750,6 +833,8 @@ export class ServeSession {
         }
         const snapshot = this.snapshot(reply);
         if (!this.view) return { reply, snapshot };
+        const opened = this.opened(STARTS.has(String(m.op)));
+        if (opened.length) reply.opened = opened;
         // (The edit is undone by its cells only when the handlers of its events wrote nothing.)
         if (edited && reply.refreshed !== reply.rev) undo = null;
         return { reply, snapshot, undo };
@@ -764,6 +849,78 @@ export class ServeSession {
         } catch {
             return null;
         }
+    }
+
+    /**
+     * Files the program was given that changed since (edited in their tabs, or saved by Excel):
+     * what it reads from now on, the workbooks it has open of them read again. One it changed
+     * itself and did not save stays as it is, unless the page was told of those changes and
+     * took them into the file. Gives the paths of those the program has so.
+     */
+    renew(files: RenewedFile[]): string[] {
+        const done: string[] = [];
+        const list = this.listed();
+        for (const f of files) {
+            const key = f.path.toLowerCase();
+            const had = list.find((b) => b.source !== null && this.fs.abs(b.source).toLowerCase() === key);
+            const w = had && this.held.get(had.file);
+            const told = f.stamp === null && w ? (this.told.get(w) ?? null) : null;
+            this.fs.putLazy(f.path, f.bytes.length, () => f.bytes);
+            if (f.stamp === null) this.books.tabbed.add(key);
+            else {
+                this.books.tabbed.delete(key);
+                this.books.stamps.set(key, f.stamp);
+            }
+            let rev: number | false | null;
+            try {
+                rev = this.books.hooks.renewBook?.(toWin(f.path), told, !!f.unsaved) ?? null;
+            } catch {
+                // (Not a workbook that can be read: the program has the one it opened.)
+                rev = false;
+            }
+            if (rev === false) continue;
+            if (rev !== null) this.books.renewed.set(key, { rev, tab: f.stamp === null });
+            done.push(f.path);
+        }
+        return done;
+    }
+
+    /** The workbooks the program had open after the last request. */
+    private listed(): ListedBook[] {
+        try {
+            return (JSON.parse(this.fs.readFileSync(`${SERVE_DIR}/snapshot.json`, "utf8") as string) as { books: ListedBook[] }).books;
+        } catch {
+            return [];
+        }
+    }
+
+    /** The other workbooks the program has open in a window, not told of yet, or (`changed`) changed or activated since. */
+    private opened(changed: boolean): OpenedBook[] {
+        const list: OpenedBook[] = [];
+        try {
+            for (const b of this.listed()) {
+                const w = this.held.get(b.file);
+                if (b.project || !b.source || !w) continue;
+                const file = this.fs.abs(b.source);
+                const key = file.toLowerCase();
+                const again = this.books.renewed.get(key);
+                if (again && this.told.get(w) === undefined) (again.tab ? this.told : this.asFile).set(w, again.rev);
+                const shown = this.shows.get(key) !== b.shows;
+                this.shows.set(key, b.shows);
+                if (!b.visible) continue;
+                const before = this.told.get(w);
+                const same = before === b.rev;
+                if (before !== undefined && (!changed || (same && !shown))) continue;
+                // (Its revision is 0 as it is opened.)
+                const asFile = b.rev === (this.asFile.get(w) ?? 0);
+                list.push({ path: file, bytes: same || asFile ? null : w.toBytes(), unsaved: b.dirty, ...(same ? { same } : {}) });
+                this.told.set(w, b.rev);
+            }
+            this.books.renewed.clear();
+        } catch {
+            // (None listed, or one that cannot be written.)
+        }
+        return list;
     }
 
     /** The project's workbook as a file, as the program has it now (the view mode: the page saves it, edits it); null when there is none. */
@@ -814,6 +971,7 @@ export class ServeSession {
         this.fs.written = new Set();
         const files: WrittenFile[] = [];
         for (const file of written) {
+            this.books.tabbed.delete(file.toLowerCase());
             if (file.startsWith("/tmp/") || (file.startsWith(`${DEBUG_DIR}/`) && !file.startsWith(`${DEBUG_DIR}/workbooks/`)) || !this.fs.existsSync(file)) continue;
             // (The project's workbook saved: the page saves it, as `saved` tells.)
             if (this.savedProject.saved && file.startsWith(`${DEBUG_DIR}/workbooks/`) && this.projectCopy(file)) continue;

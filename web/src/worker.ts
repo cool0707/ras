@@ -7,7 +7,7 @@
 import init, { Book, compile, drawAhead, readAhead, recordBook, recordForm, setFontDigits, set_language as setLanguage, sheetControls } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
 import { waitAnswered } from "./runtime/channel";
-import { runExcelInstance, runJob, ServeSession, setExcelStarter, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
+import { runExcelInstance, runJob, ServeSession, setExcelStarter, type Ask, type Dialog, type FileHost, type FormChannel, type RenewedFile, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
 import type { LineBuffers } from "./runtime/channel";
 import { ProcessExit } from "./runtime/node";
 
@@ -28,9 +28,10 @@ export type ToWorker =
     /**
      * What was done on the sheet in run mode (`$rt.serve`'s requests). `file`: a workbook put
      * where the program reads it first (`ServeSession.put`), its path given to the request as
-     * `request.file` (RAS on web's `reload`).
+     * `request.file` (RAS on web's `reload`). `renew`: files given to the program that changed
+     * since, given again first (`ServeSession.renew`; the reply's `renewed`).
      */
-    | { type: "request"; id: number; request: Record<string, unknown>; file?: { name: string; bytes: Uint8Array } }
+    | { type: "request"; id: number; request: Record<string, unknown>; file?: { name: string; bytes: Uint8Array }; renew?: RenewedFile[] }
     /** The view mode: the project's workbook as a file, as the program has it now (answered by `bytes`). */
     | { type: "bytes"; id: number }
     /** The view mode: all the page draws of the workbook as it is now (answered by `view`). */
@@ -226,8 +227,10 @@ async function instance(m: Extract<ToWorker, { type: "instance" }>) {
     if (code !== undefined) end();
 }
 
-function reply(id: number, request: Record<string, unknown>) {
+function reply(id: number, request: Record<string, unknown>, renew: RenewedFile[] = []) {
+    const renewed = renew.length ? session!.renew(renew) : [];
     const r = session!.request(request);
+    if (renewed.length) r.reply.renewed = renewed;
     post({ type: "reply", id, ...r, exited: session!.exited !== null }, r.snapshot ? [r.snapshot.bytes.buffer] : []);
 }
 
@@ -237,7 +240,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     const m = e.data;
     if (m.type === "request") {
         try {
-            reply(m.id, m.file ? { ...m.request, file: session!.put(m.file.name, m.file.bytes) } : m.request);
+            reply(m.id, m.file ? { ...m.request, file: session!.put(m.file.name, m.file.bytes) } : m.request, m.renew);
         } catch (err) {
             post({ type: "reply", id: m.id, reply: { id: 0, ok: false, error: { code: 0, description: String((err && (err as Error).message) || err), file: null, line: 0 } }, snapshot: null });
         }
