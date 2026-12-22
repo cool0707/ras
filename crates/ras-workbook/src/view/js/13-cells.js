@@ -398,6 +398,11 @@
             return;
         }
         const url = link.url;
+        // (RAS on web opens a file it was given, or asks for it.)
+        if (window.RAS_FILE_MENU && vscode && (/^(file|[a-z]):/i.test(url) || !/^[a-z][a-z0-9+.-]*:/i.test(url))) {
+            vscode.postMessage({ type: "link", url, sub: link.sub });
+            return;
+        }
         if (!/^(https?:\/\/|mailto:)/i.test(url)) {
             showError(T(`リンク先 ${url} は開けません（http・https・mailto のリンクだけを開きます）。`, `Cannot open the link ${url} (only http, https and mailto links are opened).`));
             return;

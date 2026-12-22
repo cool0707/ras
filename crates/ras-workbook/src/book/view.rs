@@ -1759,8 +1759,9 @@ impl Book {
         Ok(notes)
     }
 
-    /// The hyperlinks of the sheet's cells: `{ r, c, url, tip }`, or `{ r, c, to, tip }` for a
-    /// place in the workbook (`Sheet2!A1`, a name); one for each cell of a link's range (the
+    /// The hyperlinks of the sheet's cells: `{ r, c, url, sub, tip }` (`sub`: the place in the
+    /// address, when it has one), or `{ r, c, to, tip }` for a place in the workbook
+    /// (`Sheet2!A1`, a name); one for each cell of a link's range (the
     /// cells the sheet uses, and the first of the range: at most [`LINK_CELLS`] in all).
     fn links(&self, si: usize) -> Vec<Json> {
         const LINK_CELLS: usize = 100_000;
@@ -1790,6 +1791,9 @@ impl Book {
                 // (The link's range: [r1, c1, r2, c2].)
                 let mut j = json!({ "r": at.row, "c": at.col, "range": [r.start.row, r.start.col, r.end.row, r.end.col] });
                 j[if h.location() { "to" } else { "url" }] = json!(h.url());
+                if !h.location() && !h.target_location().is_empty() {
+                    j["sub"] = json!(h.target_location());
+                }
                 if !h.tooltip().is_empty() {
                     j["tip"] = json!(ras_ovba::xml::decode_xstring(h.tooltip()));
                 }

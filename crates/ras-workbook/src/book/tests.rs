@@ -2551,6 +2551,13 @@ fn a_hyperlink_of_a_range_is_one_link() {
         .map(|l| (l["r"].as_u64().unwrap(), l["c"].as_u64().unwrap()))
         .collect();
     assert_eq!(cells, [(1, 0), (1, 1), (2, 0), (2, 1)]);
+    // A link to a place in a file: with the place.
+    b.set_hyperlink(0, rng("D1"), "a.xlsx", "Sheet1!B2", "")
+        .unwrap();
+    let view = b.sheet_view(0, 20, 5, None).unwrap();
+    assert_eq!(view["links"][0]["url"], "a.xlsx");
+    assert_eq!(view["links"][0]["sub"], "Sheet1!B2");
+    assert_eq!(b.remove_hyperlinks(0, rng("D1")).unwrap(), 1);
     // Taken away from one of its cells: all of it goes, as Excel keeps a link whole.
     assert_eq!(b.remove_hyperlinks(0, rng("B3")).unwrap(), 1);
     assert!(b.hyperlinks(0, rng("A1:Z9")).unwrap().is_empty());

@@ -5482,6 +5482,8 @@ module.exports = function createExcel(rt, addon, options) {
             this.$dirty = false;
             // Counts the changes: a test's workbook is only read again when it changed (`restore`).
             this.$rev = 0;
+            // Counts the times the program activated it (or a sheet of it): the page of RAS on web shows it again then.
+            this.$shows = 0;
             // The code names of the project's workbook, kept when a test replaces its contents (`useWorkbook`).
             this.$codeNames = null;
             this.$sheets = [];
@@ -5704,6 +5706,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Activate() {
             const old = app.$activeBook;
+            this.$shows++;
             if (old !== this) {
                 if (old) bookEvent(old, "Deactivate", []);
                 app.$activeBook = this;
@@ -7009,7 +7012,7 @@ module.exports = function createExcel(rt, addon, options) {
                 fs.writeFileSync(path.join(dir, file), wb.$snap.bytes);
             }
             const active = wb.$sheets[wb.$active];
-            books.push({ name: wb.$name, file, project: wb.$project, rev: wb.$rev, source: wb.$file || null, activeSheet: active ? active.Name : null, active: app.$activeBook === wb });
+            books.push({ name: wb.$name, file, project: wb.$project, rev: wb.$rev, shows: wb.$shows, source: wb.$file || null, activeSheet: active ? active.Name : null, active: app.$activeBook === wb, visible: rt.cbool(wb.$window.Visible), dirty: wb.$dirty });
         });
         fs.writeFileSync(path.join(dir, "snapshot.json"), JSON.stringify({ books, controlsRev }));
         // The controls as they are now (the panel draws them so).
@@ -9419,6 +9422,36 @@ module.exports = function createExcel(rt, addon, options) {
         if (gone(app.$activeCell)) app.$activeCell = null;
         app.$lastFind = null;
     }
+    /** The workbook the program has open of `file` (not the project's own), or undefined. */
+    const openOf = (file) => {
+        const at = path.resolve(root, file).toLowerCase();
+        return app.$books.find((b) => !b.$project && !b.$closed && b.$file && path.resolve(root, b.$file).toLowerCase() === at);
+    };
+    /** Whether the program has the workbook `file` open. */
+    hooks.bookOpen = (file) => openOf(file) !== undefined;
+    /**
+     * The file of a workbook the program may have open changed (RAS on web: the user edited it
+     * in its tab, or in Excel): read again from `file`, the workbook and the sheets the program
+     * holds staying the same objects. What the program changed in it and did not save is not
+     * thrown away: then it stays as it is, unless its revision is `rev` (the file has those
+     * changes). `unsaved`: the file has changes that are not saved. Returns its revision then;
+     * null when the program does not have it open, false when it stays as it is.
+     */
+    hooks.renewBook = (file, rev, unsaved) => {
+        const wb = openOf(file);
+        if (!wb) return null;
+        if (wb.$dirty && wb.$rev !== rev && wb.$rev !== wb.$renewed) return false;
+        const handle = book(() => Book.open(file));
+        resync(wb, handle);
+        byHandle.set(handle, wb);
+        if (typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
+        handle.setManual(app.$state.Calculation === XL.manual);
+        iterationOf(handle);
+        openBooks(wb);
+        wb.$dirty = !!unsaved;
+        wb.$renewed = wb.$rev;
+        return wb.$rev;
+    };
     function cancelled(sheet, event, range) {
         if (!sheet.$wb.$project && !sheet.$code) return false;
         const a = ownEvent(sheet, event, [range, false]);

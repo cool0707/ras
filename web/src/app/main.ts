@@ -14,13 +14,15 @@ import init, { Book, compile, convertVba, vbaModules, writeVba, packBook, debugF
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
-import type { ChosenFolder, MappedSource, PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
+import type { ChosenFolder, MappedSource, OpenedBook, PrintRequest, RenewedFile, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
+import { STARTS } from "../runtime/starts";
 import { toWin } from "../runtime/winpath";
 import { $, answer, download, el, pick, showDialog } from "../ui";
 import { versioned } from "../versioned";
 import type { FromWorker, ToWorker } from "../worker";
 import { otherExcels } from "../excels";
 import { lastFolder, mayEdit, mount, remember as rememberFolder, unmountAll, writeBack } from "./folders";
+import { isWorkbook, linkedFile, type LinkedFile } from "./links";
 import { addRecent, mayRead, recentBooks, removeRecent, whenOpened, type Recent } from "./recent";
 import { VbeHost } from "./vbeHost";
 import type { ToVbe, VbaConversion, VbaModule, VbaProject, VbeFile, VbeState } from "./vbeProtocol";
@@ -60,6 +62,14 @@ interface OpenBook {
     typed: boolean;
     /** Where it came from, where the browser can write it back (File System Access API). */
     handle: FileSystemFileHandle | null;
+    /** The key it was handed over with, when a link of another page opened it (`openLinked`). */
+    linked?: string;
+    /** What its file was once it was saved over (`stampOf`), for the page that handed it over. */
+    savedStamp?: string;
+    /** Its unsaved changes are only those it was handed over with (a program's), not made here. */
+    handedUnsaved?: boolean;
+    /** Counts the changes made to it here. */
+    edits: number;
     web: WebInfo;
     /**
      * Its sources were edited in the code editor (`vbe`): `web.files` are those edited, which
@@ -103,6 +113,8 @@ interface Session {
     controls: string | null;
     sheet: string | null;
     waiting: Map<number, (r: Extract<FromWorker, { type: "reply" }>) => void>;
+    /** The requests waiting for the files given again before one of them (`renewals`), to be posted in their order. */
+    posting: Promise<void> | null;
     /** What the worker is asked besides the program's requests (the file, the page's data), by number. */
     asked: Map<number, (m: Extract<FromWorker, { type: "bytes" | "view" }> | null) => void>;
     /** The file being taken, while it is. */
@@ -525,6 +537,10 @@ function closeFileMenu() {
 
 function setDirty(on: boolean) {
     dirty = on;
+    if (book) {
+        book.handedUnsaved = false;
+        if (on) book.edits++;
+    }
     renderTitle();
 }
 
@@ -614,6 +630,8 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     clearHistory();
     macroFiles.clear();
     userFiles = [];
+    linkFiles.clear();
+    placeToShow = null;
     unmountAll();
     renderFiles();
     viewState = null;
@@ -626,7 +644,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     // Packed by an earlier version whose page the site keeps: opened there (as that version compiles it).
     const page = pageFor(web);
     if (page && (await handOver(page, file.name, bytes, handle))) return;
-    book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web, sourcesEdited: false };
+    book = { id: ++bookIds, name: file.name, bytes, typed: false, handle, web, sourcesEdited: false, edits: 0 };
     if (handle) void addRecent(handle);
     dropSpare();
     startRecording(bytes);
@@ -680,18 +698,33 @@ function handoverDb(): Promise<IDBDatabase> {
     });
 }
 
+/** A workbook handed from a page to another. `link`: opened from a link, at the place `to` ("" for none). `unsaved`: with changes of a program's not saved. */
+interface Handed {
+    name: string;
+    bytes: Uint8Array;
+    handle: FileSystemFileHandle | null;
+    link?: { to: string };
+    unsaved?: boolean;
+}
+
+/** Keeps a workbook for the page that opens it (`#open=<key>`): its key. */
+async function keepHanded(handed: Handed): Promise<string> {
+    const db = await handoverDb();
+    const key = crypto.randomUUID();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(HANDOVER, "readwrite");
+        tx.objectStore(HANDOVER).put({ ...handed, at: Date.now() }, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    return key;
+}
+
 /** A workbook handed to another version's page (`page`, from app/): kept for it (same origin), then that page opened. False if it cannot be. */
 async function handOver(page: string, name: string, bytes: Uint8Array, handle: FileSystemFileHandle | null): Promise<boolean> {
     try {
-        const db = await handoverDb();
-        const key = crypto.randomUUID();
-        await new Promise<void>((resolve, reject) => {
-            const tx = db.transaction(HANDOVER, "readwrite");
-            tx.objectStore(HANDOVER).put({ name, bytes, handle, at: Date.now() }, key);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
-        db.close();
+        const key = await keepHanded({ name, bytes, handle });
         dirty = false;
         location.assign(`app/${page}${location.search}#open=${key}`);
         return true;
@@ -700,11 +733,11 @@ async function handOver(page: string, name: string, bytes: Uint8Array, handle: F
     }
 }
 
-/** The workbook another version's page handed to this one (`#open=<key>`), taken out of where it was kept. */
-async function takeHandedOver(key: string): Promise<{ name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null } | null> {
+/** The workbook another page handed to this one (`#open=<key>`), taken out of where it was kept. */
+async function takeHandedOver(key: string): Promise<Handed | null> {
     try {
         const db = await handoverDb();
-        const got = await new Promise<{ name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null; at: number } | undefined>((resolve, reject) => {
+        const got = await new Promise<Handed | undefined>((resolve, reject) => {
             const tx = db.transaction(HANDOVER, "readwrite");
             const store = tx.objectStore(HANDOVER);
             const req = store.get(key);
@@ -716,7 +749,7 @@ async function takeHandedOver(key: string): Promise<{ name: string; bytes: Uint8
             tx.onerror = () => reject(tx.error);
         });
         db.close();
-        return got ? { name: got.name, bytes: got.bytes, handle: got.handle ?? null } : null;
+        return got ? { name: got.name, bytes: got.bytes, handle: got.handle ?? null, link: got.link, unsaved: got.unsaved } : null;
     } catch {
         return null;
     }
@@ -1120,7 +1153,7 @@ async function startSession(quiet = false) {
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
     const worker = takeSpare(opened) ?? new Worker(versioned("app/worker.js"), { type: "module" });
     const excels = otherExcels(worker, versioned("app/worker.js"), (text, stream) => print(text, stream));
-    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [], activating: 0 };
+    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, stale: false, changes: 0, controls: null, sheet: null, waiting: new Map(), posting: null, asked: new Map(), taking: null, idle: 0, dead: false, redraws: 0, first: true, same: null, next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [], activating: 0 };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         s.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
@@ -1240,8 +1273,13 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
         s.ribbon.values = null;
     }
     if (invalid || reply.ribbonTab) sheetPage()?.postMessage({ type: "ribbonState", values: s.ribbon.values, tab: reply.ribbonTab ?? null }, "*");
-    // `ThisWorkbook.Save`: saved as the page saves it, once the workbook is as the program left it.
-    if (reply.saved && session === s) setTimeout(() => void saveBook(false, true), 0);
+    // `ThisWorkbook.Save`: saved over its file (`saveBook`), once the workbook is as the program left it.
+    // (The workbooks it left open are shown after that: a page behind another tab draws nothing, and would not save.)
+    if ((reply.saved || reply.opened) && session === s)
+        setTimeout(async () => {
+            if (reply.saved) await saveBook(false, true);
+            if (reply.opened && session === s) await showOpened(reply.opened);
+        }, 0);
     const errors = runReport(reply);
     for (const e of errors) print(`${e}\n`, "stderr");
     if (reply.prints?.length) s.prints.push(...reply.prints);
@@ -1302,13 +1340,31 @@ function flushPrints() {
 
 /**
  * A request to the program (what was done on the sheet, a macro run from the list); `file`: a
- * workbook put where the program reads it, its path given as `req.file`.
+ * workbook put where the program reads it, its path given as `req.file`. Before what the user
+ * starts, the program is given again the files that changed since it was given them (`renewals`).
  */
 function request(s: Session, req: Record<string, unknown>, file?: { name: string; bytes: Uint8Array }): Promise<Extract<FromWorker, { type: "reply" }>> {
     const n = s.next++;
     return new Promise((resolve) => {
         s.waiting.set(n, resolve);
-        s.worker.postMessage({ type: "request", id: n, request: req, file } satisfies ToWorker);
+        const post = (renew: RenewedFile[]) => {
+            if (renew.length)
+                s.waiting.set(n, (r) => {
+                    renewed(renew, r.reply.renewed ?? []);
+                    resolve(r);
+                });
+            s.worker.postMessage({ type: "request", id: n, request: req, file, renew: renew.length ? renew : undefined } satisfies ToWorker);
+        };
+        const start = STARTS.has(String(req.op)) && [...linkFiles.values()].some((f) => f.read);
+        if (!start && !s.posting) return post([]);
+        const posting = (s.posting ?? Promise.resolve())
+            .then(() => (start ? renewals() : []))
+            .catch(() => [])
+            .then((renew) => {
+                if (s.posting === posting) s.posting = null;
+                post(renew);
+            });
+        s.posting = posting;
     });
 }
 
@@ -2250,6 +2306,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
     }
     if (m.type === "link") {
         if (typeof m.url === "string" && /^(https?:\/\/|mailto:)/i.test(m.url)) window.open(m.url, "_blank", "noopener,noreferrer");
+        else if (typeof m.url === "string") await followFile(m.url, typeof m.sub === "string" ? m.sub : "", frame);
         return;
     }
     if (m.type === "state") {
@@ -2360,6 +2417,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
             fillLater(true);
             learnLater();
             prepareMacrosSoon();
+            if (placeToShow !== null) showPlace(placeToShow);
         }
         // With the macros enabled, the ribbon has the switch of the run mode.
         // (While the program runs, every edit is made on the workbook it runs on, in both modes.)
@@ -2455,10 +2513,15 @@ function baseName(p: string): string {
 function wrote(f: WrittenFile) {
     const name = baseName(f.path);
     macroFiles.set(f.path, { name, bytes: f.bytes });
+    const before = linkFiles.get(f.path.toLowerCase());
+    const entry: LinkSource = { ...before, path: before?.path ?? f.path, name, source: f.bytes, handle: before?.handle ?? null, at: undefined, unsaved: undefined, fromTab: false };
+    linkFiles.set(f.path.toLowerCase(), entry);
     if (f.chosen) download(name, f.bytes, "application/octet-stream");
     renderFiles();
     writing = writing.then(async () => {
         const r = await writeBack(f.path, f.bytes);
+        // (Not a change of the user's.)
+        if (r.result === "written" && entry.handle) entry.disk = await entry.handle.getFile().then(stampOf, () => entry.disk);
         if (r.result === "written") toast(t(`${toWin(f.path)} を書きました`, `Wrote ${toWin(f.path)}`));
         else if (r.result === "denied")
             toast(t(`「${r.folder}」に書く許可がありません。${name} は［ファイル］の［マクロが作ったファイル］からダウンロードしてください。`, `No permission to write into “${r.folder}”: download ${name} from Files, Files the macros made.`));
@@ -2544,6 +2607,14 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
         try {
             const given = userFiles[m.id];
             const file = given instanceof File ? given : given ? await given.getFile() : null;
+            if (file && m.offset === 0) {
+                // (What the program has of it from now on: `renewals`.)
+                for (const f of linkFiles.values()) {
+                    if (f.file !== given) continue;
+                    f.read = true;
+                    f.disk = stampOf(file);
+                }
+            }
             // (As much as the shared buffer holds at once.)
             if (file) bytes = new Uint8Array(await file.slice(m.offset, m.offset + shared.byteLength - 8).arrayBuffer());
         } catch {
@@ -2570,7 +2641,9 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
     input.type = "file";
     input.multiple = m.multiSelect;
     input.accept = acceptOf(m.filter);
-    const picked = await askWith<File[] | false>(
+    type Picked = { file: File; from: File | FileSystemFileHandle }[];
+    const picker = (window as unknown as { showOpenFilePicker?: (o: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+    const picked = await askWith<Picked | false>(
         m.title || t("ファイルを開く", "Open"),
         t("マクロがファイルを開こうとしています。［選ぶ］で開くファイルを選んでください。ファイルはこのページの中でだけ使われます。", "The macro wants to open a file. Choose it with Choose. The file is only used in this page."),
         [
@@ -2581,9 +2654,20 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
                 // (The browser's file chooser needs the click: it is opened from it.)
                 act: (done) => {
                     input.onchange = () => {
-                        if (input.files && input.files.length) done([...input.files]);
+                        if (input.files && input.files.length) done([...input.files].map((file) => ({ file, from: file })));
                     };
-                    input.click();
+                    if (!picker) {
+                        input.click();
+                        return false;
+                    }
+                    // (Chosen so, the page can read the file again once it was saved in Excel.)
+                    const types = input.accept ? [{ accept: { "application/octet-stream": input.accept.split(",") } }] : undefined;
+                    picker({ multiple: m.multiSelect, types })
+                        .then((handles) => Promise.all(handles.map(async (from) => ({ file: await from.getFile(), from }))))
+                        .then(done, (e) => {
+                            // (Cancelled: the dialog stays.)
+                            if ((e as Error).name !== "AbortError") input.click();
+                        });
                     return false;
                 },
             },
@@ -2595,7 +2679,8 @@ async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { ty
         answer(shared, { value: false });
         return;
     }
-    answer(shared, { value: picked.map((f) => ({ name: f.name, size: f.size, id: userFiles.push(f) - 1 })) });
+    for (const f of picked) given(`/files/${f.file.name}`, f.from, stampOf(f.file));
+    answer(shared, { value: picked.map((f) => ({ name: f.file.name, size: f.file.size, id: userFiles.push(f.from) - 1, stamp: stampOf(f.file) })) });
 }
 
 /**
@@ -2607,7 +2692,7 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
     const input = el("input") as HTMLInputElement;
     input.type = "file";
     (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
-    type Picked = { folder: string; files: { path: string; file: File | FileSystemFileHandle; size: number }[]; handle?: FileSystemDirectoryHandle };
+    type Picked = { folder: string; files: { path: string; file: File | FileSystemFileHandle; size: number; stamp: string }[]; handle?: FileSystemDirectoryHandle };
     // The folder chosen last (Chrome, Edge): chosen again without the picker.
     const last = directoryPicker ? await lastFolder() : null;
     const take = async (dir: FileSystemDirectoryHandle): Promise<Picked> => {
@@ -2636,7 +2721,7 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
                     const list = [...(input.files || [])];
                     if (!list.length) return;
                     const rel = (f: File) => (f as File & { webkitRelativePath: string }).webkitRelativePath || f.name;
-                    done({ folder: rel(list[0]).split("/")[0], files: list.map((f) => ({ path: rel(f), file: f, size: f.size })) });
+                    done({ folder: rel(list[0]).split("/")[0], files: list.map((f) => ({ path: rel(f), file: f, size: f.size, stamp: stampOf(f) })) });
                 };
                 input.click();
                 return false;
@@ -2681,15 +2766,19 @@ async function chooseFolder(title: string | null): Promise<ChosenFolder | false>
         mount(`/files/${picked.folder}`, picked.handle);
         void rememberFolder(picked.handle);
     }
-    return { folder: picked.folder, files: picked.files.map((f) => ({ name: f.path, size: f.size, id: userFiles.push(f.file) - 1 })) };
+    for (const f of picked.files) given(`/files/${f.path}`, f.file, f.stamp);
+    return { folder: picked.folder, files: picked.files.map((f) => ({ name: f.path, size: f.size, id: userFiles.push(f.file) - 1, stamp: f.stamp })) };
 }
 
 /** The files of a folder chosen (`showDirectoryPicker`) and of its subfolders, with their paths from it (`folder/sub/name`). */
-async function walkFolder(dir: FileSystemDirectoryHandle, at: string, out: { path: string; file: File | FileSystemFileHandle; size: number }[]) {
+async function walkFolder(dir: FileSystemDirectoryHandle, at: string, out: { path: string; file: File | FileSystemFileHandle; size: number; stamp: string }[]) {
     for await (const entry of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
         const p = `${at}/${entry.name}`;
         if (entry.kind === "directory") await walkFolder(entry as FileSystemDirectoryHandle, p, out);
-        else out.push({ path: p, file: entry as FileSystemFileHandle, size: (await (entry as FileSystemFileHandle).getFile()).size });
+        else {
+            const file = await (entry as FileSystemFileHandle).getFile();
+            out.push({ path: p, file: entry as FileSystemFileHandle, size: file.size, stamp: stampOf(file) });
+        }
     }
 }
 
@@ -2701,6 +2790,468 @@ function answerBytes(shared: SharedArrayBuffer, bytes: Uint8Array) {
     state[1] = n;
     Atomics.store(state, 0, 1);
     Atomics.notify(state, 0);
+}
+
+// ---------------------------------------------------------------------------- links to files
+
+/** A file a link can open: what it is read from, and its handle (to save over it). */
+interface LinkSource {
+    /** Where the program has it (`/files/…`). */
+    path: string;
+    name: string;
+    source: Uint8Array | File | FileSystemFileHandle;
+    handle: FileSystemFileHandle | null;
+    /** The user gave it (not a file only the program wrote). */
+    given?: boolean;
+    /** `source` is the workbook as the program had it open then (`showOpened`): the file, when it was saved over since. */
+    at?: number;
+    /** `source` has changes not saved (the program's, or those of its tab). */
+    unsaved?: boolean;
+    /** `source` is the workbook as its tab had it, which the program was given (`renewals`). */
+    fromTab?: boolean;
+    /** The user's file itself. */
+    file?: File | FileSystemFileHandle;
+    /** What it was when the program was given it (`stampOf`). */
+    disk?: string;
+    /** The program read it. */
+    read?: boolean;
+    /** It can no longer be read (it changed since it was chosen, without a handle): the user was told. */
+    lost?: boolean;
+}
+
+/** The files the program was given and wrote, as they are now, by their paths (`/files/…`, in lower case): what the links open. */
+const linkFiles = new Map<string, LinkSource>();
+
+/** A file of the user's given to the page, at the path the program (or the link) has it; `disk`: what it is now (`stampOf`). */
+function given(path: string, file: File | FileSystemFileHandle, disk?: string): LinkSource {
+    const handle = file instanceof File ? null : file;
+    const had = linkFiles.get(path.toLowerCase());
+    // (Chosen again, as `tellLost` asks.)
+    if (had?.lost) notice(null);
+    if (had && had.at !== undefined && disk !== undefined && had.disk === disk) {
+        // (The same file, which the program or its tab has open: with what was changed in it.)
+        return Object.assign(had, { file, handle: handle ?? had.handle, lost: false });
+    }
+    const s: LinkSource = { path, name: file.name, source: file, handle, given: true, file, disk };
+    linkFiles.set(path.toLowerCase(), s);
+    return s;
+}
+
+/** A page of RAS on web opened from a link, asked about the workbook handed to it as `key` (it may have another now). */
+type LinkedWindow = Window & {
+    /** Shows a place of it (false: it has another). */
+    rasShowPlace?: (key: string, to: string) => boolean;
+    /** What its file was once the page saved over it. */
+    rasSavedStamp?: (key: string) => string | undefined;
+    /** Opens the workbook kept as `next` in its place (false: it has another, or changes made there not saved, but those up to `taken`, which `next` has). */
+    rasOpenHanded?: (key: string, next: string, taken: number) => boolean;
+    /** The workbook as it is now, when it was changed there since `edits` (its count of changes); null when not. */
+    rasContent?: (key: string, edits: number) => { edits: number; unsaved: boolean; bytes: Promise<Uint8Array> } | null;
+};
+/** What a file is, to tell whether it changed. */
+const stampOf = (f: File) => `${f.name}:${f.size}:${f.lastModified}`;
+/**
+ * The tabs opened from the links, by the files' paths. `stamp`: what the file was then; `edits`:
+ * the changes made there (their count) this page took of it last, `taken` those the program has.
+ */
+const linkedTabs = new Map<string, { win: LinkedWindow; key: string; stamp: unknown; at: number; edits: number; taken: number }>();
+
+/**
+ * The workbooks the program read that changed since (the report corrected and checked again), to
+ * be given to it again: as the tab that shows one has it, saved or not, or as its file is now
+ * (saved in Excel).
+ */
+async function renewals(): Promise<RenewedFile[]> {
+    // (The files the macros wrote are not changes of the user's.)
+    await writing;
+    const list = await Promise.all([...linkFiles].filter(([, f]) => f.read && isWorkbook(f.name)).map(([id, f]) => renewal(id, f).catch(() => null)));
+    return list.filter((f) => f !== null);
+}
+
+async function renewal(id: string, f: LinkSource): Promise<RenewedFile | null> {
+    const known = linkedTabs.get(id);
+    const tab = known && !known.win.closed ? known : null;
+    const now = await fileNow(f);
+    const disk = now ? stampOf(now) : f.disk;
+    if (tab) {
+        try {
+            const content = tab.win.rasContent?.(tab.key, tab.edits);
+            if (content) {
+                // (Copied: the other page's goes with it.)
+                const bytes = new Uint8Array(await content.bytes);
+                tab.edits = content.edits;
+                tab.stamp = bytes;
+                Object.assign(f, { source: bytes, at: Date.now(), unsaved: content.unsaved, fromTab: true, disk });
+                return { path: f.path, bytes, stamp: null, unsaved: content.unsaved };
+            }
+            if (disk !== undefined && tab.win.rasSavedStamp?.(tab.key) === disk) {
+                f.disk = disk;
+                return null;
+            }
+        } catch {
+            // (The tab went to another site, or was closed.)
+        }
+    }
+    // (What was changed in a tab closed without saving is gone: the file again.)
+    const dropped = f.fromTab && !tab;
+    if (!now || (disk === f.disk && !dropped)) return null;
+    f.disk = disk;
+    f.fromTab = false;
+    return { path: f.path, bytes: new Uint8Array(await now.arrayBuffer()), stamp: stampOf(now) };
+}
+
+/** The user's file `f` as it is now; null when it cannot be read. */
+async function fileNow(f: LinkSource): Promise<File | null> {
+    if (!f.file) return null;
+    try {
+        if (!(f.file instanceof File)) return await f.file.getFile();
+        await f.file.slice(0, 1).arrayBuffer();
+        return f.file;
+    } catch {
+        // (The browser no longer reads a file that changed, unless the page has its handle.)
+        if (f.file instanceof File && !f.lost) {
+            f.lost = true;
+            tellLost(f);
+        }
+        return null;
+    }
+}
+
+/** Tells that the program goes on with what the file `f` was when it was chosen. */
+function tellLost(f: LinkSource) {
+    notice(
+        t(`「${f.name}」は選んだあとに変更されています。マクロは変更前の内容を使います。変更後の内容を使うには、マクロのファイル選択でもう一度選んでください。`, `“${f.name}” changed since it was chosen, and the macro uses it as it was: choose it again in the macro's file dialog to use it as it is now.`),
+        "",
+        [button(t("閉じる", "Close"), () => notice(null))],
+    );
+}
+
+/** The files `list` were given to the program again; it has those of `paths` so (not those it changed itself). */
+function renewed(list: RenewedFile[], paths: string[]) {
+    for (const r of list) {
+        const id = r.path.toLowerCase();
+        const f = linkFiles.get(id);
+        const tab = linkedTabs.get(id);
+        if (!f || !paths.includes(r.path)) continue;
+        if (r.stamp === null) {
+            if (tab) tab.taken = tab.edits;
+        } else {
+            if (f.file) Object.assign(f, { source: f.file, at: undefined, unsaved: undefined });
+            if (tab) tab.taken = -1;
+        }
+    }
+}
+
+/** The place to show once the workbook is drawn (it was opened from a link). */
+let placeToShow: string | null = null;
+
+/** Shows a place (`Sheet1!A1`, a name; "" for none) of the workbook, once it is drawn. */
+function showPlace(to: string) {
+    placeToShow = null;
+    if (!to) return;
+    if (drawn && drawn.ready && drawn.frame) drawn.frame.postMessage({ type: "goto", to }, "*");
+    else placeToShow = to;
+}
+
+/** The files being opened from a link (a double click follows it twice). */
+const linksOpening = new Set<string>();
+
+/** A link of the workbook to a file: opened if the page has the file, else the user is asked for it. */
+async function followFile(url: string, sub: string, frame: Window) {
+    const link = linkedFile(url, sub);
+    const same = (name: string) => name.toLowerCase() === link.name.toLowerCase();
+    if (book && link.path.toLowerCase() === `/project/${book.name}`.toLowerCase()) {
+        if (link.place) frame.postMessage({ type: "goto", to: link.place }, "*");
+        return;
+    }
+    let found = linkFiles.get(link.path.toLowerCase()) ?? null;
+    if (!found && !link.path.startsWith("/files/")) {
+        // (A link made in Excel, to where the file is on a computer: the file of its name.)
+        const named = [...linkFiles.values()].filter((f) => same(f.name));
+        if (named.length === 1) found = named[0];
+    }
+    if (!found && !isWorkbook(link.name)) {
+        frame.postMessage({ type: "error", message: t(`リンク先 ${url} は開けません（ブックと、このページで選んだファイルだけを開きます）。`, `Cannot open the link ${url} (only workbooks and the files chosen in this page are opened).`) }, "*");
+        return;
+    }
+    const id = link.path.toLowerCase();
+    if (linksOpening.has(id)) return;
+    linksOpening.add(id);
+    try {
+        found ??= await askLinked(link);
+        if (found) await openLinked(link, found);
+    } finally {
+        linksOpening.delete(id);
+    }
+}
+
+/** The file of `link` in the folder chosen last, when that is where it was (`/files/<folder>/…`). */
+async function inFolder(folder: FileSystemDirectoryHandle, link: LinkedFile): Promise<FileSystemFileHandle> {
+    const parts = link.path.split("/").slice(3);
+    let dir = folder;
+    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
+    return dir.getFileHandle(parts[parts.length - 1]);
+}
+
+/** Asks the user for the file of a link the page does not have: that of the last folder or of the workbooks opened lately, or one chosen. */
+async function askLinked(link: LinkedFile): Promise<LinkSource | null> {
+    const last = await lastFolder();
+    const folder = last && link.path.toLowerCase().startsWith(`/files/${last.name}/`.toLowerCase()) ? last : null;
+    if (folder) {
+        // (The page may still read the folder: not asked.)
+        try {
+            if (await mayRead(folder, false)) return given(link.path, await inFolder(folder, link));
+        } catch {
+            // (No longer there: asked.)
+        }
+    }
+    const recent = (await recentBooks()).find((r) => r.name.toLowerCase() === link.name.toLowerCase());
+    const buttons: Parameters<typeof askWith<LinkSource | null>>[2] = [];
+    // (The browser asks to read a file or a folder again on the click.)
+    const again = (label: string, handle: FileSystemHandle, file: () => Promise<FileSystemFileHandle>) =>
+        buttons.push({
+            label,
+            value: null,
+            act: (done) => {
+                void (async () => {
+                    try {
+                        if (!(await mayRead(handle))) return toast(t(`「${handle.name}」を読む許可がありません。`, `No permission to read “${handle.name}”.`));
+                        const f = await file();
+                        await f.getFile();
+                        done(given(link.path, f));
+                    } catch {
+                        toast(t(`${link.name} が見つかりません。［ファイルを選ぶ…］で選んでください。`, `${link.name} is not found: choose it with Choose the file.`));
+                    }
+                })();
+                return false;
+            },
+        });
+    if (folder) again(t(`前回のフォルダー（${folder.name}）から開く`, `Open from the last folder (${folder.name})`), folder, () => inFolder(folder, link));
+    if (recent) again(t(`最近開いた ${recent.name} を開く`, `Open the recent ${recent.name}`), recent.handle, async () => recent.handle);
+    buttons.push({
+        label: t("ファイルを選ぶ…", "Choose the file…"),
+        value: null,
+        act: (done) => {
+            const opener = (window as unknown as { showOpenFilePicker?: (o: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+            if (opener) {
+                opener({ types: [{ description: t("Excel ブック", "Excel workbooks"), accept: { [XLSX]: [".xlsx"], [XLSM]: [".xlsm", ".xltm"] } }] }).then(
+                    ([f]) => done(given(link.path, f)),
+                    () => {
+                        // cancelled: the dialog stays
+                    },
+                );
+                return false;
+            }
+            const input = el("input") as HTMLInputElement;
+            input.type = "file";
+            input.accept = ".xlsx,.xlsm,.xltm";
+            input.onchange = () => {
+                if (input.files?.length) done(given(link.path, input.files[0]));
+            };
+            input.click();
+            return false;
+        },
+    });
+    buttons[0].primary = true;
+    buttons.push({ label: t("キャンセル", "Cancel"), value: null });
+    return askWith<LinkSource | null>(
+        t("リンク先のブックを開く", "Open the linked workbook"),
+        t(
+            `リンク先の「${link.name}」を開くには、ファイルへのアクセスを許可してください。\nファイルはブラウザーの中でだけ使われます。`,
+            `To open the linked “${link.name}”, give access to the file.\nThe file is only used in the browser.`,
+        ),
+        buttons,
+        null,
+    );
+}
+
+/** Opens the workbook kept as `key` for this page by the one it was opened from. */
+async function openHanded(key: string) {
+    const got = await takeHandedOver(key);
+    if (!got) return;
+    await openFile(new File([got.bytes as Uint8Array<ArrayBuffer>], got.name), got.handle);
+    if (got.link) {
+        if (book) {
+            book.linked = key;
+            if (got.unsaved) {
+                setDirty(true);
+                book.handedUnsaved = true;
+            }
+            book.edits = 0;
+        }
+        showPlace(got.link.to);
+    } else {
+        toast(t(`このブックは RAS ${book?.web.ras ?? ""} で書き込まれているため、RAS ${rasVersion()} のページで開きました。`, `This workbook was written by RAS ${book?.web.ras ?? ""}: it was opened in the page of RAS ${rasVersion()}.`));
+    }
+}
+
+/** What the browser did not let the page do without a click: open a tab, or bring one to the front (`shown`: it is open). False when it cannot be done. */
+interface Blocked {
+    name: string;
+    shown: boolean;
+    go: () => boolean;
+}
+const popupsBlocked = () => toast(t("タブを開けませんでした。ブラウザーでこのページのポップアップを許可してください。", "Could not open the tab: allow the pop-ups of this page in the browser."));
+
+/**
+ * The workbooks the program left open once it ended, of the user's files (Excel shows them in
+ * windows of their own): each in its tab, the one it is already open in brought to the front.
+ */
+async function showOpened(opened: OpenedBook[]) {
+    const blocked: Blocked[] = [];
+    for (const o of opened) {
+        const path = o.path.toLowerCase();
+        const from = linkFiles.get(path);
+        if (!from?.given || !isWorkbook(from.name)) continue;
+        if (o.bytes) {
+            // (With what the program changed in it: what its links open from now on too.)
+            Object.assign(from, { source: o.bytes, at: Date.now(), unsaved: o.unsaved, fromTab: false });
+        } else if (!o.same && from.at !== undefined && !from.fromTab && from.file) {
+            // (Closed without saving what was changed, and opened again: the file.)
+            Object.assign(from, { source: from.file, at: undefined, unsaved: undefined });
+        }
+        if (linksOpening.has(path)) continue;
+        linksOpening.add(path);
+        try {
+            const b = await openTab({ path: o.path, name: from.name, place: "" }, from);
+            if (b) blocked.push(b);
+        } finally {
+            linksOpening.delete(path);
+        }
+    }
+    const lost = opened.map((o) => linkFiles.get(o.path.toLowerCase())).find((f) => f?.lost);
+    if (lost) return tellLost(lost);
+    if (!blocked.length) return;
+    // (The browser lets a page open a tab only right after a click: a bar, which does not keep
+    // the user from this workbook.)
+    const names = blocked.map((b) => b.name).join(t("、", ", "));
+    const left = new Set(blocked);
+    const buttons = blocked.map((b) => {
+        const label = b.shown ? t("表示", "Show") : t("開く", "Open");
+        const one = button(
+            blocked.length > 1 ? `${b.name}: ${label}` : label,
+            () => {
+                if (!b.go()) return popupsBlocked();
+                one.remove();
+                left.delete(b);
+                if (!left.size) notice(null);
+            },
+            true,
+        );
+        return one;
+    });
+    notice(
+        blocked.every((b) => b.shown) ? t(`マクロが開いた「${names}」は別のタブで開いています。`, `“${names}”, which the macro opened, is open in another tab.`) : t(`マクロが「${names}」を開きました。別のタブで表示できます。`, `The macro opened “${names}”: it can be shown in another tab.`),
+        "",
+        [...buttons, button(t("閉じる", "Close"), () => notice(null))],
+    );
+}
+
+/** Opens the file of a link the user clicked (`openTab`), asking for another click when the browser wants one. */
+async function openLinked(link: LinkedFile, from: LinkSource) {
+    const blocked = await openTab(link, from);
+    if (!blocked || blocked.shown) return;
+    // The pop-up was blocked (too long after the click): opened from a click of its own.
+    await askWith<null>(
+        t("リンク先のブックを開く", "Open the linked workbook"),
+        t(`「${from.name}」を新しいタブで開きます。`, `“${from.name}” is opened in a new tab.`),
+        [
+            {
+                label: t("開く", "Open"),
+                value: null,
+                primary: true,
+                act: () => {
+                    if (!blocked.go()) popupsBlocked();
+                    return true;
+                },
+            },
+            { label: t("キャンセル", "Cancel"), value: null },
+        ],
+        null,
+    );
+}
+
+/** Brings the tab of a workbook to the front; what is left to a click when the browser did not. */
+async function bringUp(win: Window, name: string): Promise<Blocked | null> {
+    const go = () => {
+        win.focus();
+        try {
+            // (That takes the focus off the workbook there: back to it, so that what is typed goes to its cells.)
+            const { activeElement, body } = win.document;
+            if (!activeElement || activeElement === body) (win.document.getElementById("book") as HTMLIFrameElement | null)?.contentWindow?.focus();
+        } catch {
+            // (The tab went to another site.)
+        }
+        return true;
+    };
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return document.visibilityState === "visible" && document.hasFocus() ? { name, shown: true, go } : null;
+}
+
+/**
+ * Opens a file in a tab of its own (the macros of this one go on), at the place of the link: in
+ * the tab it is already open in, read again there when the file changed since (unless that tab
+ * has changes not saved: another one then). What the browser did not allow is given back.
+ */
+async function openTab(link: LinkedFile, from: LinkSource): Promise<Blocked | null> {
+    const id = link.path.toLowerCase();
+    let file: File | null = null;
+    try {
+        if (from.source instanceof File) file = from.source;
+        else if (!(from.source instanceof Uint8Array)) file = await from.source.getFile();
+        else if (from.at !== undefined && from.handle) {
+            // (The file, once it was saved over since the program had it.)
+            const now = await from.handle.getFile().catch(() => null);
+            if (now && now.lastModified > from.at) file = now;
+        }
+    } catch (e) {
+        // (Moved or deleted, or no longer allowed: asked for the next time.)
+        linkFiles.delete(id);
+        toast(t(`${from.name} を読み込めません: ${(e as Error).message}`, `Cannot read ${from.name}: ${(e as Error).message}`));
+        return null;
+    }
+    const stamp = file ? stampOf(file) : from.source;
+    const known = linkedTabs.get(id);
+    const tab = known && !known.win.closed ? known : null;
+    try {
+        if (tab && (tab.stamp === stamp || tab.win.rasSavedStamp?.(tab.key) === stamp)) {
+            if (tab.win.rasShowPlace?.(tab.key, link.place)) return await bringUp(tab.win, from.name);
+            // (A double click: the tab is still opening.)
+            if (Date.now() - tab.at < 1500) return null;
+        }
+    } catch {
+        // (The tab went to another site.)
+    }
+    let key: string;
+    try {
+        const bytes = file ? new Uint8Array(await file.arrayBuffer()) : (from.source as Uint8Array);
+        if (!isWorkbook(from.name)) {
+            download(from.name, bytes, "application/octet-stream");
+            return null;
+        }
+        key = await keepHanded({ name: from.name, bytes, handle: from.handle, link: { to: link.place }, unsaved: !file && from.unsaved });
+    } catch (e) {
+        toast(t(`${from.name} を開けません: ${(e as Error).message}`, `Cannot open ${from.name}: ${(e as Error).message}`));
+        return null;
+    }
+    try {
+        if (tab?.win.rasOpenHanded?.(tab.key, key, tab.taken)) {
+            linkedTabs.set(id, { win: tab.win, key, stamp, at: Date.now(), edits: 0, taken: 0 });
+            return await bringUp(tab.win, from.name);
+        }
+    } catch {
+        // (The tab went to another site.)
+    }
+    const url = new URL(location.href);
+    url.searchParams.delete("book");
+    url.hash = `open=${key}`;
+    const open = () => {
+        const win = window.open(url.href, "_blank");
+        if (win) linkedTabs.set(id, { win, key, stamp, at: Date.now(), edits: 0, taken: 0 });
+        return !!win;
+    };
+    return open() ? null : { name: from.name, shown: false, go: open };
 }
 
 // ---------------------------------------------------------------------------- saving
@@ -2716,7 +3267,8 @@ function savedBytes(): Promise<Uint8Array> | null {
 
 /**
  * Saves the workbook. `byMacro`: the program asked (`ThisWorkbook.Save`): written back over its
- * file when the browser can, else downloaded (no dialog in the middle of a macro).
+ * file when the page has it, else left unsaved for the user to save (neither a download nor a
+ * dialog nobody asked for).
  */
 async function saveBook(as = false, byMacro = false) {
     if (ending) await ending;
@@ -2740,7 +3292,12 @@ async function saveBook(as = false, byMacro = false) {
         // (Chosen first: the dialog opens only right after what the user did, and the file of a
         // workbook the program changed takes a while to come from its worker.)
         let handle = as || renamed ? null : book.handle;
-        if (!handle && picker && !byMacro) {
+        if (!handle && byMacro) {
+            setDirty(true);
+            toast(t(`${of.name} はまだファイルに保存していません。残すときは［保存］を押してください。`, `${of.name} is not saved to a file yet: press Save to keep it.`));
+            return;
+        }
+        if (!handle && picker) {
             // (A workbook without macros, as a blank one, is saved as .xlsx first.)
             const xlsm = { description: t("Excel マクロ有効ブック", "Excel Macro-Enabled Workbook"), accept: { [XLSM]: [".xlsm"] } };
             const xlsx = { description: t("Excel ブック", "Excel Workbook"), accept: { [XLSX]: [".xlsx"] } };
@@ -2770,6 +3327,7 @@ async function saveBook(as = false, byMacro = false) {
                 await w.close();
                 of.handle = handle;
                 of.name = handle.name;
+                if (of.linked) of.savedStamp = stampOf(await handle.getFile());
                 void addRecent(handle);
             } else {
                 download(of.name, bytes, /\.xlsx$/i.test(of.name) ? XLSX : XLSM);
@@ -3244,15 +3802,25 @@ async function main() {
         e.preventDefault();
         void openFile(file);
     });
-    // A workbook handed over by the page of another version (it was packed by this one).
+    (window as LinkedWindow).rasShowPlace = (key, to) => {
+        if (!book || book.linked !== key) return false;
+        showPlace(to);
+        return true;
+    };
+    (window as LinkedWindow).rasSavedStamp = (key) => (book?.linked === key ? book.savedStamp : undefined);
+    (window as LinkedWindow).rasContent = (key, edits) => (book?.linked === key && book.edits !== edits ? { edits: book.edits, unsaved: dirty, bytes: current() } : null);
+    (window as LinkedWindow).rasOpenHanded = (key, next, taken) => {
+        if (!book || book.linked !== key || (dirty && !book.handedUnsaved && book.edits !== taken)) return false;
+        dirty = false;
+        void openHanded(next);
+        return true;
+    };
+    // A workbook handed over by the page of another version (it was packed by this one), or by
+    // the page a link to it was followed in.
     const handed = /^#open=([\w-]+)$/.exec(location.hash);
     if (handed) {
         window.history.replaceState(null, "", location.pathname + location.search);
-        const got = await takeHandedOver(handed[1]);
-        if (got) {
-            await openFile(new File([got.bytes as Uint8Array<ArrayBuffer>], got.name), got.handle);
-            toast(t(`このブックは RAS ${book?.web.ras ?? ""} で書き込まれているため、RAS ${rasVersion()} のページで開きました。`, `This workbook was written by RAS ${book?.web.ras ?? ""}: it was opened in the page of RAS ${rasVersion()}.`));
-        }
+        await openHanded(handed[1]);
     }
     // The workbook opened from the system (an installed page's file handler).
     const launch = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
