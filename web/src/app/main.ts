@@ -405,6 +405,24 @@ function busyOff() {
     busyCount = Math.max(0, busyCount - 1);
     if (!busyCount) $("busy").hidden = true;
 }
+/**
+ * The page opened with a workbook (a link's, or a file of the system): the home is hidden and the
+ * circle shown alone, from the page's first paint (app/index.html sets the class) until the
+ * workbook is read, or cannot be (then the home).
+ */
+const OPENING = "opening";
+function startOpening() {
+    document.documentElement.classList.add(OPENING);
+    $("busy-text").textContent = t("ブックを開いています…", "Opening the workbook…");
+}
+function endOpening() {
+    document.documentElement.classList.remove(OPENING);
+    // (Reloaded, the page is not given the file again: the home at once.)
+    const url = new URL(location.href);
+    if (!url.searchParams.has("launch")) return;
+    url.searchParams.delete("launch");
+    window.history.replaceState(window.history.state, "", url);
+}
 /** Once what was shown is painted (before a task that keeps the page's thread). */
 const painted = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 /** `task` run with the circle shown (painted first). */
@@ -652,6 +670,7 @@ async function readFile(file: File, handle: FileSystemFileHandle | null) {
     dirty = false;
     $("output").textContent = "";
     $("welcome").hidden = true;
+    endOpening();
     $("book-frames").hidden = false;
     renderTitle();
     renderBook();
@@ -721,11 +740,15 @@ async function keepHanded(handed: Handed): Promise<string> {
     return key;
 }
 
+/** The page is being left for another version's (`handOver`): the circle stays until then. */
+let leaving = false;
+
 /** A workbook handed to another version's page (`page`, from app/): kept for it (same origin), then that page opened. False if it cannot be. */
 async function handOver(page: string, name: string, bytes: Uint8Array, handle: FileSystemFileHandle | null): Promise<boolean> {
     try {
         const key = await keepHanded({ name, bytes, handle });
         dirty = false;
+        leaving = true;
         location.assign(`app/${page}${location.search}#open=${key}`);
         return true;
     } catch {
@@ -3684,6 +3707,37 @@ async function openRecent(r: Recent) {
     await openFile(file, r.handle);
 }
 
+/** How long a page opened for a file of the system waits for it before it shows the home (ms). */
+const LAUNCH_WAIT = 3000;
+
+/**
+ * The workbooks opened from the system (an installed page's file handler), each once the page can
+ * read it (`ready`). Asked for as the page starts, so that the home is not shown meanwhile.
+ */
+function takeLaunched(ready: Promise<void>) {
+    const launch = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
+    const expected = new URLSearchParams(location.search).get("launch") === "file";
+    const none = () => {
+        if (expected) endOpening();
+    };
+    if (!launch) return none();
+    const timer = setTimeout(none, LAUNCH_WAIT);
+    launch.setConsumer(async (p) => {
+        clearTimeout(timer);
+        const handle = p.files[0];
+        if (!handle) return none();
+        if (!book) startOpening();
+        await ready;
+        try {
+            await openFile(await handle.getFile(), handle);
+        } catch (e) {
+            toast(t(`${handle.name} を開けません: ${(e as Error).message}`, `Cannot open ${handle.name}: ${(e as Error).message}`));
+        } finally {
+            if (!leaving) endOpening();
+        }
+    });
+}
+
 /** The page cross-origin isolated by sw.js (which also gives the worker its policy). */
 async function isolate() {
     if (crossOriginIsolated || !("serviceWorker" in navigator) || !window.isSecureContext) return;
@@ -3702,7 +3756,16 @@ async function isolate() {
 
 async function main() {
     translatePage();
+    if (document.documentElement.classList.contains(OPENING)) startOpening();
     void isolate();
+    let ready = () => {};
+    takeLaunched(new Promise((resolve) => (ready = resolve)));
+    // (Back to this page from the one the workbook was handed to, kept as it was left.)
+    window.addEventListener("pageshow", (e) => {
+        if (!e.persisted) return;
+        leaving = false;
+        endOpening();
+    });
     const response = fetch(versioned("ras_wasm_bg.wasm"));
     wasmModule = await (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(response) : response.then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)));
     await init({ module_or_path: wasmModule });
@@ -3820,19 +3883,19 @@ async function main() {
     const handed = /^#open=([\w-]+)$/.exec(location.hash);
     if (handed) {
         window.history.replaceState(null, "", location.pathname + location.search);
-        await openHanded(handed[1]);
+        try {
+            await openHanded(handed[1]);
+        } finally {
+            if (!leaving) endOpening();
+        }
     }
-    // The workbook opened from the system (an installed page's file handler).
-    const launch = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
-    launch?.setConsumer(async (p) => {
-        const handle = p.files[0];
-        if (handle) await openFile(await handle.getFile(), handle);
-    });
+    ready();
     window.addEventListener("beforeunload", (e) => {
         if (dirty) e.preventDefault();
     });
 }
 
 main().catch((e) => {
+    endOpening();
     notice(t(`ページを開始できませんでした: ${String((e as Error).message || e)}`, `Could not start the page: ${String((e as Error).message || e)}`), "error");
 });

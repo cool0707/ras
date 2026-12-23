@@ -406,6 +406,18 @@
 .busy[hidden] {
     display: none;
 }
+/* The page opened with a workbook, until it is read: the circle alone, not the home behind it. */
+.opening .welcome {
+    visibility: hidden;
+}
+.opening .busy {
+    /* (Over style.css's [hidden]: from the first paint, before the page's script.) */
+    display: flex !important;
+    background: var(--panel);
+}
+.opening .busy-box {
+    box-shadow: none;
+}
 /* (Not over a dialog or a form of the macros: the program waits for them.) */
 body:has(dialog[open]) .busy,
 body:has(.form-layer > *) .busy {
