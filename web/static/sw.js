@@ -44,7 +44,7 @@ async function keep(request, response) {
     await cache.put(request, response);
 }
 
-/** The network's response, else the one kept (offline). */
+/** The network's response, else the one kept (offline; a page whatever its parameters, `?launch=file`, `?book=`). */
 async function load(event) {
     const request = event.request;
     try {
@@ -52,7 +52,7 @@ async function load(event) {
         if (request.method === "GET" && response.ok && response.type === "basic" && !request.headers.has("range")) event.waitUntil(keep(request, response.clone()).catch(() => {}));
         return response;
     } catch (e) {
-        const kept = request.method === "GET" ? await caches.match(request) : undefined;
+        const kept = request.method === "GET" ? await caches.match(request, { ignoreSearch: request.mode === "navigate" }) : undefined;
         if (!kept) throw e;
         return kept;
     }

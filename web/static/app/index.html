@@ -18,6 +18,9 @@
 <meta name="theme-color" content="#2b2b2b" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="webapp.css">
+<!-- Opened with a workbook (handed by another page, `#open=`, or a file of the system, the manifest's
+     `?launch=file`): the home is not drawn, the circle is, from the first paint (main.ts: `endOpening`). -->
+<script>if (/^#open=/.test(location.hash) || /[?&]launch=file\b/.test(location.search)) document.documentElement.classList.add("opening");</script>
 </head>
 <body class="webapp">
 <!-- The title bar, as Excel's: the logo and the workbook's name, of the ribbon's gray. What
