@@ -50,6 +50,8 @@
             const pe = pointsEdit;
             remember({ pickObj: { sheet: view.sheet.name, keys: [keyOf(pe.obj)], points: pe.sel, more: pe.more, kinds: {} } });
         }
+        // (A picture being cropped: the same.)
+        if (cropEdit && view) remember({ pickObj: { sheet: view.sheet.name, keys: [keyOf(cropEdit.obj)], crop: true } });
         setBusy(true);
         vscode.postMessage({ type, near: nearRows() });
     }

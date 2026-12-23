@@ -6,9 +6,11 @@
 //! is refused, with why, as `patch` refuses it on a file.
 
 use umya_spreadsheet::drawingml::sizes::Sizes;
+use umya_spreadsheet::structs::drawing::SourceRectangle;
 use umya_spreadsheet::structs::drawing::spreadsheet::{
-    AddError, AddObject, EditAsValues, EditError, Effect as DrawnEffect, NewObject, ObjectEdit,
-    ObjectName, ObjectPlace, Order as DrawnOrder, TextFont, Which, picture_info,
+    AddError, AddObject, DrawingAnchor, DrawingItem, EditAsValues, EditError,
+    Effect as DrawnEffect, GroupItem, GroupShape, NewObject, ObjectEdit, ObjectName, ObjectPlace,
+    Order as DrawnOrder, Picture, TextFont, Which, WorksheetDrawing, picture_info,
 };
 use umya_spreadsheet::structs::{
     ControlDefaults, ControlEdit, ControlError, ControlFormat, NewActiveX, NewFormControl,
@@ -297,6 +299,9 @@ impl Book {
                     None => Which::Name(&name),
                 };
                 let sheet = ws.name().to_string();
+                if let Some(crop) = change.crop.filter(|_| !change.delete) {
+                    crop_picture(ws.worksheet_drawing_mut(), id, &name, crop)?;
+                }
                 ws.worksheet_drawing_mut()
                     .edit_object(s, which, &edit)
                     .map_err(|e| edit_failed(&e, &sheet, &name, change))?;
@@ -1071,6 +1076,87 @@ fn order_of(o: Order) -> DrawnOrder {
     }
 }
 
+/// トリミング: the picture of the drawing (by its id, else by its name) cropped by `crop` (left,
+/// top, right, bottom; percent of the picture, None: what it has stays), in its `srcRect`.
+fn crop_picture(
+    d: &mut WorksheetDrawing,
+    id: Option<ObjectId>,
+    name: &str,
+    crop: [Option<f64>; 4],
+) -> Result<()> {
+    let is_it = |p: &Picture| {
+        let pr = p
+            .non_visual_picture_properties()
+            .non_visual_drawing_properties();
+        id.map_or_else(|| pr.name() == name, |id| pr.id() == id.0)
+    };
+    let mut cropped = false;
+    for item in d.items_mut() {
+        let anchors: Vec<&mut DrawingAnchor> = match item {
+            DrawingItem::Anchor(a) => vec![a],
+            DrawingItem::Alternate(a) => a.anchors_mut().collect(),
+        };
+        for a in anchors {
+            if let Some(p) = a.picture_mut().filter(|p| is_it(p)) {
+                set_crop(p, name, crop)?;
+                cropped = true;
+            } else if id.is_some()
+                && let Some(g) = a.group_shape_mut()
+                && let Some(p) = picture_in(g, &is_it)
+            {
+                // (One of a group: found by its id alone, as the other edits find it.)
+                set_crop(p, name, crop)?;
+                cropped = true;
+            }
+        }
+        if cropped {
+            return Ok(());
+        }
+    }
+    Err(ras_i18n::trf!(
+        "`{name}` は画像ではないため、トリミングできません",
+        "`{name}` is not a picture, so it cannot be cropped"
+    ))
+}
+
+/// The picture of a group (or of a group in it) that `is_it`.
+fn picture_in<'a>(
+    g: &'a mut GroupShape,
+    is_it: &dyn Fn(&Picture) -> bool,
+) -> Option<&'a mut Picture> {
+    g.items_mut().iter_mut().find_map(|item| match item {
+        GroupItem::Picture(p) => is_it(p).then_some(&mut **p),
+        GroupItem::Group(g) => picture_in(g, is_it),
+        _ => None,
+    })
+}
+
+fn set_crop(p: &mut Picture, name: &str, crop: [Option<f64>; 4]) -> Result<()> {
+    let fill = p.blip_fill_mut();
+    let mut rect = fill.source_rectangle().cloned().unwrap_or_default();
+    let now = [rect.l(), rect.t(), rect.r(), rect.b()]
+        .map(|v| v.map_or(0.0, crate::view::drawing::fraction_of) * 100.0);
+    let new: [f64; 4] = std::array::from_fn(|i| crop[i].unwrap_or(now[i]));
+    if new[0] + new[2] >= 100.0 || new[1] + new[3] >= 100.0 {
+        return Err(ras_i18n::trf!(
+            "`{name}` のトリミングは、左と右、上と下の合計をそれぞれ 100% 未満にしてください",
+            "Cropping `{name}`: the left and the right, and the top and the bottom, must add up to less than 100%"
+        ));
+    }
+    // (In 1/1000 percent; 0 as the attribute left out would mean, which Excel writes too.)
+    let of = |i: usize| ((new[i] * 1000.0).round() as i64).to_string();
+    rect.set_l(of(0));
+    rect.set_t(of(1));
+    rect.set_r(of(2));
+    rect.set_b(of(3));
+    fill.set_source_rectangle(if new == [0.0; 4] {
+        SourceRectangle::default()
+    } else {
+        rect
+    });
+    Ok(())
+}
+
 /// What an `object` edit changes of the control `name` (number `shape`), as the model's edits
 /// of the controls take it; refused, as `patch` refuses it, when it changes what a control does
 /// not have (a fill, a line, a rotation...).
@@ -1091,6 +1177,7 @@ fn control_edit(
         rotation: None,
         flip_h: None,
         flip_v: None,
+        crop: None,
         adjust: None,
         freeform: None,
         order,
@@ -1228,6 +1315,8 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
         rotation,
         flip_h,
         flip_v,
+        // (Made by `crop_picture`.)
+        crop: _,
         adjust,
         freeform,
         order,
@@ -1355,6 +1444,9 @@ fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
 mod tests {
     use super::*;
 
+    /// A picture of one pixel.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
+
     /// The drawing of the first sheet of `bytes`.
     fn drawing(bytes: &[u8]) -> String {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -1365,6 +1457,63 @@ mod tests {
         )
         .unwrap();
         xml
+    }
+
+    /// A picture cropped (トリミング): its `srcRect`, which the page draws it by; the sides not
+    /// given stay, `null` takes it away; what is not a picture is refused.
+    #[test]
+    fn a_picture_is_cropped() {
+        let mut b = Book::new_book();
+        let edit = |b: &mut Book, e: serde_json::Value| b.edit_objects(0, &e);
+        edit(&mut b, serde_json::json!([
+            { "op": "picture", "data": PNG, "at": "B2", "name": "写真", "width": 100, "height": 50 },
+            { "op": "shape", "shape": "rect", "name": "四角", "at": "B8", "width": 40, "height": 40 },
+        ])).unwrap();
+        edit(&mut b, serde_json::json!({ "op": "object", "name": "写真", "at": "C2", "width": 50, "height": 50, "crop": { "left": 12.5, "right": 37.5 } })).unwrap();
+        let xml = drawing(&b.to_bytes().unwrap());
+        assert!(
+            xml.contains(r#"<a:srcRect t="0" l="12500" r="37500" b="0"/>"#),
+            "{xml}"
+        );
+        // (Read again from the file.)
+        let mut b = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        edit(
+            &mut b,
+            serde_json::json!({ "op": "object", "name": "写真", "crop": { "top": 20 } }),
+        )
+        .unwrap();
+        let xml = drawing(&b.to_bytes().unwrap());
+        assert!(
+            xml.contains(r#"<a:srcRect t="20000" l="12500" r="37500" b="0"/>"#),
+            "{xml}"
+        );
+        for (e, why) in [
+            (
+                serde_json::json!({ "op": "object", "name": "写真", "crop": { "left": 70 } }),
+                "100%",
+            ),
+            (
+                serde_json::json!({ "op": "object", "name": "写真", "crop": { "left": 100 } }),
+                "100",
+            ),
+            (
+                serde_json::json!({ "op": "object", "name": "写真", "crop": { "middle": 1 } }),
+                "middle",
+            ),
+            (
+                serde_json::json!({ "op": "object", "name": "四角", "crop": { "left": 10 } }),
+                "画像ではない",
+            ),
+        ] {
+            let err = edit(&mut b, e).unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+        }
+        edit(
+            &mut b,
+            serde_json::json!({ "op": "object", "name": "写真", "crop": null }),
+        )
+        .unwrap();
+        assert!(drawing(&b.to_bytes().unwrap()).contains("<a:srcRect/>"));
     }
 
     #[test]

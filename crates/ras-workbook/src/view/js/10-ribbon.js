@@ -561,6 +561,7 @@
         forward: '<path d="M5 9.5H2.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1V5"/><rect x="6.5" y="6.5" width="8" height="8" rx="1" fill="currentColor"/>',
         backward: '<rect x="1.5" y="1.5" width="8" height="8" rx="1"/><path d="M10.5 6.5h3a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-3h4z" fill="currentColor"/>',
         rotate: '<path d="M13.5 8.5a5.5 5.5 0 1 1-1.6-3.9"/><path d="M12.5 1.5V5H9"/>',
+        crop: '<path d="M4 1v11h11M1 4h11v11"/>',
         editShape: '<path d="M3 13C4 6 10 11 13 3"/><rect x="1.5" y="11.5" width="3" height="3" rx=".5" fill="currentColor"/><rect x="11.5" y="1.5" width="3" height="3" rx=".5" fill="currentColor"/><rect x="6.5" y="7.5" width="3" height="3" rx=".5" style="fill: var(--surface, #fff)"/>',
         selectionPane: '<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M9.5 1.5v13M11.5 4.5h1M11.5 7h1M11.5 9.5h1"/><path d="M3.5 4.5 7 8.2l-1.6.3.9 2-1 .4-.9-2L3.5 10z" fill="currentColor"/>',
         align: '<path d="M2.5 1.5v13"/><rect x="2.5" y="3.5" width="10" height="3" rx="1"/><rect x="2.5" y="9.5" width="7" height="3" rx="1"/>',
@@ -1826,6 +1827,23 @@
         // サイズ: the height and the width (cm, as Excel shows them in Japanese).
         group(shapeTab, T("サイズ", "Size"));
         launcher(T("書式設定: 右に図形・コントロールの書式設定を表示します", "Format: shows the formatting of shapes and controls at the right"), () => openPane("format", "height"));
+        button("crop", {
+            icon: "crop",
+            label: T("トリミング", "Crop"),
+            large: true,
+            split: true,
+            edits: true,
+            title: T("トリミング: 画像の周りの不要な部分を隠します。黒いハンドルのドラッグで範囲を、画像のドラッグで見える部分を変えます（Esc か Enter で終わり）", "Crop: hides the parts of a picture you do not need. Drag the black handles to change the area, drag the picture to change what shows in it (Esc or Enter to end)"),
+            moreTitle: T("トリミングのオプション", "Crop options"),
+            act: () => (cropEdit ? endCrop() : cropPicture(selectedObj)),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "crops");
+                const obj = selectedObj;
+                item(pop, T("トリミング", "Crop"), () => (cropEdit ? endCrop() : cropPicture(obj)));
+                item(pop, T("トリミングの解除", "Remove Crop"), () => uncropPicture(obj)).disabled = !obj || !obj.crop;
+            },
+        });
+        tools.crop.parentNode.hidden = true;
         stack().classList.add("sizes");
         for (const [key, iconName, label] of [["objHeight", "height", T("図形の高さ", "Shape Height")], ["objWidth", "width", T("図形の幅", "Shape Width")]]) {
             row();

@@ -122,6 +122,8 @@
     let selectedObj = null;
     // The points of a freeform being edited (頂点の編集: `editPoints`).
     let pointsEdit = null;
+    // The picture being cropped (トリミング: `cropPicture`).
+    let cropEdit = null;
     // The other objects selected with it (Ctrl or Shift and a click), as Excel selects several.
     let others = [];
     let activeTd = null;
@@ -152,6 +154,7 @@
 
     function clearSelection() {
         pointsEdit = null;
+        cropEdit = null;
         for (const box of [selected, ...others.map((o) => o.box)]) unmark(box);
         selected = null;
         selectedObj = null;
@@ -370,6 +373,7 @@
         box.classList.remove("on");
         box.classList.remove("framed");
         box.classList.remove("pointsdrag");
+        box.classList.remove("cropping");
         for (const f of box.querySelectorAll(".objframe")) f.remove();
     }
     function showObjectName() {

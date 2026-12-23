@@ -455,6 +455,15 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .ptvertex.on { background: #fff; border-color: #000; }
 .ptcontrol { background: #fff; border: calc(1px * var(--pz, 1)) solid #000; border-radius: 50%; }
 .obj.pointsdrag > :not(.objframe) { opacity: .35; }
+/* A picture being cropped (トリミング): the whole of it, half seen, what is left of it, and its
+   black handles. */
+.obj.cropping > :not(.objframe) { visibility: hidden; }
+.objframe.crop { outline: 0; box-shadow: none; }
+.cropimg { position: absolute; }
+.cropimg.back { opacity: .4; pointer-events: auto; cursor: move; }
+.cropimg img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cropshown { position: absolute; overflow: hidden; }
+.cropwin { position: absolute; pointer-events: auto; cursor: move; outline: calc(1px * var(--pz, 1)) solid #000; }
 /* The text of a shape being typed in it. */
 .obj.typing { cursor: text; }
 .stedit { position: absolute; inset: 0; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; font: 11pt "Yu Gothic", Meiryo, sans-serif; line-height: 1.2; }
@@ -475,6 +484,7 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .objhandle.n, .objhandle.s { cursor: ns-resize; }
 .objhandle.e, .objhandle.w { cursor: ew-resize; }
 .objhandle.adj { width: calc(12px * var(--pz, 1)); height: calc(12px * var(--pz, 1)); margin: calc(-6px * var(--pz, 1)) 0 0 calc(-6px * var(--pz, 1)); background: #ffd23f; border-color: #8a6100; cursor: default; }
+.objhandle.crop { background: #000; border: calc(1px * var(--pz, 1)) solid #fff; border-radius: 0; }
 .objghost.adj { border: 0; overflow: visible; }
 .objghost.adj svg { left: 0; top: 0; }
 .objghost.adj path { fill: none; stroke: var(--accent); stroke-width: calc(1px * var(--pz, 1)); stroke-dasharray: calc(4px * var(--pz, 1)) calc(3px * var(--pz, 1)); }

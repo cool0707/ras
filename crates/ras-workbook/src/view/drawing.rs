@@ -252,6 +252,8 @@ pub struct Obj {
     pub element: &'static str,
     pub rot: f64,
     pub flip: (bool, bool),
+    /// トリミング of a picture (`crop_of`; None: not cropped, or not a picture).
+    pub crop: Option<[f64; 4]>,
     /// A form control's settings, for the grid's コントロールの書式設定: `type` (CheckBox, ...),
     /// `link`, `items`, `checked`, `val`, `min`, `max`, `inc`, `page`.
     pub form: Option<serde_json::Value>,
@@ -307,6 +309,7 @@ impl Obj {
             element,
             rot: 0.0,
             flip: (false, false),
+            crop: None,
             form: None,
             adjust: None,
             prst: None,
@@ -640,6 +643,7 @@ fn anchor_object(
                 element: "graphicFrame",
                 rot: 0.0,
                 flip: (false, false),
+                crop: None,
                 form: None,
                 adjust: None,
                 prst: None,
@@ -671,6 +675,7 @@ fn anchor_object(
                 element: "graphicFrame",
                 rot: 0.0,
                 flip: (false, false),
+                crop: None,
                 form: None,
                 adjust: None,
                 prst: None,
@@ -720,6 +725,7 @@ fn anchor_object(
             },
             rot: xfrm(obj).map_or(0.0, |x| x.rot),
             flip: xfrm(obj).map_or((false, false), |x| (x.flip_h, x.flip_v)),
+            crop: (obj.name() == "pic").then(|| crop_of(obj)).flatten(),
             form: None,
             adjust: matches!(obj.name(), "sp" | "cxnSp")
                 .then(|| adjust_of(obj))
@@ -1261,6 +1267,27 @@ fn group_html(ctx: &Ctx, g: Element<'_>, x: &Xfrm, w: f64, h: f64) -> String {
     out
 }
 
+/// A percentage of DrawingML as a fraction: in 1/1000 percent (`25000`), or as ISO 29500 strict
+/// writes it (`25%`).
+pub(crate) fn fraction_of(v: &str) -> f64 {
+    let v = v.trim();
+    let f = match v.strip_suffix('%') {
+        Some(p) => p.parse::<f64>().map(|x| x / 100.0),
+        None => v.parse::<f64>().map(|x| x / 100_000.0),
+    };
+    f.ok().filter(|x| x.is_finite()).unwrap_or(0.0)
+}
+
+/// トリミング of a picture (the `srcRect` of its `blipFill`): how much is cut off at the left, the
+/// top, the right and the bottom, as fractions of the picture (less than 0: the box is larger
+/// than the picture there). None when it is not cropped (or nothing would be left).
+fn crop_of(pic: Element<'_>) -> Option<[f64; 4]> {
+    let r = pic.child("blipFill")?.child("srcRect")?;
+    let crop = ["l", "t", "r", "b"].map(|k| r.attr(k).map_or(0.0, fraction_of));
+    let left = (1.0 - crop[0] - crop[2]).min(1.0 - crop[1] - crop[3]);
+    (crop != [0.0; 4] && left > 1e-6).then_some(crop)
+}
+
 fn picture_html(ctx: &Ctx, pic: Element<'_>, x: &Xfrm) -> String {
     // An SVG picture is a PNG fallback in a:blip with the SVG itself in the blip's extension
     // (asvg:svgBlip); use the SVG so that it stays sharp.
@@ -1283,7 +1310,22 @@ fn picture_html(ctx: &Ctx, pic: Element<'_>, x: &Xfrm) -> String {
     } else {
         String::new()
     };
-    picture_of(ctx, &part, data, &flip)
+    let Some([l, t, r, b]) = crop_of(pic) else {
+        return picture_of(ctx, &part, data, &flip);
+    };
+    // Cropped: the whole picture so large that what is left of it fills the box, which cuts off
+    // the rest. (The box is flipped, not the picture in it: what is cut off is said of the
+    // picture as it is.)
+    let (w, h) = (1.0 - l - r, 1.0 - t - b);
+    let pct = |v: f64| n(v * 100.0);
+    format!(
+        "<div class=\"crop\" style=\"position:absolute;inset:0;overflow:hidden;{flip}\"><div style=\"position:absolute;left:{}%;top:{}%;width:{}%;height:{}%\">{}</div></div>",
+        pct(-l / w),
+        pct(-t / h),
+        pct(1.0 / w),
+        pct(1.0 / h),
+        picture_of(ctx, &part, data, "")
+    )
 }
 
 /// An `<img>` filling its box for the picture `part`, or a box saying that it cannot be shown.
@@ -2562,6 +2604,28 @@ mod tests {
         assert!(picture_html(&ctx, pic, &Xfrm::default()).contains("data-img=\"1\""));
         assert_eq!(images.borrow().list.len(), 2);
         assert_eq!(images.borrow().list[1], "data:image/png;base64,UE5H");
+        // Cropped: the picture larger than its box, by what is cut off; the box flipped.
+        let pic = parse(
+            br#"<xdr:pic xmlns:xdr="x" xmlns:a="a" xmlns:r="r"><xdr:blipFill><a:blip r:embed="rId1"/><a:srcRect l="25000" t="10%" r="25000"/></xdr:blipFill></xdr:pic>"#,
+        )
+        .unwrap();
+        assert_eq!(crop_of(pic), Some([0.25, 0.1, 0.25, 0.0]));
+        let flipped = Xfrm {
+            flip_h: true,
+            ..Default::default()
+        };
+        let html = picture_html(&ctx, pic, &flipped);
+        assert!(
+            html.starts_with("<div class=\"crop\" style=\"position:absolute;inset:0;overflow:hidden;transform:scale(-1,1);\"><div style=\"position:absolute;left:-50%;top:-11.111%;width:200%;height:111.111%\"><img "),
+            "{html}"
+        );
+        // Not cropped (as Excel writes most pictures), or by all of it: as it is.
+        for rect in ["<a:srcRect/>", r#"<a:srcRect l="50000" r="50000"/>"#] {
+            let xml = format!(
+                r#"<xdr:pic xmlns:xdr="x" xmlns:a="a" xmlns:r="r"><xdr:blipFill><a:blip r:embed="rId1"/>{rect}</xdr:blipFill></xdr:pic>"#
+            );
+            assert_eq!(crop_of(parse(xml.as_bytes()).unwrap()), None);
+        }
         // An SVG that says how to fit is kept as it is.
         let keep = br#"<svg viewBox="0 0 1 1" preserveAspectRatio="xMidYMid"/>"#;
         assert_eq!(svg_stretched(keep), keep.to_vec());
