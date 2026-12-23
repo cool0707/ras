@@ -621,6 +621,10 @@ pub struct ObjectChange {
     pub rotation: Option<f64>,
     pub flip_h: Option<bool>,
     pub flip_v: Option<bool>,
+    /// トリミング of a picture (its `srcRect`): how much of the picture is cut off at the left,
+    /// the top, the right and the bottom, in percent of its width or height (None in them: what
+    /// it has stays). The box of the picture stays as it is unless it is given too.
+    pub crop: Option<[Option<f64>; 4]>,
     /// The adjust values of a preset shape (`a:avLst` of its `prstGeom`: `adj`, `adj1`, ...),
     /// as its 調整ハンドル change them; the others it has stay.
     pub adjust: Option<Vec<(String, i64)>>,
@@ -2031,6 +2035,27 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     }
                     Some(_) => return Err(ras_i18n::tr!("`adjust` は調整値の名前と値（{\"adj\": 25000} など）で指定してください", "`adjust` takes names of adjustment values and their values ({\"adj\": 25000}, etc.)").into()),
                 };
+                let crop = match o.get("crop") {
+                    None => None,
+                    // (Not cropped any more.)
+                    Some(Json::Null) => Some([Some(0.0); 4]),
+                    Some(Json::Object(m)) if !m.is_empty() => {
+                        let mut sides = [None; 4];
+                        for (k, v) in m {
+                            let i = ["left", "top", "right", "bottom"]
+                                .iter()
+                                .position(|s| s == k)
+                                .ok_or_else(|| ras_i18n::trf!("`crop` の `{k}` は指定できません（left / top / right / bottom）", "`{k}` of `crop` is not allowed (left / top / right / bottom)"))?;
+                            let x = v
+                                .as_f64()
+                                .filter(|x| (-1000.0..100.0).contains(x))
+                                .ok_or_else(|| ras_i18n::trf!("`crop` の `{k}` は 100 未満の数（画像の幅・高さに対する %）で指定してください", "`{k}` of `crop` must be a number less than 100 (% of the picture's width or height)"))?;
+                            sides[i] = Some(x);
+                        }
+                        Some(sides)
+                    }
+                    Some(_) => return Err(ras_i18n::tr!("`crop` は {\"left\": 10, \"top\": 0, \"right\": 25, \"bottom\": 0}（画像の幅・高さに対する %）か null で指定してください", "Write `crop` like {\"left\": 10, \"top\": 0, \"right\": 25, \"bottom\": 0} (% of the picture's width or height), or null").into()),
+                };
                 let order = match text("order").as_deref() {
                     None => None,
                     Some("front") => Some(Order::Front),
@@ -2231,6 +2256,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     rotation: number("rotation", 1e6)?,
                     flip_h: o.get("flipH").and_then(Json::as_bool),
                     flip_v: o.get("flipV").and_then(Json::as_bool),
+                    crop,
                     adjust,
                     freeform: freeform_paths(o.get("paths"))?,
                     order,
@@ -2255,7 +2281,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     page: int_of(o, "page")?,
                 };
                 if change == (ObjectChange { shape, id, ..Default::default() }) {
-                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`gradient`・`lineDash`・`softEdge`・`bevel`、図形の文字の `font`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`hidden`、`macro`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `gradient`, `lineDash`, `softEdge`, `bevel`, a shape's text's `font`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `hidden`, `macro`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
+                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`gradient`・`lineDash`・`softEdge`・`bevel`、図形の文字の `font`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`crop`、`adjust`、`order`、`hidden`、`macro`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `gradient`, `lineDash`, `softEdge`, `bevel`, a shape's text's `font`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `crop`, `adjust`, `order`, `hidden`, `macro`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
                 }
                 Op::Object { sheet, name, find, change: Box::new(change) }
             }

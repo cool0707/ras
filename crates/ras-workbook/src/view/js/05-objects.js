@@ -122,6 +122,8 @@
         } finally {
             listPicking = false;
         }
+        // (Being cropped: it goes on.)
+        if (p.crop && !rest.length) cropPicture(found[0]);
         // (Its points being edited: the edit goes on, the point selected still so.)
         if (p.points !== undefined && !rest.length) {
             editPoints(found[0]);
@@ -694,6 +696,165 @@
             unmark(obj.box);
             mark(obj.box, obj);
         }
+    }
+    // ---- トリミング: the picture selected cropped, as Excel crops it: the whole picture seen
+    // faintly around what is left of it, black handles at the sides and corners of what is left
+    // (dragged, they cut off more or less of the picture), and the picture itself dragged under
+    // it. `cropEdit`: { obj, w, h (the picture's box when it was begun), full (the box of the whole
+    // picture), win (the box of what is left) }, the boxes { x, y, w, h } in px of the picture's
+    // box before it is turned, as they are seen (a flipped picture's sides are changed over).
+    // Each change is put at once (and undone one by one, the edit going on).
+    const canCrop = (obj) => movable(obj) && obj.el === "pic" && !!obj.box && !!obj.box.querySelector("img[data-img]");
+    // What is cut off (left, top, right, bottom; of the picture as it is) as it is seen, and back.
+    const cropFlipped = (obj, [l, t, r, b]) => {
+        if (obj.flipH) [l, r] = [r, l];
+        if (obj.flipV) [t, b] = [b, t];
+        return [l, t, r, b];
+    };
+    function cropOf(obj) {
+        const { w, h } = boxOfObject(obj.box);
+        const [l, t, r, b] = cropFlipped(obj, obj.crop || [0, 0, 0, 0]);
+        const [fw, fh] = [w / (1 - l - r), h / (1 - t - b)];
+        return { obj, w, h, full: { x: -l * fw, y: -t * fh, w: fw, h: fh }, win: { x: 0, y: 0, w, h } };
+    }
+    function cropPicture(obj) {
+        if (!canCrop(obj) || !editable || busy) return;
+        const { w, h } = boxOfObject(obj.box);
+        if (!(w > 0 && h > 0)) return;
+        if (!isSelected(obj) || others.length) selectObject(obj.box, obj);
+        pointsEdit = null;
+        cropEdit = cropOf(obj);
+        unmark(obj.box);
+        mark(obj.box, obj);
+        refreshShapeTools();
+    }
+    function endCrop() {
+        if (!cropEdit) return;
+        const obj = cropEdit.obj;
+        cropEdit = null;
+        if (obj.box && isSelected(obj)) {
+            unmark(obj.box);
+            mark(obj.box, obj);
+        }
+        refreshShapeTools();
+    }
+    // トリミングの解除: the whole picture again, as large as what was left of it is drawn.
+    function uncropPicture(obj) {
+        if (!canCrop(obj) || !obj.crop || !editable || busy) return;
+        const c = cropOf(obj);
+        putCrop({ ...c, win: c.full }, !!cropEdit);
+    }
+    // The frame of the picture being cropped (turned as the picture is).
+    function drawCrop(frame) {
+        const obj = cropEdit.obj;
+        frame.classList.add("crop");
+        frame.textContent = "";
+        obj.box.classList.add("cropping");
+        const img = obj.box.querySelector(".shape img[data-img]");
+        const flip = obj.flipH || obj.flipV ? `scale(${obj.flipH ? -1 : 1},${obj.flipV ? -1 : 1})` : "";
+        const whole = (into) => {
+            const d = into.appendChild(el("div", "cropimg"));
+            const copy = d.appendChild(img.cloneNode());
+            copy.style.transform = flip;
+            return d;
+        };
+        const back = whole(frame);
+        back.classList.add("back");
+        const shown = frame.appendChild(el("div", "cropshown"));
+        const front = whole(shown);
+        const win = frame.appendChild(el("div", "cropwin"));
+        const place = () => {
+            const at = (d, x, y, w, h) => Object.assign(d.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+            const { full: f, win: n } = cropEdit;
+            at(back, f.x, f.y, f.w, f.h);
+            at(shown, n.x, n.y, n.w, n.h);
+            at(front, f.x - n.x, f.y - n.y, f.w, f.h);
+            at(win, n.x, n.y, n.w, n.h);
+        };
+        place();
+        back.title = win.title = T("画像（ドラッグで見える部分を変える。Esc か Enter でトリミングの終了）", "The picture (drag to change what shows; Esc or Enter to end cropping)");
+        for (const d of [back, win]) d.addEventListener("mousedown", (e) => dragCrop(e, "pan", place));
+        for (const how of HANDLES) {
+            const d = win.appendChild(el("div", `objhandle crop ${how}`));
+            d.title = T("トリミング ハンドル（ドラッグで範囲を変える）", "Cropping handle (drag to change the area)");
+            d.addEventListener("mousedown", (e) => dragCrop(e, how, place));
+        }
+        // (Not a click on the object, which would select it again.)
+        for (const type of ["click", "dblclick"]) frame.addEventListener(type, (e) => e.stopPropagation());
+    }
+    // A handle, or the picture (`pan`), dragged: put when it is let go.
+    function dragCrop(e, how, place) {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (busy) return;
+        const c = cropEdit;
+        const [full, win] = [{ ...c.full }, { ...c.win }];
+        const turn = ((c.obj.rot || 0) * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+        let moved = false;
+        const onMove = (m) => {
+            if (cropEdit !== c) return;
+            if (!moved && Math.abs(m.clientX - e.clientX) < 3 && Math.abs(m.clientY - e.clientY) < 3) return;
+            moved = true;
+            const z = Z();
+            const [dx, dy] = [(m.clientX - e.clientX) / z, (m.clientY - e.clientY) / z];
+            // (Along the sides of the picture, when it is turned.)
+            const [x, y] = [dx * cos + dy * sin, -dx * sin + dy * cos];
+            if (how === "pan") {
+                // The picture stays over all of what is left (as far as it was).
+                c.full = {
+                    ...full,
+                    x: clamp(full.x + x, Math.min(full.x, win.x + win.w - full.w), Math.max(full.x, win.x)),
+                    y: clamp(full.y + y, Math.min(full.y, win.y + win.h - full.h), Math.max(full.y, win.y)),
+                };
+            } else {
+                // Not past the picture's own sides, nor to nothing.
+                let [l, t, r, b] = [win.x, win.y, win.x + win.w, win.y + win.h];
+                const [minW, minH] = [Math.min(8, win.w), Math.min(8, win.h)];
+                if (how.includes("w")) l = clamp(l + x, Math.min(l, full.x), r - minW);
+                if (how.includes("e")) r = clamp(r + x, l + minW, Math.max(r, full.x + full.w));
+                if (how.includes("n")) t = clamp(t + y, Math.min(t, full.y), b - minH);
+                if (how.includes("s")) b = clamp(b + y, t + minH, Math.max(b, full.y + full.h));
+                c.win = { x: l, y: t, w: r - l, h: b - t };
+            }
+            place();
+        };
+        const onUp = () => {
+            document.removeEventListener("mousemove", onMove, true);
+            document.removeEventListener("mouseup", onUp, true);
+            swallowClick = true;
+            setTimeout(() => (swallowClick = false));
+            if (!moved || cropEdit !== c) return;
+            const back = () => {
+                [c.full, c.win] = [full, win];
+                if (cropEdit === c) place();
+            };
+            if (putCrop(c, true)) undrag = back;
+            else back();
+        };
+        document.addEventListener("mousemove", onMove, true);
+        document.addEventListener("mouseup", onUp, true);
+    }
+    // The picture cropped to `win`, put in the workbook: its box made that of what is left, where
+    // it is seen (turned about its new center), and how much of the picture is cut off. `on`: the
+    // cropping goes on after it.
+    function putCrop(c, on) {
+        const { obj, full, win } = c;
+        if (!view || busy || !movable(obj)) return false;
+        const box = boxOfObject(obj.box);
+        const turn = ((obj.rot || 0) * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const [sx, sy] = [win.x + win.w / 2 - c.w / 2, win.y + win.h / 2 - c.h / 2];
+        const x = box.x + c.w / 2 + sx * cos - sy * sin - win.w / 2;
+        const y = box.y + c.h / 2 + sx * sin + sy * cos - win.h / 2;
+        const cut = [(win.x - full.x) / full.w, (win.y - full.y) / full.h, (full.x + full.w - win.x - win.w) / full.w, (full.y + full.h - win.y - win.h) / full.h];
+        const [left, top, right, bottom] = cropFlipped(obj, cut).map((v) => Math.round(v * 1e5) / 1e3 || 0);
+        const px = (v) => Math.round(v * 100) / 100;
+        pickAfter(keyOf(obj));
+        if (on) remember({ pickObj: { ...saved.pickObj, crop: true } });
+        return postEdit([{ op: "object", sheet: view.sheet.name, ...target(obj), ...anchorOf(Math.max(0, x), Math.max(0, y)), width: px(win.w), height: px(win.h), crop: left || top || right || bottom ? { left, top, right, bottom } : null }]);
     }
     // The end point of a segment (none for a close).
     const segEnd = (seg) => (seg.op === "Z" ? null : seg.pts[seg.pts.length - 1]);
@@ -1317,6 +1478,10 @@
             return;
         }
         if (obj.rot) frame.style.transform = `rotate(${obj.rot}deg)`;
+        if (cropEdit && cropEdit.obj === obj) {
+            drawCrop(frame);
+            return;
+        }
         // A line (a connector): a handle at each of its ends, as Excel has them, and no frame.
         if (isLine(obj)) {
             frame.classList.add("line");
@@ -2135,6 +2300,11 @@
         tools.shapeLine.disabled = tools.shapeLineMore.disabled = !all.some(canLine);
         for (const key of ["forward", "forwardMore", "backward", "backwardMore"]) tools[key].disabled = all.every(isControl);
         tools.rotate.disabled = !all.some(canTurn);
+        // トリミング: for one picture.
+        const crops = all.length === 1 && canCrop(obj);
+        tools.crop.parentNode.hidden = !crops;
+        tools.crop.classList.toggle("on", !!cropEdit);
+        tools.crop.setAttribute("aria-pressed", String(!!cropEdit));
         // グラフ: for one chart of a kind `chart` changes.
         tools.chartGroup.hidden = !(all.length === 1 && chartModel(obj));
         const b = boxOfObject(selected);

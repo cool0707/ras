@@ -609,6 +609,7 @@ impl Controls {
             element: "",
             rot: 0.0,
             flip: (false, false),
+            crop: None,
             form,
             adjust: None,
             prst: None,

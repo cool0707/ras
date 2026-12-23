@@ -489,6 +489,12 @@
             endPoints();
             return;
         }
+        // A picture being cropped: Esc and Enter end it.
+        if (cropEdit && (key === "Escape" || key === "Enter")) {
+            e.preventDefault();
+            endCrop();
+            return;
+        }
         if (pointsEdit && pointsEdit.sel && (key === "Delete" || key === "Backspace")) {
             e.preventDefault();
             deletePoints(selectedPoints());

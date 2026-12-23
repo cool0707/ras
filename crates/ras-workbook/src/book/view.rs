@@ -1465,6 +1465,9 @@ impl Book {
                 if o.flip.1 {
                     j["flipV"] = json!(true);
                 }
+                if let Some(c) = &o.crop {
+                    j["crop"] = json!(c);
+                }
                 if let Some(f) = &o.form {
                     j["form"] = f.clone();
                 }
